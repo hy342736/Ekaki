@@ -47,10 +47,9 @@
 
 ### 直接下载（推荐）
 
-普通创作者无需安装 Node.js 或 Rust，可直接前往 [GitHub Releases](https://github.com/hy342736/Ekaki/releases/latest) 下载最新 Windows 安装包或免安装便携版：
+普通创作者无需安装 Node.js 或 Rust，可直接前往 [GitHub Releases](https://github.com/hy342736/Ekaki/releases/latest) 下载最新 Windows 安装包：
 
-- **安装版**：`Ekaki Setup 0.1.0.exe`（支持自定义安装路径与桌面快捷方式）
-- **便携版**：`Ekaki 0.1.0.exe`（下载即用）
+- **安装版**：`Ekaki.Setup.0.1.0.exe`（支持自定义安装路径与桌面快捷方式）
 
 ### 环境要求（源码开发）
 
@@ -72,7 +71,7 @@ npm run build:core
 # 3. 启动桌面端热重载开发模式（Vite + Electron）
 npm run dev:desktop
 
-# 4. 构建 Windows 安装包 / 便携版（产物输出至 release/）
+# 4. 构建 Windows 安装包（产物输出至 release/）
 npm run dist:win
 ```
 
