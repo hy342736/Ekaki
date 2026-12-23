@@ -1,0 +1,14 @@
+{
+  "id": "anima",
+  "extends": "_base_tags",
+  "display_name": "Anima",
+  "default_negative": "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts",
+  "recommended_params": {
+    "sampler": "euler",
+    "scheduler": "simple",
+    "steps": 35,
+    "cfg": 4
+  },
+  "turbo_steps": 10,
+  "compiler_rules": "可混写标签和自然语言。普通标签小写、用空格分词，保留 score_ 数字、专名和 LoRA 原始触发词。明确指定画师时用 @ 前缀。多角色分句写清各自外貌和位置。"
+}

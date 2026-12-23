@@ -1,0 +1,12 @@
+{
+  "id": "flux_dev",
+  "extends": "_base_natural",
+  "display_name": "FLUX.1 Dev",
+  "supports_negative": false,
+  "recommended_params": {
+    "scheduler": "simple",
+    "steps": 24,
+    "cfg": 1
+  },
+  "compiler_rules": "用正向描述表达用户想避开的元素。将主体、动作、相对位置连成自然句，画面内文字用引号保留原文。"
+}

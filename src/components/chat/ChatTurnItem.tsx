@@ -1,0 +1,653 @@
+import { CancelGenerationButton } from '@/components/comfy/CancelGenerationButton';
+import { SaveTemplate } from '@/components/comfy/SaveTemplate';
+import { ShotLikes } from '@/components/comfy/ShotLikes';
+import { Fragment, memo, useState, type ReactNode } from 'react';
+import {
+  Check,
+  Copy,
+  CornerUpLeft,
+  Expand,
+  Images,
+  Loader2,
+  RotateCcw,
+} from 'lucide-react';
+import { ToolStepsTrace } from '@/components/chat/ToolStepsTrace';
+import { ShotImageFrame } from '@/components/comfy/ShotImageFrame';
+import { WhiteboxRecipeCard } from '@/components/recipe/WhiteboxRecipeCard';
+import { RecipeProposalList } from '@/components/recipe/RecipeProposalList';
+import { draftFromRecipe } from '@/lib/cardDraft';
+import type { ReferenceCardDraft } from '@/components/views/cards/CharacterCardsView';
+import { readShotReference } from '@/lib/tauri-ipc';
+import { cn } from '@/lib/utils';
+import { useStudioStore } from '@/stores/studioStore';
+import type { ChatMessage, ShotItem } from '@/types/studio';
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|(?:\/[a-z-]+)|(?:@[^\s,，。]+))/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null = regex.exec(text);
+
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code
+          key={match.index}
+          className="rounded-[4px] border border-border-subtle bg-app px-1.5 py-0.5 font-mono text-[12px] text-primary-text"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={match.index} className="font-semibold text-ink">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token);
+      if (linkMatch) {
+        parts.push(
+          <a
+            key={match.index}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noreferrer"
+            className="text-primary-text underline hover:opacity-80"
+          >
+            {linkMatch[1]}
+          </a>,
+        );
+      } else {
+        parts.push(token);
+      }
+    } else if (token.startsWith('/')) {
+      parts.push(
+        <span
+          key={match.index}
+          className="rounded-[4px] bg-primary-soft px-1.5 py-0.5 font-mono text-[12px] font-semibold text-primary-text"
+        >
+          {token}
+        </span>,
+      );
+    } else if (token.startsWith('@')) {
+      parts.push(
+        <span
+          key={match.index}
+          className="rounded-[4px] bg-iris-soft px-1.5 py-0.5 font-mono text-[12px] font-semibold text-iris-text"
+        >
+          {token}
+        </span>,
+      );
+    }
+    lastIndex = regex.lastIndex;
+    match = regex.exec(text);
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
+function RichTextBlock({ content, streaming }: { content: string; streaming?: boolean }) {
+  const lines = content.split('\n');
+  const blocks: ReactNode[] = [];
+  let idx = 0;
+
+  while (idx < lines.length) {
+    const line = lines[idx].trimEnd();
+    if (!line.trim()) {
+      idx += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (line.trimStart().startsWith('```')) {
+      const lang = line.trimStart().slice(3).trim();
+      idx += 1;
+      const codeLines: string[] = [];
+      while (idx < lines.length && !lines[idx].trimStart().startsWith('```')) {
+        codeLines.push(lines[idx]);
+        idx += 1;
+      }
+      if (idx < lines.length) idx += 1;
+      blocks.push(
+        <div key={`code_${idx}`} className="my-1.5 overflow-x-auto rounded-control border border-border-subtle bg-app">
+          {lang && (
+            <div className="border-b border-border-subtle px-3 py-1 font-mono text-[10.5px] font-semibold text-ink-muted">
+              {lang}
+            </div>
+          )}
+          <pre className="p-3 font-mono text-[12px] leading-relaxed text-ink">
+            <code>{codeLines.join('\n')}</code>
+          </pre>
+        </div>,
+      );
+      continue;
+    }
+
+    // Markdown table block
+    if (
+      line.trimStart().startsWith('|') &&
+      idx + 1 < lines.length &&
+      /^\s*\|[\s:-|]+\|\s*$/.test(lines[idx + 1])
+    ) {
+      const headers = line
+        .trim()
+        .slice(1, -1)
+        .split('|')
+        .map((c) => c.trim());
+      idx += 2;
+      const rows: string[][] = [];
+      while (idx < lines.length && lines[idx].trimStart().startsWith('|')) {
+        const cols = lines[idx]
+          .trim()
+          .slice(1, -1)
+          .split('|')
+          .map((c) => c.trim());
+        rows.push(cols);
+        idx += 1;
+      }
+
+      blocks.push(
+        <div
+          key={`tbl_${idx}`}
+          className="my-2 overflow-x-auto rounded-control border border-border-subtle bg-surface"
+        >
+          <table className="w-full border-collapse text-left text-[12.5px]">
+            <thead>
+              <tr className="border-b border-border-subtle bg-app/80">
+                {headers.map((h, hi) => (
+                  <th
+                    key={hi}
+                    className="px-3 py-1.5 font-mono text-[11px] font-bold text-ink-secondary"
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr
+                  key={ri}
+                  className="border-b border-border-subtle/60 last:border-none"
+                >
+                  {r.map((cell, ci) => (
+                    <td key={ci} className="px-3 py-1.5 text-ink-secondary">
+                      {renderInlineMarkdown(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
+    // Headings (#, ##, ###)
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      blocks.push(
+        <h4
+          key={`h_${idx}`}
+          className={cn(
+            'mt-1.5 mb-0.5 font-bold tracking-tight text-ink',
+            level === 1 ? 'text-[16px]' : level === 2 ? 'text-[15px]' : 'text-[14px]',
+          )}
+        >
+          {renderInlineMarkdown(headingMatch[2])}
+        </h4>,
+      );
+      idx += 1;
+      continue;
+    }
+
+    // Bullet list
+    if (/^[-*]\s+/.test(line.trimStart())) {
+      const items: string[] = [];
+      while (idx < lines.length && /^[-*]\s+/.test(lines[idx].trimStart())) {
+        items.push(lines[idx].trimStart().replace(/^[-*]\s+/, ''));
+        idx += 1;
+      }
+      blocks.push(
+        <ul key={`ul_${idx}`} className="my-1 flex flex-col gap-1 pl-4">
+          {items.map((item, ii) => (
+            <li
+              key={ii}
+              className="relative list-disc text-[13.5px] leading-relaxed text-ink-secondary marker:text-primary"
+            >
+              {renderInlineMarkdown(item)}
+            </li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(line.trimStart())) {
+      const items: string[] = [];
+      while (idx < lines.length && /^\d+\.\s+/.test(lines[idx].trimStart())) {
+        items.push(lines[idx].trimStart().replace(/^\d+\.\s+/, ''));
+        idx += 1;
+      }
+      blocks.push(
+        <ol key={`ol_${idx}`} className="my-1 flex flex-col gap-1 pl-5">
+          {items.map((item, ii) => (
+            <li
+              key={ii}
+              className="list-decimal text-[13.5px] leading-relaxed text-ink-secondary marker:font-mono marker:text-[12px] marker:text-primary"
+            >
+              {renderInlineMarkdown(item)}
+            </li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    // Paragraph
+    blocks.push(
+      <p key={`p_${idx}`} className="text-[14px] leading-relaxed text-ink">
+        {renderInlineMarkdown(line)}
+        {streaming && idx === lines.length - 1 && (
+          <span aria-hidden className="ml-1 inline-block h-3.5 w-0.5 bg-primary align-middle motion-safe:animate-pulse" />
+        )}
+      </p>,
+    );
+    idx += 1;
+  }
+
+  return <div className="flex flex-col gap-1.5">{blocks}</div>;
+}
+
+function InlineContactSheet({ shots }: { shots: ShotItem[] }) {
+  const toggleKeepShot = useStudioStore((s) => s.toggleKeepShot);
+  const toggleDropShot = useStudioStore((s) => s.toggleDropShot);
+  const rerollShot = useStudioStore((s) => s.rerollShot);
+  const openInpaint = useStudioStore((s) => s.openInpaint);
+  const openLightbox = useStudioStore((s) => s.openLightbox);
+  const previewHeight = 360;
+
+  return (
+    <div
+      className={cn(
+        'grid items-start gap-3',
+        shots.length === 1 ? 'max-w-[420px] grid-cols-1' : 'grid-cols-1 @min-[570px]:grid-cols-2',
+      )}
+    >
+      {shots.map((shot) => {
+        const isGenerating = shot.status === 'generating';
+        const isKept = shot.status === 'kept';
+        const isDropped = shot.status === 'dropped';
+        const step = shot.samplingStep ?? 0;
+        const total = shot.totalSteps ?? 28;
+        const pct = total > 0 ? Math.round((step / total) * 100) : 0;
+        const aspectRatio = shot.width > 0 && shot.height > 0 ? shot.width / shot.height : 4 / 3;
+
+        return (
+          <div
+            key={shot.id}
+            data-gallery-shot={shot.id}
+            className={cn(
+              'group min-w-0 overflow-hidden rounded-card border bg-surface',
+              isKept ? 'border-keep/60' : 'border-border-subtle',
+            )}
+            style={{ maxWidth: Math.max(200, aspectRatio * previewHeight) }}
+          >
+            <div
+              onClick={() => {
+                if (!isGenerating && shot.imageUrl) openLightbox(shot.id);
+              }}
+              className={cn(
+                'relative min-h-28 w-full overflow-hidden bg-canvas',
+                !isGenerating && shot.imageUrl && 'cursor-zoom-in',
+              )}
+              style={{ aspectRatio, maxHeight: previewHeight }}
+            >
+              {shot.imageUrl || !isGenerating ? (
+                <ShotImageFrame
+                  shot={shot}
+                  variant="chat"
+                  imgClassName={cn('absolute inset-0 size-full object-contain', isDropped && 'opacity-55 grayscale-[0.55]')}
+                />
+              ) : (
+                <div className="flex size-full flex-col items-center justify-center gap-2 text-center">
+                  <Loader2 className="size-5 animate-spin text-primary" aria-hidden="true" />
+                  <span className="text-xs text-ink-secondary">
+                    等待预览
+                  </span>
+                </div>
+              )}
+
+              {!isGenerating && shot.imageUrl ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openLightbox(shot.id);
+                  }}
+                  aria-label="查看大图"
+                  title="查看大图"
+                  className="absolute top-2 left-2 grid size-8 place-items-center rounded-control border border-border-subtle bg-surface text-ink-secondary opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-primary-text"
+                >
+                  <Expand className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+
+              {isGenerating ? (
+                <div className="absolute inset-x-2 bottom-2 rounded-control border border-border-strong bg-surface/95 px-2.5 py-1.5 shadow-card">
+                  <div className="mb-1 flex items-center justify-between font-mono text-[10.5px] tabular-nums">
+                    <span className="font-bold text-ink">
+                      {step}/{total} 步
+                    </span>
+                    <CancelGenerationButton shot={shot} />
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-app">
+                    <div
+                      className="h-full bg-primary transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="absolute right-2 bottom-2 left-2 flex items-center justify-around gap-1 rounded-control border border-border-subtle bg-surface/95 px-1 py-1 text-xs opacity-0 shadow-card transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                  <SaveTemplate shot={shot} />
+                  <button
+                    type="button"
+                    aria-pressed={isKept}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleKeepShot(shot.id);
+                    }}
+                    className={cn(
+                      'rounded-[4px] px-1.5 py-0.5 font-mono font-semibold',
+                      isKept ? 'bg-keep-soft text-keep-text' : 'text-ink-secondary hover:bg-app',
+                    )}
+                  >
+                    保留
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isDropped}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleDropShot(shot.id);
+                    }}
+                    className="rounded-[4px] px-1.5 py-0.5 font-mono font-semibold text-ink-secondary hover:bg-app"
+                  >
+                    弃用
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      rerollShot(shot.id);
+                    }}
+                    className="rounded-[4px] px-1.5 py-0.5 font-mono font-semibold text-ink-secondary hover:bg-app"
+                  >
+                    重抽
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openInpaint(shot.id);
+                    }}
+                    className="rounded-[4px] bg-primary-soft px-1.5 py-0.5 font-mono font-semibold text-primary-text hover:bg-primary hover:text-ink-on-dark"
+                  >
+                    重绘
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!isGenerating && <div className="px-2.5 py-1.5"><ShotLikes shot={shot} /></div>}
+            <div className="flex items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-secondary tabular-nums">
+              <span className="truncate">
+                {shot.modelShort} · {shot.width}×{shot.height}
+              </span>
+              <span className="shrink-0">
+                {isGenerating ? (shot.cancelRequested ? '正在取消' : step ? '采样中' : shot.promptId ? '等待采样' : '提交中') : isKept ? <span className="text-keep-text">已保留</span> : isDropped ? <span className="text-danger-text">已弃用</span> : `${shot.durationSec.toFixed(1)}s`}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const ROLE_LABEL: Record<'input' | 'composition' | 'character' | 'style', string> = {
+  input: '仅输入',
+  composition: '构图参考',
+  character: '角色参考',
+  style: '画风参考',
+};
+
+export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { msg: ChatMessage; onSaveCard: (draft: ReferenceCardDraft) => void }) {
+  const shots = useStudioStore((s) => msg.shotIds?.length ? s.shots : undefined);
+  const setSessionTab = useStudioStore((s) => s.setSessionTab);
+  const restoreMessageToComposer = useStudioStore((s) => s.restoreMessageToComposer);
+  const retryFailedMessage = useStudioStore((s) => s.retryFailedMessage);
+  const runProposalVariant = useStudioStore((s) => s.runProposalVariant);
+  const runAllProposalVariants = useStudioStore((s) => s.runAllProposalVariants);
+  const workflowId = useStudioStore((s) => msg.proposals ? s.selectedComfyWorkflow : '');
+  const task = useStudioStore((s) => msg.id.startsWith('msg_auto_') ? s.autoCreationRuns.find((run) => run.messageId === msg.id) : undefined);
+  const running = useStudioStore((s) => !!msg.proposals && s.agentControllers.has(msg.sessionId));
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(msg.content);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  if (msg.role === 'user') {
+    return (
+      <article className="ml-auto flex w-fit max-w-[90%] min-w-0 flex-col gap-1.5 rounded-card bg-primary-soft px-4 py-2.5 shadow-turn-user">
+        <div className="text-right font-mono text-[10.5px] text-ink-secondary">
+          <span className="tabular-nums">{msg.timestamp}</span>
+        </div>
+
+        <div className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink">
+          {renderInlineMarkdown(msg.content)}
+        </div>
+
+        {msg.attachments && msg.attachments.length > 0 ? (
+          <div className="mt-1 flex flex-wrap gap-2">
+            {msg.attachments.map((att) => (
+              <div
+                key={att.id}
+                className="flex items-center gap-2 rounded-control border border-border-subtle bg-app px-2 py-1"
+              >
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="size-14 rounded-control object-cover"
+                />
+                <div className="flex flex-col">
+                  <span className="max-w-[120px] truncate text-[11px] font-medium text-ink">
+                    {att.name}
+                  </span>
+                  <span className="font-mono text-[10px] text-primary-text">
+                    {ROLE_LABEL[att.role]}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </article>
+    );
+  }
+
+  const turnShots = (msg.shotIds ?? [])
+    .map((id) => shots?.find((s) => s.id === id))
+    .filter((s): s is ShotItem => Boolean(s));
+
+  return (
+    <article className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
+      {/* Turn Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="h-3.5 w-1.5 -skew-x-12 bg-primary" />
+          <span className="shrink-0 text-[13px] font-bold text-ink">
+            Ekaki
+          </span>
+          {msg.meta?.model || msg.agentRun?.modelId ? (
+            <span className="truncate text-[11px] text-ink-secondary">
+              {msg.meta?.model ?? msg.agentRun?.modelId}
+            </span>
+          ) : null}
+        </div>
+        <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+          {msg.timestamp}
+        </span>
+      </div>
+
+      {/* Collapsible Tool Timeline */}
+      {msg.toolSteps?.some((step) => step.id !== 'step_agent' || step.status !== 'done') ? (
+        <ToolStepsTrace steps={msg.toolSteps} />
+      ) : null}
+
+      {/* Structured Markdown Body */}
+      <div
+        className={cn(
+          'rounded-control px-0.5',
+          msg.isError &&
+            'border border-danger/35 bg-danger-soft/55 px-3.5 py-2.5',
+        )}
+      >
+        <RichTextBlock content={msg.content} streaming={msg.toolSteps?.some((step) =>
+          step.id === 'step_agent' && step.status === 'running')} />
+      </div>
+
+      {task && <div className="flex flex-wrap items-center gap-3 text-xs text-primary-text">
+        {task.status === 'running' && <button type="button" onClick={() => useStudioStore.getState().pauseAutoCreation(task.id)}>暂停</button>}
+        {task.status === 'paused' && !task.plan?.some((item) => item.status === 'failed') &&
+          <button type="button" onClick={() => void useStudioStore.getState().resumeAutoCreation(task.id)}>继续</button>}
+        {['running', 'paused', 'planning', 'awaiting_confirmation'].includes(task.status) &&
+          <button type="button" className="text-danger-text" onClick={() => void useStudioStore.getState().stopAutoCreation(task.id)}>停止</button>}
+        <button type="button" onClick={() => useStudioStore.getState().setNavSection('auto-tasks')}>
+          {task.status === 'awaiting_confirmation' ? '查看并确认清单' : '查看任务'}
+        </button>
+      </div>}
+
+      {/* Multi-Variant Interactive Proposal Cards */}
+      {msg.proposals && msg.proposals.length > 0 ? (
+        <RecipeProposalList
+          proposals={msg.proposals}
+          disabled={running}
+          onRunOne={(variant) => void runProposalVariant(msg.id, variant)}
+          onRunAll={(variants) => void runAllProposalVariants(msg.id, variants)}
+          onSaveCard={async (variant, kind) => {
+            const state = useStudioStore.getState();
+            const { messages } = state;
+            const turnIndex = messages.findIndex((message) => message.id === msg.id);
+            const userTurn = messages.slice(0, turnIndex).reverse().find((message) => message.sessionId === msg.sessionId && message.role === 'user');
+            const cover = userTurn?.attachments?.find((item) => item.role === kind) ?? userTurn?.attachments?.[0];
+            let file: File | undefined;
+            if (cover?.shotId) {
+              const shot = state.shots.find((item) => item.id === cover.shotId);
+              if (shot?.output) {
+                try {
+                  const image = await readShotReference({ endpoint: shot.comfyEndpoint, filename: shot.output.filename, subfolder: shot.output.subfolder });
+                  file = new File([image], shot.output.filename, { type: 'image/png' });
+                } catch (error) {
+                  state.showToast(`读取参考成图失败，请为卡片另选封面：${String(error)}`, 'warn');
+                }
+              }
+            }
+            onSaveCard({
+              ...draftFromRecipe({ ...variant, dialect: variant.compiled?.dialect }, kind, variant.title, state.characters),
+              file,
+              coverUrl: cover?.shotId ? undefined : cover?.previewUrl,
+            });
+          }}
+          workflowId={workflowId}
+        />
+      ) : null}
+
+      {/* Inline Contact Sheet (live previews & completed images inside conversation) */}
+      {turnShots.length > 0 ? <InlineContactSheet shots={turnShots} /> : null}
+
+      {/* Whitebox Prompt Compiler Card */}
+      {msg.recipe ? (
+        <WhiteboxRecipeCard
+          messageId={msg.id}
+          recipe={msg.recipe}
+        />
+      ) : null}
+
+      {/* Turn Footer Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-[11px] text-ink-muted">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex h-6 items-center gap-1 rounded-chip px-2 transition-colors hover:bg-surface hover:text-ink"
+          >
+            {copied ? (
+              <Check className="size-3 text-keep" aria-hidden="true" />
+            ) : (
+              <Copy className="size-3" aria-hidden="true" />
+            )}
+            <span>{copied ? '已复制' : '复制回复'}</span>
+          </button>
+
+          {msg.isError && msg.retryDraft ? (
+            <>
+              <button
+                type="button"
+                onClick={() => restoreMessageToComposer(msg.id)}
+                className="inline-flex h-6 items-center gap-1 rounded-chip px-2 text-primary-text transition-colors hover:bg-primary-soft"
+              >
+                <CornerUpLeft className="size-3" aria-hidden="true" />
+                <span>恢复输入</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => retryFailedMessage(msg.id)}
+                className="inline-flex h-6 items-center gap-1 rounded-chip bg-primary-soft px-2 font-semibold text-primary-text transition-colors hover:bg-primary hover:text-ink-on-dark"
+              >
+                <RotateCcw className="size-3" aria-hidden="true" />
+                <span>重试本轮</span>
+              </button>
+            </>
+          ) : null}
+
+          {turnShots.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setSessionTab('gallery')}
+              className="inline-flex h-6 items-center gap-1 rounded-chip px-2 transition-colors hover:bg-surface hover:text-primary-text"
+            >
+              <Images className="size-3" aria-hidden="true" />
+              <span>查看成图</span>
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-3 tabular-nums">
+          {msg.meta?.steps ? <span>{msg.meta.steps} 步</span> : null}
+          {msg.meta?.durationSec ? (
+            <Fragment>
+              <span>·</span>
+              <span>{msg.meta.durationSec.toFixed(1)}s</span>
+            </Fragment>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+});

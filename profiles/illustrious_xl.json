@@ -1,0 +1,7 @@
+{
+  "id": "illustrious_xl",
+  "extends": "_base_tags",
+  "display_name": "Illustrious XL",
+  "quality_prefix": "masterpiece, best quality, newest, absurdres",
+  "compiler_rules": "质量标签置顶。"
+}

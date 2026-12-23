@@ -1,0 +1,573 @@
+import { previousImages } from '@/lib/conversationHistory';
+import { asksForStyleReverse, asksForWorkflowAdvice, asksNotToGenerate } from '@/skills/intent';
+import { compositionLabel } from '@/lib/generationOverrides';
+import { updateSessionDraft } from '@/stores/draftImages';
+import { buildMediaUrl } from '@/lib/desktop-ipc';
+import type { ImageContent } from '@earendil-works/pi-ai';
+import { agentApprovalDenied, approveAgentAction } from '@/lib/agentPermissions';
+import { creativeMemoryInstructions, imageSource, sessionHasPriorActivity } from '@/lib/creativeMemory';
+import { resolveMentions } from '@/lib/mentions';
+import { encodeReferenceImage, encodeShotReference } from '@/lib/imageEncoding';
+import { addAvoidRule } from '@/lib/s1Api';
+import {
+  generateImageApi,
+  isTauriRuntime,
+} from '@/lib/tauri-ipc';
+import { handleSlashCommand } from '@/stores/comfyCommands';
+import {
+  formatTimestamp,
+  patchMessageToolStep,
+} from '@/stores/comfyWorkflowResolver';
+import type { GenerationResult, SendChatOptions, StudioState } from '@/stores/types';
+import type { ChatMessage, ImageRequest, ReferenceAttachment, ShotItem, ToolStep } from '@/types/studio';
+
+type SetFn = (
+  partial: Partial<StudioState> | ((s: StudioState) => Partial<StudioState>),
+) => void;
+
+const ROLE_DESC = {
+  input: '仅供理解本轮问题，不作为生图参考',
+  composition: '构图与姿势参考',
+  character: '角色外貌与服装参考',
+  style: '画风与光影质感参考',
+};
+
+export function runSendImagePrompt(
+  request: ImageRequest,
+  sessionId: string,
+  set: SetFn,
+) {
+  const prompt = request.prompt.trim();
+  if (!prompt) return;
+  const id = crypto.randomUUID();
+  const messageId = `msg_a_${id}`;
+  const timestamp = formatTimestamp();
+  const pending: ChatMessage = {
+    id: messageId,
+    sessionId,
+    timestamp,
+    role: 'assistant',
+    content: `正在通过 ${request.serviceName} 生成图片。`,
+    toolSteps: [
+      {
+        id: 'step_image_api',
+        name: 'generate_image_api',
+        label: request.serviceName,
+        status: 'running',
+      },
+    ],
+  };
+  const start = performance.now();
+  set((s) => ({
+    sessions: s.sessions.map((session) =>
+      session.id === sessionId
+        ? {
+            ...session,
+            title:
+              session.title === '新创作会话' ? prompt.slice(0, 18) : session.title,
+            updatedLabel: '刚刚',
+          }
+        : session,
+    ),
+    messages: [
+      ...s.messages,
+      { id: `msg_u_${id}`, sessionId, timestamp, role: 'user', content: prompt },
+      pending,
+    ],
+  }));
+  void generateImageApi({
+    service_id: request.serviceId,
+    model: request.model,
+    prompt,
+    proxy: null,
+  }).then(
+    ({ filename, width, height }) => {
+      const durationSec = (performance.now() - start) / 1000;
+      set((s) => {
+        if (!s.sessions.some((session) => session.id === sessionId)) return s;
+        const shot: ShotItem = {
+          id,
+          sessionId,
+          messageId,
+          width,
+          height,
+          durationSec,
+          round: s.shots.length + 1,
+          title: prompt.slice(0, 24),
+          imageUrl: buildMediaUrl('image-output', filename),
+          output: { filename, subfolder: '', source: 'image-api' },
+          modelShort: request.model,
+          status: 'neutral',
+          imageRequest: { ...request, prompt },
+        };
+        return {
+          shots: [shot, ...s.shots],
+          heroShotId: s.activeSessionId === sessionId ? shot.id : s.heroShotId,
+          messages: patchMessageToolStep(s.messages, messageId, 'step_image_api', {
+            status: 'done',
+            durationMs: Math.round(durationSec * 1000),
+          }).map((message) =>
+            message.id === messageId
+              ? {
+                  ...message,
+                  content: `已通过 ${request.serviceName} 生成图片。`,
+                  shotIds: [id],
+                }
+              : message,
+          ),
+        };
+      });
+    },
+    (error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      set((s) => ({
+        messages: patchMessageToolStep(s.messages, messageId, 'step_image_api', {
+          status: 'error',
+          detail,
+        }).map((message) =>
+          message.id === messageId
+            ? { ...message, content: detail, isError: true }
+            : message,
+        ),
+      }));
+    },
+  );
+}
+
+export function runSendChatPrompt(
+  text: string,
+  options: SendChatOptions | undefined,
+  get: () => StudioState,
+  set: SetFn,
+): Promise<GenerationResult | void> | void | false {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const snapshot = get();
+  const dailyDate = options?.dailyDate;
+  const state = snapshot.freshMix && !dailyDate ? { ...snapshot, ...snapshot.freshMix } : snapshot;
+  const generationCommand = !options?.direct && /^\/gen(?:\s|$)/i.test(trimmed);
+  const workflowAdvice = !options?.direct && !options?.intent && !trimmed.startsWith('/') && asksForWorkflowAdvice(trimmed);
+  const reverseStyle = !options?.direct && !dailyDate && !workflowAdvice && asksForStyleReverse(trimmed);
+  const styleAnalysisOnly = reverseStyle && !options?.intent && !trimmed.startsWith('/') &&
+    /只(?:要|需)?(?:分析|讲解|解释|描述)|(?:不要|不用|无需|不需要|别)(?:给我|给|生成)?方案/.test(trimmed);
+  const planOnly = !options?.direct && !workflowAdvice && !styleAnalysisOnly && (/^\/plan(?:\s|$)/i.test(trimmed) ||
+    /(?:先给|只给)(?:我)?(?:几个|几|两|三|四|多)?(?:个|版)?(?:选项|方案)|(?:不要|别)(?:直接)?(?:生图|出图|跑图).{0,15}(?:给我|看看|看一下|设计).{0,6}方案/.test(trimmed));
+  const intent = planOnly ? 'plan' : asksNotToGenerate(trimmed) ? undefined : options?.intent ?? (generationCommand ? 'generate' : undefined);
+  const direct = options?.direct === true || dailyDate !== undefined;
+  const command = direct ? '' : trimmed;
+  const sessionId = state.activeSessionId;
+  const session = state.sessions.find((sess) => sess.id === sessionId);
+  const activeProjectId = session?.projectId ?? null;
+  const sessionTitle = session?.title ?? '当前会话';
+  const avoided = /^\/avoid\s+(.+)$/i.exec(command)?.[1]?.trim();
+  if (avoided) {
+    void (async () => {
+      if (!await approveAgentAction(state.agentPermissionMode, {
+        label: '执行 /avoid',
+        scope: '把这条生图避让规则保存到工作区。',
+        session: sessionTitle,
+        requiresApproval: false,
+        parameters: { 避让规则: avoided },
+      })) return get().showToast(agentApprovalDenied, 'info');
+      try {
+        const rule = await addAvoidRule({
+          project_id: null,
+          text: avoided,
+          source: 'chat',
+          shot_id: null,
+        });
+        set((s) => ({
+          avoidRules: [
+            rule,
+            ...s.avoidRules.filter((item) => item.id !== rule.id),
+          ],
+        }));
+        get().showToast(`已记住要避开 ${rule.text}`, 'keep');
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : String(err), 'warn');
+      }
+    })();
+    return;
+  }
+  const ts = formatTimestamp();
+  const attachmentsSnapshot = direct || options?.firstImage ? []
+    : options?.retryAttachments ?? state.draftAttachments.filter((item) => !state.excludedContext.includes(imageSource(item)));
+
+  if (attachmentsSnapshot.some((item) => !item.shotId && !item.dataBase64)) {
+    state.showToast('请等参考图处理完成再发送。', 'info');
+    return false;
+  }
+
+  const mentions = options?.direct
+    ? resolveMentions(trimmed, state.characters)
+    : resolveMentions(trimmed, state.characters, state.inheritedCardIds, state.excludedContext);
+  const coverCards = mentions.cards.filter((card) => card.avatarUrl);
+  const userAttachments: ReferenceAttachment[] = [
+    ...attachmentsSnapshot.map(({ dataBase64, ...preview }) => preview),
+    ...coverCards.map((card) => ({
+      id: `card:${card.id}`,
+      name: card.name,
+      previewUrl: card.avatarUrl,
+      role: card.kind === 'style' ? 'style' as const : 'character' as const,
+    })),
+  ];
+
+  const inheritedImages = direct || options?.firstImage || state.excludedContext.includes('history')
+    || (options?.retryAttachments ?? state.draftAttachments).length || mentions.references.length
+    ? []
+    : (options?.retryContextImages ?? previousImages(state.messages, sessionId)).filter((item) =>
+      !state.excludedContext.includes(imageSource(item)) && !state.excludedContext.some((key) => key === item.id));
+  const contextImages = inheritedImages.length ? inheritedImages : userAttachments;
+  if (reverseStyle && !contextImages.some((image) => image.role === 'style')) {
+    state.showToast('请添加参考图，并将要反推的图片设为「参考画风」。', 'info');
+    return false;
+  }
+
+  const hadPriorActivityBeforeTurn = sessionHasPriorActivity(sessionId, snapshot.messages, snapshot.shots);
+  const isBlankSlate = state.excludedContext.includes('project');
+
+  const userMsg: ChatMessage = {
+    id: `msg_u_${Date.now()}`,
+    sessionId,
+    role: 'user',
+    content: trimmed,
+    attachments: userAttachments.length ? userAttachments : undefined,
+    timestamp: ts,
+  };
+
+  const retryDraft = dailyDate || options?.firstImage
+    ? undefined
+    : {
+        prompt: trimmed,
+        images: attachmentsSnapshot.map(({ id, role }) => ({ id, role })),
+        intent,
+        direct: options?.direct,
+        generationOverrides: options?.generationOverrides,
+      };
+
+  // Slash commands never produce a retryDraft, so they keep the reference images in the composer.
+  const commitTurn = (assistantMsg: ChatMessage, consumeAttachments = false) => {
+    set((s) => ({
+      ...(options?.firstImage ? {} : { navSection: 'workspace' }),
+      sessions: s.sessions.map((sess) =>
+        sess.id === sessionId
+          ? {
+              ...sess,
+              title:
+                sess.title === '新创作会话' || sess.title === '续接创作会话'
+                  ? trimmed.replace(/^\/(?:gen|plan)\s+/i, '').slice(0, 18) ||
+                    trimmed.slice(0, 18)
+                  : sess.title,
+              updatedLabel: '刚刚',
+            }
+          : sess,
+      ),
+      ...(consumeAttachments && attachmentsSnapshot.length && {
+        sentAttachmentsByMessage: new Map(s.sentAttachmentsByMessage).set(assistantMsg.id, attachmentsSnapshot),
+        ...updateSessionDraft(s, sessionId, (draft) => ({
+          draftAttachments: draft.draftAttachments.filter((item) => !attachmentsSnapshot.some((sent) => sent.id === item.id)),
+        })),
+      }),
+      messages: [...s.messages, userMsg, assistantMsg],
+    }));
+  };
+
+  if (handleSlashCommand(command, sessionId, ts, state, get, set, commitTurn)) {
+    return;
+  }
+
+  const promptBody = options?.direct
+    ? trimmed
+    : trimmed.replace(/^\/(?:gen|plan)\s+/i, '').trim();
+
+  if (!isTauriRuntime()) {
+    commitTurn({
+      id: `msg_a_${Date.now() + 1}`,
+      sessionId,
+      role: 'assistant',
+      isError: true,
+      retryDraft,
+      content: `已收到创作指令，但当前运行在**浏览器预览模式**，无法直接向本机 ComfyUI（\`${state.comfyEndpoint}\`）提交推理任务。\n- 请通过 \`npm run tauri dev\` 运行桌面端；连接本机 ComfyUI 后，此处会同步展示实时潜空间预览卡片与可调参数白盒编译卡。`,
+      toolSteps: [
+        {
+          id: 'step_runtime',
+          name: 'runtime_check',
+          label: '校验本地 ComfyUI 运行时环境',
+          status: 'error',
+          summary: '当前为浏览器预览，未接入本地桌面端 IPC',
+        },
+      ],
+      timestamp: ts,
+    }, true);
+    return;
+  }
+
+  if (!direct && state.agentControllers.has(sessionId)) {
+    get().showToast('请等待当前 Agent 回复完成，或点击停止按钮中断', 'info');
+    return false;
+  }
+
+  const msgId = `msg_a_${crypto.randomUUID()}`;
+  const agentStep: ToolStep = {
+    id: 'step_agent',
+    name: 'pi_agent',
+    label: 'Ekaki',
+    status: 'running',
+  };
+  const compileStep: ToolStep = {
+    id: 'step_compile',
+    name: 'compile_dialect',
+    label: '检查工作流与编译底模方言',
+    status: 'running',
+  };
+  const dailyStep: ToolStep = {
+    id: 'step_daily', name: 'daily_draw', label: '按偏好构思每日一抽', status: 'running',
+  };
+  const updateMessage = (update: (message: ChatMessage) => ChatMessage) =>
+    set((s) => ({
+      messages: s.messages.map((message) =>
+        message.id === msgId ? update(message) : message,
+      ),
+    }));
+
+  commitTurn({
+    id: msgId,
+    sessionId,
+    role: 'assistant',
+    contextImages: contextImages.some((item) => item.role !== 'input')
+      ? contextImages.filter((item) => item.role !== 'input') : undefined,
+    content: dailyDate ? '正在根据你的创作偏好选题。' : direct ? '正在编译底模方言并准备配方。' : '正在处理创作指令。',
+    toolSteps: [dailyDate ? dailyStep : direct ? compileStep : agentStep],
+    timestamp: ts,
+  }, true);
+
+  const generationOverrides = options?.generationOverrides;
+  const comfyTurn = { intent, workflowAdvice, reverseStyle, styleAnalysisOnly, state, get, set, sessionId, activeProjectId, promptBody, mentions, msgId, direct, dailyDate, compileStep, updateMessage };
+  return (async () => {
+    const controller = !direct ? new AbortController() : null;
+    if (controller) {
+      set((s) => ({ agentControllers: new Map(s.agentControllers).set(sessionId, controller) }));
+    }
+    try {
+      if (direct) {
+        if (dailyDate && !await approveAgentAction(state.agentPermissionMode, {
+          label: '每日一抽',
+          scope: `使用已配置的对话模型，参考创作记忆和保留图提示词，再提交到 ComfyUI（${state.comfyEndpoint}）。`,
+          session: sessionTitle,
+          requiresApproval: true,
+          parameters: { 日期: dailyDate },
+        })) throw new Error(agentApprovalDenied);
+        const { createComfyCapability } = await import('@/stores/comfyCapability');
+        const comfy = createComfyCapability({ ...comfyTurn, generationOverrides });
+        if (!dailyDate) {
+          const result = await comfy.generateDirect();
+          if (!options?.retryAttachments) {
+            const activeSnapshot = get();
+            const commitFreshMix = Boolean(
+              state.freshMix &&
+              !isBlankSlate &&
+              !hadPriorActivityBeforeTurn &&
+              activeSnapshot.activeSessionId === sessionId &&
+              activeSnapshot.freshMix === state.freshMix,
+            );
+            set((s) => ({
+              ...(commitFreshMix ? {
+                selectedLoras: state.freshMix!.selectedLoras,
+                autoLoras: state.freshMix!.autoLoras,
+              } : {}),
+              ...updateSessionDraft(s, sessionId, (draft) =>
+                draft.removedLoras === state.removedLoras ? {
+                  removedLoras: [],
+                  ...(state.freshMix && draft.freshMix === state.freshMix && { freshMix: undefined, excludedContext: [], inheritedCardIds: [] }),
+                } : {}),
+            }));
+            if (commitFreshMix) {
+              get().updateProjectSettings({
+                loras: state.freshMix!.selectedLoras,
+                autoLoras: state.freshMix!.autoLoras,
+              });
+            }
+          }
+          return result;
+        }
+        const queued = await comfy.generateDaily(dailyDate);
+        set((s) => ({ messages: patchMessageToolStep(s.messages, msgId, dailyStep.id, { status: 'done' }) }));
+        return queued;
+      }
+
+      const imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item, index) => {
+        const uploaded = attachmentsSnapshot[index];
+        if (uploaded?.dataBase64 && uploaded.mimeType) {
+          return { type: 'image', data: uploaded.dataBase64, mimeType: uploaded.mimeType };
+        }
+        try {
+          if (item.shotId) {
+            const shot = state.shots.find((entry) => entry.id === item.shotId);
+            if (!shot) throw new Error('成图已不在图库');
+            const encoded = await encodeShotReference(shot);
+            return { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType };
+          }
+          const blob = await (await fetch(item.previewUrl)).blob();
+          if (!blob.type.startsWith('image/')) throw new Error('请重新添加图片');
+          const encoded = await encodeReferenceImage(new File([blob], item.name, { type: blob.type }));
+          return { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType };
+        } catch (error) {
+          throw new Error(`无法读取参考图「${item.name}」：${String(error)}`);
+        }
+      }));
+      const attachmentSummary = contextImages.map((item, index) => {
+        const source = inheritedImages.length ? '沿用上轮' : '';
+        const label = item.id.startsWith('card:') ? (item.role === 'style' ? '画风卡封面' : '角色卡封面') : '';
+        return `${source}${label}图 ${index + 1}（${item.revision && !inheritedImages.length ? '续改原图 · ' : ''}${item.name} · ${ROLE_DESC[item.role]}）`;
+      }).join('、') || undefined;
+
+      const [{ runAgentTurn }, { createComfyCapability }] = await Promise.all([
+        import('@/lib/agentPlatform'),
+        import('@/stores/comfyCapability'),
+      ]);
+      // Keep earlier recipes and LoRA run evidence out of tool results when history is off.
+      const contextState = {
+        ...state,
+        draftAttachments: inheritedImages.length ? inheritedImages.map(({ revision, ...image }) => image) : attachmentsSnapshot,
+        ...(state.excludedContext.includes('history') && { messages: [], shots: [] }),
+      };
+      await runAgentTurn({
+        sessionId,
+        sessionTitle,
+        userMessageId: userMsg.id,
+        permissionMode: state.agentPermissionMode,
+        prompt: trimmed,
+        images: imageContents.length ? imageContents : undefined,
+        attachmentSummary,
+        signal: controller?.signal,
+        userSystemPrompt: state.excludedContext.includes('system') ? undefined : state.userPreferences.system_prompt.trim(),
+        memoryInstructions: creativeMemoryInstructions(state, activeProjectId, [...state.excludedContext, 'system'], sessionId),
+        messages: contextState.messages,
+        reasoning: state.llmReasoning,
+        capabilities: (compiler) => [createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides }).agentTools(compiler)],
+        onModel: (agentRun) => updateMessage((message) => ({
+          ...message,
+          agentRun: { ...agentRun, cardIds: mentions.references.map((item) => item.id) },
+          content: '正在等待 Ekaki 回复。',
+          toolSteps: [{ ...agentStep, summary: agentRun.modelId }],
+        })),
+        onText: (content) => updateMessage((message) => ({ ...message, content })),
+        onToolStep: (step) => updateMessage((message) => ({
+          ...message,
+          toolSteps: step.status === 'running'
+            ? [...(message.toolSteps ?? []), step]
+            : message.toolSteps?.map((item) => item.id === step.id ? step : item),
+        })),
+        onTranscript: (transcript) => updateMessage((message) => ({
+          ...message,
+          agentRun: message.agentRun && { ...message.agentRun, transcript },
+        })),
+        onContextSummary: (contextSummary) => updateMessage((message) => ({
+          ...message,
+          agentRun: message.agentRun && { ...message.agentRun, contextSummary },
+        })),
+        onContextUsage: (contextUsage) => updateMessage((message) => ({
+          ...message,
+          agentRun: message.agentRun && { ...message.agentRun, contextUsage },
+        })),
+      });
+      const response = get().messages.find((message) => message.id === msgId);
+      const proposal = response?.proposals;
+      if (intent && !proposal?.length) {
+        const failure = response?.toolSteps?.slice().reverse().find((step) => step.status === 'error')?.detail;
+        throw new Error(failure || '这次没有生成有效配方。参考图和本轮设置已保留，可以重试。');
+      }
+      const variant = proposal?.length === 1 ? proposal[0] : undefined;
+      if (intent === 'generate' && variant) {
+        const count = variant.batchCount ?? 1;
+        if (!await approveAgentAction(state.agentPermissionMode, {
+          label: `提交生图 · ${variant.title}`,
+          scope: `${variant.finalSize ? `${variant.width} × ${variant.height}` : '工作流尺寸'} · ${variant.composition ? compositionLabel(variant.composition) : variant.pipelineMode === 'two_stage_hires' ? '二采' : '单采'} · ${count} 张 · ${state.comfyEndpoint}`,
+          session: sessionTitle,
+          requiresApproval: true,
+          parameters: { 工作流: variant.resolvedWorkflowId, 搭配: variant.rationale,
+            LoRA: variant.loras.filter((item) => item.enabled).map((item) => `${item.filename} × ${item.weight}`),
+            提示词: variant.positive, 负面词: variant.negative, 步数: variant.steps, CFG: variant.cfg },
+        }, controller?.signal)) throw new Error(agentApprovalDenied);
+        const current = get();
+        if (current.activeSessionId !== sessionId || current.comfyEndpoint !== state.comfyEndpoint)
+          throw new Error('已切换会话或 ComfyUI 地址，请回到原方案手动生图。');
+        updateMessage((message) => ({
+          ...message, toolSteps: [...(message.toolSteps ?? []), {
+            id: 'step_queue', name: 'queue_txt2img', label: `本机生图 · ${count} 张`, status: 'running',
+          }],
+        }));
+        const result = await current.runProposalVariant(msgId, variant, controller?.signal);
+        if ('error' in result) {
+          set((s) => ({ messages: patchMessageToolStep(s.messages, msgId, 'step_queue', { status: 'error', detail: result.error }) }));
+          throw new Error(result.error);
+        }
+        updateMessage((message) => ({
+          ...message, content: `已提交 ${count} 张 · ${variant.title}`,
+          toolSteps: message.toolSteps?.map((step) => step.id === 'step_queue'
+            ? { ...step, result: { taskId: result.promptId, artifactId: result.shotId } } : step),
+        }));
+      }
+      const activeSnapshot = get();
+      const canCommitMix =
+        !options?.retryAttachments &&
+        !isBlankSlate &&
+        activeSnapshot.activeSessionId === sessionId &&
+        (activeSnapshot.freshMix ?? activeSnapshot).selectedLoras === state.selectedLoras &&
+        (activeSnapshot.freshMix ?? activeSnapshot).autoLoras === state.autoLoras &&
+        activeSnapshot.removedLoras === state.removedLoras;
+      if (canCommitMix && (!state.freshMix || !hadPriorActivityBeforeTurn)) {
+        if (variant && variant.canEditLoras !== false && state.autoLoras) {
+          const committed = variant.loras.map(({ triggers, reason, ...selection }) => selection);
+          set({ selectedLoras: committed, autoLoras: true });
+          get().updateProjectSettings({ loras: committed, autoLoras: true });
+        } else if (state.freshMix && !hadPriorActivityBeforeTurn) {
+          set({
+            selectedLoras: state.freshMix.selectedLoras,
+            autoLoras: state.freshMix.autoLoras,
+          });
+          get().updateProjectSettings({
+            loras: state.freshMix.selectedLoras,
+            autoLoras: state.freshMix.autoLoras,
+          });
+        }
+      }
+      set((s) => {
+        const sentAttachmentsByMessage = new Map(s.sentAttachmentsByMessage);
+        sentAttachmentsByMessage.delete(msgId);
+        return {
+          messages: patchMessageToolStep(s.messages, msgId, agentStep.id, {
+            status: 'done',
+          }),
+          sentAttachmentsByMessage,
+          ...(!options?.retryAttachments && updateSessionDraft(s, sessionId, (draft) => ({
+            ...((proposal || response?.shotIds?.length) && draft.removedLoras === state.removedLoras && { removedLoras: [] }),
+            ...(draft.excludedContext === state.excludedContext && { excludedContext: [], inheritedCardIds: [], freshMix: undefined }),
+          }))),
+        };
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      updateMessage((message) => ({
+        ...message,
+        content: detail,
+        isError: true,
+        retryDraft,
+        toolSteps: message.toolSteps?.map((step) =>
+          step.status === 'running' && step.id !== 'step_queue'
+            ? { ...step, status: 'error', detail }
+            : step,
+        ),
+      }));
+      return { error: detail };
+    } finally {
+      if (controller) {
+        set((s) => {
+          const agentControllers = new Map(s.agentControllers);
+          agentControllers.delete(sessionId);
+          return { agentControllers };
+        });
+      }
+    }
+  })();
+}

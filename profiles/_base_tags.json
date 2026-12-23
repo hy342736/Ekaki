@@ -1,0 +1,28 @@
+{
+  "id": "_base_tags",
+  "display_name": "通用标签",
+  "prompt_style": "tag_based",
+  "quality_prefix": "",
+  "default_negative": "lowres, bad anatomy, bad hands, worst quality, low quality, blurry",
+  "recommended_params": {
+    "sampler": "euler_ancestral",
+    "scheduler": "normal",
+    "steps": 28,
+    "cfg": 5.5,
+    "resolutions": [
+      [
+        832,
+        1216
+      ],
+      [
+        1024,
+        1024
+      ],
+      [
+        1216,
+        832
+      ]
+    ]
+  },
+  "compiler_rules": "使用英文逗号分隔标签，按质量词、人数与主体、角色特征、服装、姿势与表情、背景与光影组织。保留专名和用户指定的标签权重。"
+}

@@ -1,0 +1,41 @@
+[package]
+name = "ekaki-core"
+version = "0.1.0-alpha.1"
+description = "Ekaki — Sky-Blue Anime ComfyUI & Pi Agent Studio"
+authors = ["Ekaki Contributors"]
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio-util = { version = "0.7", features = ["io"] }
+dirs = "6"
+subtle = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+safetensors = "0.8"
+png = "0.18"
+rusqlite = { version = "0.38", features = ["bundled"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "sync", "io-std", "signal", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "socks", "stream"] }
+nvml-wrapper = "0.10"
+url = "2"
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "serde"] }
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+rfd = "0.17"
+keyring = { version = "3.6", features = ["windows-native"] }
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }

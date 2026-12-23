@@ -1,0 +1,27 @@
+{
+  "id": "_base_natural",
+  "display_name": "通用自然语言",
+  "prompt_style": "natural_language",
+  "default_negative": "",
+  "recommended_params": {
+    "sampler": "euler",
+    "scheduler": "normal",
+    "steps": 28,
+    "cfg": 4,
+    "resolutions": [
+      [
+        832,
+        1216
+      ],
+      [
+        1024,
+        1024
+      ],
+      [
+        1216,
+        832
+      ]
+    ]
+  },
+  "compiler_rules": "用连贯的自然语言描述主体、动作、构图和光线。保留专名，仅混用必要的特征标签。"
+}

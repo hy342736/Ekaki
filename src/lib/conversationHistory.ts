@@ -1,0 +1,98 @@
+import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { ChatMessage } from '@/types/studio';
+
+export function historyText(message: AgentMessage) {
+  if (typeof message.content === 'string') return message.content;
+  return message.content.flatMap((part) => {
+    if (part.type === 'text') return [part.text];
+    if (part.type === 'toolCall') return [`${part.name} ${JSON.stringify(part.arguments)}`];
+    return [];
+  }).join('\n');
+}
+
+export function previousImages(messages: ChatMessage[], sessionId: string) {
+  const reply = [...messages].reverse().find((message) =>
+    message.sessionId === sessionId && message.role === 'assistant' && !incomplete(message) && message.agentRun,
+  );
+  return reply?.contextImages ?? [];
+}
+
+export function conversationHistory(sessionMessages: ChatMessage[], model: string) {
+  const newestFirst = [...sessionMessages].reverse();
+  const contextSummary = newestFirst.find((message) => message.agentRun?.contextSummary)?.agentRun?.contextSummary;
+  const start = contextSummary
+    ? sessionMessages.findIndex((message) => message.id === contextSummary.beforeMessageId)
+    : -1;
+  const history: { id: string; messages: AgentMessage[] }[] = [];
+  for (let i = Math.max(0, start); i < sessionMessages.length; i++) {
+    const message = sessionMessages[i];
+    if (message.role === 'user') {
+      const reply = sessionMessages[i + 1];
+      if (!message.content.trim() || (reply?.role === 'assistant' && incomplete(reply))) continue;
+      const references = reply?.agentRun?.references;
+      history.push({ id: message.id, messages: [{
+        role: 'user', content: references ? `${message.content}\n[当时的参考图] ${references}` : message.content, timestamp: 0,
+      }] });
+      continue;
+    }
+    if (incomplete(message) || message.id.startsWith('msg_carry_')) continue;
+
+    // A transcript can include steering from the workbench. Only replay the user's original message above.
+    const transcript = message.agentRun?.transcript?.filter((entry) => entry.role !== 'user').map<AgentMessage>((entry) => {
+      // Inventory and gallery results contain ratings that may have changed or been disabled.
+      if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_compatible_loras') {
+        return { ...entry, content: [{ type: 'text', text: '历史 LoRA 清单已省略，按需重新查询当前清单与评分。' }] };
+      }
+      if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_session_images') {
+        return { ...entry, content: entry.content.map((part) => {
+          if (part.type !== 'text' || !part.text.startsWith('[')) return part;
+          const images = JSON.parse(part.text, (key, value) => ['rating', 'liked_as', 'issues'].includes(key) ? undefined : value);
+          return { ...part, text: JSON.stringify(images) };
+        }) };
+      }
+      // Older inspections included the template's prompts. Keep the tool call/result pair intact.
+      if (entry.role === 'toolResult' && !entry.isError &&
+        ['inspect_custom_workflow', 'inspect_local_workflow', 'explain_workflow_topology'].includes(entry.toolName)) {
+        return { ...entry, content: [{ type: 'text', text: '上次工作流检查结果已省略，按需重新读取。' }] };
+      }
+      return entry;
+    });
+    if (transcript?.length) {
+      history.push({ id: message.id, messages: transcript });
+      continue;
+    }
+    const artifacts = message.shotIds ?? [];
+    const text = [message.content, artifacts.length && `本轮图片引用：${artifacts.join('、')}`]
+      .filter(Boolean).join('\n');
+    if (!text.trim()) continue;
+    history.push({ id: message.id, messages: [toAssistantMessage(text, message.agentRun?.modelId ?? model)] });
+  }
+
+  const latestTask = newestFirst.find((message) =>
+    message.toolSteps?.some((step) => step.id === 'step_queue'),
+  )?.toolSteps?.find((step) => step.id === 'step_queue');
+  const taskUpdate = latestTask?.status === 'done' && latestTask.result
+    ? `最近的生图任务已完成。任务 ID ${latestTask.result.taskId}，图片引用 ${latestTask.result.artifactId}。`
+    : latestTask?.status === 'error' ? `最近的生图任务失败：${latestTask.detail ?? latestTask.summary ?? '未返回错误详情'}` : '';
+  return { history, taskUpdate, contextSummary: start >= 0 ? contextSummary : undefined };
+}
+
+function incomplete(message: ChatMessage) {
+  return message.isError || message.toolSteps?.some((step) => step.id === 'step_agent' && step.status === 'running');
+}
+
+function toAssistantMessage(text: string, model: string): AgentMessage {
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: 'openai-completions',
+    provider: 'openai-compatible',
+    model,
+    usage: {
+      input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'stop',
+    timestamp: 0,
+  };
+}

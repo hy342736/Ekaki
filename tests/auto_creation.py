@@ -1,0 +1,367 @@
+"""Offline automatic creation and image transport regression. Pass a running Vite URL."""
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+from lora_mix import install_fixture
+
+
+def verify(page):
+    page.route("http://comfy-output.localhost/**", lambda route: route.fulfill(path=Path("public/atelier-cover.webp")))
+    install_fixture(page)
+    button = lambda name: page.get_by_role("button", name=name, exact=True)
+    page.evaluate("""() => {
+      window.noPlan = true;
+      const s = store.getState();
+      store.setState({excludedContext:[],freshMix:undefined, characters:[{...s.characters[0],avatarUrl:'/atelier-cover.webp'}]});
+      window.originalInvoke = __TAURI_INTERNALS__.invoke;
+      __TAURI_INTERNALS__.invoke = async (command,args) => {
+        if(command==='fetch_llm_completion') await new Promise(resolve => window.release=resolve);
+        return originalInvoke(command,args);
+      };
+    }""")
+    page.locator('input[accept="image/*"][multiple]').set_input_files("public/atelier-cover.webp")
+    page.wait_for_function("store.getState().draftAttachments[0]?.dataBase64")
+    page.get_by_label("参考用途：").select_option("composition")
+    page.get_by_label("Ekaki 对话输入框").fill("@角色/凛月 描述参考图")
+    button("发送创作需求").click()
+    page.wait_for_function("!!window.release")
+    expect(page.get_by_label("移除参考图")).to_have_count(0)
+    assert page.evaluate("store.getState().messages.at(-2).attachments.length===2")
+    page.evaluate("release(); __TAURI_INTERNALS__.invoke=originalInvoke")
+    page.wait_for_function("!store.getState().agentControllers.size")
+    assert page.evaluate("""() => {
+      const text=JSON.stringify(calls[0]);
+      return text.includes('角色卡封面图 2') && text.split('data:image/').length===3;
+    }""")
+    page.evaluate("store.getState().sendChatPrompt('你看懂刚刚那张图的效果了吗？')")
+    assert page.evaluate("""() => {
+      const pixels = body => JSON.stringify(body).match(/data:image[^"]+/g);
+      return pixels(calls[0])?.length===2 && JSON.stringify(pixels(calls[0]))===JSON.stringify(pixels(calls.at(-1)))
+        && !store.getState().messages.at(-2).attachments && !store.getState().draftAttachments.length;
+    }"""), "Follow-up lost image content"
+    page.get_by_role("button", name="本轮上下文，当前延续创作").click()
+    previous = page.get_by_role("switch", name="使用上轮参考图")
+    expect(previous).to_be_checked()
+    expect(page.locator("[data-conversation-context] img")).to_have_count(2)
+    previous.click()
+    button("完成").click()
+    page.evaluate("store.getState().sendChatPrompt('只看文字')")
+    assert page.evaluate("!JSON.stringify(calls.at(-1)).includes('data:image/')")
+    page.evaluate("store.getState().sendChatPrompt('再继续')")
+    assert page.evaluate("!JSON.stringify(calls.at(-1)).includes('data:image/')")
+    page.evaluate("""async () => {
+      const s=store.getState();
+      window.firstSession=s.activeSessionId;
+      await s.sendChatPrompt('@角色/凛月 看看封面');
+      s.createProject('独立工作区');
+      s.setExcludedContext([]);
+      await s.sendChatPrompt('看看有没有图');
+    }""")
+    assert page.evaluate("!JSON.stringify(calls.at(-1)).includes('data:image/')")
+    page.evaluate("store.getState().selectSession(firstSession)")
+    page.locator('input[accept="image/*"][multiple]').set_input_files("public/atelier-cover.webp")
+    page.wait_for_function("store.getState().draftAttachments[0]?.dataBase64")
+    page.evaluate("store.getState().sendChatPrompt('我换了一张图')")
+    assert page.evaluate("JSON.stringify(calls.at(-1)).split('data:image/').length===2")
+    page.evaluate("store.getState().sendChatPrompt('继续聊聊')")
+    assert page.evaluate("!JSON.stringify(calls.at(-1)).includes('data:image/')")
+    page.evaluate("store.getState().setExcludedContext(['history']);store.getState().sendChatPrompt('换主题')")
+    assert page.evaluate("!JSON.stringify(calls.at(-1)).includes('data:image/')")
+    print("PASS follow-up pixels, context preview, exclusion, new session and replacement")
+    page.evaluate("""async () => {
+      store.setState({messages:[],excludedContext:['card:rin']});
+      await store.getState().sendChatPrompt('@角色/凛月 你好');
+    }""")
+    assert page.evaluate("!JSON.stringify(calls.at(-1)).includes('data:image/')")
+    print("PASS sent image leaves composer before reply, model receives numbered card and attachment, excluded cover omitted")
+
+    page.evaluate("""async () => {
+      const s=store.getState();
+      const shot={id:'current',sessionId:s.activeSessionId,title:'测试',round:1,modelShort:'fixture',status:'neutral',
+        width:512,height:512,imageUrl:'/atelier-cover.webp',output:{filename:'result.png',subfolder:''},recipe:{positive:'landscape'}};
+      store.setState({shots:[shot,{...shot,id:'foreign',sessionId:'other'}],excludedContext:[],messages:[]});
+      window.reads=0;
+      __TAURI_INTERNALS__.invoke=async (cmd,args)=>{
+        if(cmd==='read_shot_reference'){reads++;return (await fetch('/atelier-cover.webp')).arrayBuffer()}
+        return originalInvoke(cmd,args);
+      };
+      window.noPlan=false;window.viewId='current';window.turnStep=0;
+      await s.sendChatPrompt('/gen 对比你生成的图，不要出图');
+    }""")
+    assert page.evaluate("""() => {
+      const m=store.getState().messages.at(-1);
+      return reads===1 && !jobs.length && !m.proposals && !m.isError &&
+        JSON.stringify(calls.at(-1)).includes('data:image/') &&
+        !JSON.stringify(m.agentRun.transcript).includes('"type":"image"');
+    }""")
+    page.evaluate("""async () => {
+      window.viewId='foreign'; window.turnStep=0;
+      await store.getState().sendChatPrompt('再看看图');
+    }""")
+    assert page.evaluate("reads===1 && store.getState().messages.at(-1).isError")
+    for key in ("outputs","history"):
+        page.evaluate("""async (key) => {
+          window.viewId=null;window.noPlan=true;store.setState({excludedContext:[key]});
+          await store.getState().sendChatPrompt('这张图是什么？');
+        }""",key)
+        assert page.evaluate("!calls.at(-1).tools.some(t=>t.function.name==='view_session_image') && reads===1")
+    page.evaluate("store.setState({shots:[],messages:[]})")
+    print("PASS generated image pixels, no transcript image, cross-session rejection and context switches")
+
+    page.evaluate(r"""() => {
+      window.lastRun = () => store.getState().autoCreationRuns.at(-1);
+      window.finish = () => store.getState().handleComfyCompleted({shot_id:lastRun().currentShotId,
+        prompt_id:'fake'+jobs.length,image_url:'/atelier-cover.webp',folder_type:'output',filename:jobs.length+'.png',subfolder:'',duration_sec:1});
+      window.fail = () => store.getState().handleComfyError({shot_id:lastRun().currentShotId,
+        error:{title:'模拟失败',detail:'test',suggestion:'retry'}});
+      window.plans = [];
+      const s=store.getState();
+      store.setState({selectedLoras:[{filename:'rin.safetensors',weight:0.72,locked:true,enabled:true,category:'character'}],
+        messages:[{role:'user',id:'prev',sessionId:s.activeSessionId,content:'统一画风为极光旧梦',timestamp:'00:00'}],
+        autoLoras:true,excludedContext:[],freshMix:undefined,comfyEndpoint:'http://127.0.0.1:8188',pipelineMode:'single_pass'});
+      __TAURI_INTERNALS__.invoke=async (cmd,args)=>{
+        if(cmd==='list_avoid_rules' && window.hold) await new Promise(resolve => window.resumeRules=resolve);
+        if(cmd!=='fetch_llm_completion') return originalInvoke(cmd,args);
+        const {channel,request}=args;
+        plans.push(request.body);
+        if (window.failuresLeft > 0) {
+          window.failuresLeft--;
+          throw new Error('模拟请求中断');
+        }
+        const name=request.body.tools[0].function.name;
+        const params=name==='creation_checklist' ? {items:[
+          {title:'角色立绘',promptDraft:'blue coat',fixedConstraints:'silver hair',variableNotes:'pose'},
+          {title:'表情差分',promptDraft:'smile',dependsOnIndex:0,fixedConstraints:'silver hair',variableNotes:'emotion'}
+        ]} : {positive:'mountain scene '+jobs.length,negative:'noise',steps:24,cfg:4,loras:[picks[jobs.length%2+1],{filename:'unknown'}],
+          ...(window.mixedSizeTask && (jobs.length%2===0 ? {width:1920,height:1080} : {width:1080,height:1920}) )};
+        const delta={role:'assistant',tool_calls:[{index:0,id:'call',type:'function',function:{name,arguments:JSON.stringify(params)}}]};
+        const chunk={id:'response',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta,finish_reason:'tool_calls'}]};
+        channel.onmessage({type:'headers',status:200,content_type:'text/event-stream'});
+        channel.onmessage({type:'chunk',bytes:new TextEncoder().encode('data: '+JSON.stringify(chunk)+'\n\ndata: [DONE]\n\n')});
+        channel.onmessage({type:'done'});
+      };
+    }""")
+    button("自动创作").click()
+    page.get_by_label("画幅尺寸", exact=True).select_option("1216×704")
+    page.get_by_role("switch", name="二采").click()
+    mode = page.get_by_label("自动创作方式")
+    mode.select_option("series")
+    page.get_by_label("导入创作清单文件").set_input_files({
+        "name": "素材清单.md",
+        "mimeType": "text/markdown",
+        "buffer": "角色立绘\n表情差分\n事件 CG".encode(),
+    })
+    expect(page.get_by_label("Ekaki 对话输入框")).to_have_value("角色立绘\n表情差分\n事件 CG")
+    page.get_by_label("Ekaki 对话输入框").fill("")
+    mode.select_option("series")
+    print("PASS importing a UTF-8 material checklist into the request")
+
+    def start(request, count):
+        page.get_by_label("Ekaki 对话输入框").fill(request)
+        if count != "checklist":
+            if count in (10, 50, "continuous"):
+                page.get_by_label("自动创作数量").select_option(str(count))
+            else:
+                page.get_by_label("自动创作数量").select_option("custom")
+                page.get_by_label("自定义生成数量").fill(str(count))
+        button("开始自动创作").click()
+
+    def queued():
+        page.wait_for_function("lastRun().currentShotId || lastRun().error")
+        assert page.evaluate("!!lastRun().currentShotId"), page.evaluate("lastRun().error")
+
+    start("设计不同山景", 10)
+    for index in range(10):
+        queued()
+        assert page.evaluate("jobs.length") == index + 1
+        if index == 0:
+            page.evaluate("store.setState({selectedLoras:[],pipelineMode:'single_pass',selectedComfyWorkflow:''})")
+        page.evaluate("finish()")
+        page.wait_for_function("i=>lastRun().completedCount===i", arg=index+1)
+    assert page.evaluate("""lastRun().status==='completed' && new Set(lastRun().shotIds).size===10 &&
+      jobs.every(j=>j.width===1216 && j.height===704 && j.single_image && j.steps===24 && j.cfg===4 &&
+        j.pipeline_mode==='two_stage_hires' && j.lora_weight===0.72 && j.loras.length===1) &&
+      new Set(jobs.map(j=>j.loras[0].filename)).size===2 && plans.every(p=>JSON.stringify(p).includes('极光旧梦')) &&
+      lastRun().mode==='series' && JSON.stringify(plans[0]).includes('主题系列')"""), page.evaluate("jobs[0]")
+    print("PASS ten serial images, fixed settings, changing compatible LoRAs, frozen session direction")
+    assert page.evaluate("""() => {
+      const inputs = plans.map(p=>p.messages.at(-1).content);
+      const prefix = inputs[0].split('"已完成张数"')[0];
+      return prefix.includes('候选LoRA') && inputs.every((s,i)=>s.startsWith(prefix) && JSON.parse(s).已完成张数===i);
+    }""")
+
+    button("自动创作").click()
+    page.evaluate("window.mixedSizeTask=true")
+    start("城市壁纸横屏 1920x1080 与竖屏 1080x1920 各一张", 2)
+    for index, expected in enumerate(((1920, 1080), (1080, 1920))):
+        queued()
+        assert page.evaluate("dims=>{const j=jobs.at(-1);return j.width===dims[0] && j.height===dims[1]}", arg=list(expected))
+        page.evaluate("finish()")
+        page.wait_for_function("i=>lastRun().completedCount===i", arg=index+1)
+    assert page.evaluate("lastRun().status==='completed' && jobs[10].width===1920 && jobs[10].height===1080 && jobs[11].width===1080 && jobs[11].height===1920")
+    page.evaluate("window.mixedSizeTask=false")
+    print("PASS typed explicit pixels choose from the requested per-image sizes")
+
+    button("自动创作").click()
+    start("夜晚的城市", 50)
+    queued()
+    button("创作任务").click()
+    button("暂停创作任务").click()
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().completedCount===1 && lastRun().status==='paused'")
+    assert page.evaluate("jobs.length===13")
+    button("调整后续创作").click()
+    page.get_by_label("后续创作方向").fill("继续设计夜晚城市横屏壁纸，加入雨后霓虹反光")
+    page.get_by_label("后续最终宽度").fill("1920")
+    page.get_by_label("后续最终高度").fill("1080")
+    button("应用到后续").click()
+    button("继续创作任务").click()
+    queued()
+    assert page.evaluate("jobs.at(-1).width===1920 && jobs.at(-1).height===1080 && JSON.stringify(plans.at(-1)).includes('雨后霓虹反光')"), page.evaluate("jobs.at(-1)")
+    button("停止创作任务").click()
+    page.wait_for_function("lastRun().status==='stopped'")
+    button("创作任务").click()
+    page.get_by_label("搜索创作任务").wait_for()
+    page.get_by_role("button", name="展开成图").first.click()
+    expect(page.get_by_role("button", name="收起成图").first).to_be_visible()
+    page.get_by_role("button", name="在图库中查看").first.click()
+    expect(page.get_by_text("本次任务 · 继续设计夜晚城市横屏壁纸，加入雨后霓虹反光")).to_be_visible()
+    expect(page.locator('[aria-label="成图筛选"] button').first).to_have_text("全部1")
+    button("本会话").click()
+    assert page.evaluate("!store.getState().galleryRunId")
+    button("创作任务").click()
+    page.get_by_label("搜索创作任务").fill("不可能命中的任务")
+    expect(page.get_by_text("没有找到符合条件的任务")).to_be_visible()
+    page.get_by_label("搜索创作任务").fill("雨后霓虹反光")
+    expect(page.get_by_role("button", name="展开成图")).to_have_count(1)
+    assert page.evaluate("store.getState().autoCreationRuns.length===3")
+    page.evaluate("window.shotCountBeforeDelete=store.getState().shots.length")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="删除任务记录：继续设计夜晚城市横屏壁纸，加入雨后霓虹反光").click()
+    assert page.evaluate("store.getState().autoCreationRuns.length===2 && store.getState().shots.length===shotCountBeforeDelete")
+    print("PASS task manager search, collapsed gallery, task gallery scope and record deletion while preserving images")
+    button("新建任务").click()
+
+    page.get_by_label("自动创作数量").select_option("custom")
+    page.get_by_label("自定义生成数量").fill("18")
+    page.get_by_label("Ekaki 对话输入框").fill("自定义数量测试，生成不同构图的城市夜景")
+    button("开始自动创作").click()
+    queued()
+    assert page.evaluate("lastRun().count===18")
+    button("创作任务").click()
+    button("停止创作任务").click()
+    page.wait_for_function("lastRun().status==='stopped'")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="删除任务记录：自定义数量测试，生成不同构图的城市夜景").click()
+    assert page.evaluate("store.getState().autoCreationRuns.length===2")
+    print("PASS custom count of 18 reaches the run queue")
+    button("新建任务").click()
+
+    mode.select_option("checklist")
+    expect(page.get_by_text("按清单完成", exact=True)).to_be_visible()
+    expect(page.get_by_label("自动创作数量")).to_have_count(0)
+    page.evaluate("window.failuresLeft=5; window.beforeChecklist=plans.length; window.jobsBeforeChecklist=jobs.length")
+    start("Galgame 素材表，统一银色背景", "checklist")
+    page.wait_for_function("lastRun().status==='paused'",timeout=25000)
+    assert page.evaluate("!lastRun().plan && plans.length===beforeChecklist+5 && jobs.length===jobsBeforeChecklist")
+    button("继续").last.click()
+    page.wait_for_function("lastRun().status==='awaiting_confirmation'")
+    assert page.evaluate("plans.length===beforeChecklist+6 && jobs.length===jobsBeforeChecklist")
+    print("PASS checklist pauses after five interrupted requests, resume still requires confirmation")
+    assert page.evaluate("lastRun().count==='checklist' && !('targetCount' in JSON.parse(plans.at(-1).messages.at(-1).content))")
+    button("创作任务").click()
+    page.get_by_text("素材清单计划 · 2 项").click()
+    page.get_by_label("提示词草稿").first.fill("blue coat in winter")
+    assert page.evaluate("lastRun().status==='awaiting_confirmation' && jobs.length===jobsBeforeChecklist")
+    button("确认计划").click()
+    assert page.evaluate("lastRun().count===2")
+    queued()
+    assert page.evaluate("JSON.stringify(plans.at(-1)).includes('统一银色背景') && JSON.stringify(plans.at(-1)).includes('in winter')")
+    page.evaluate("fail()")
+    page.get_by_label("提示词草稿").nth(1).fill("blue coat in winter, rainy window light")
+    assert page.evaluate("lastRun().plan[0].status==='failed' && lastRun().plan[1].promptDraft.includes('rainy window light')")
+    button("重试").click()
+    queued()
+    assert page.evaluate("lastRun().currentPlanItemId==='item-1'")
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().currentPlanItemId==='item-2' && lastRun().currentShotId")
+    page.evaluate("fail()")
+    button("跳过").click()
+    page.wait_for_function("lastRun().status==='completed'")
+    assert page.evaluate("lastRun().plan[1].status==='skipped' && lastRun().completedCount===1 && lastRun().count===2")
+    page.get_by_role("button", name="展开成图").first.click()
+    page.get_by_role("button",name="计划条目").click()
+    expect(page.get_by_text("角色立绘",exact=True).last).to_be_visible()
+    button("新建任务").click()
+    mode.select_option("explore")
+    print("PASS checklist auto-count, complete-plan stop, editable constraints, dependencies, retry and skip")
+
+    page.evaluate("""() => {
+      const s = store.getState();
+      const shot = s.shots.find(x=>x.recipe);
+      store.setState({shots:[
+        {...shot,id:'foreign',sessionId:'other',recipe:{...shot.recipe,style:'别的会话的画风'}},
+        {...shot,id:'local',status:'kept',recipe:{...shot.recipe,style:'本会话的画风',loras:[{filename:'style-note',category:'style',enabled:true,weight:1.2}]}},
+        ...s.shots]});
+      window.baseJobs=jobs.length; window.baseCalls=plans.length; window.failuresLeft=4;
+    }""")
+    start("延续画风测试", "continuous")
+    page.wait_for_function("!!lastRun().currentShotId",timeout=23000)
+    assert page.evaluate("""plans.length===baseCalls+5 && jobs.length===baseJobs+1 &&
+      JSON.stringify(plans.at(-1)).includes('本会话的画风') && JSON.stringify(plans.at(-1)).includes('style-note') &&
+      !JSON.stringify(plans.at(-1)).includes('别的会话的画风')""")
+    page.evaluate("window.failuresLeft=5; finish()")
+    page.wait_for_function("lastRun().status==='paused'",timeout=23000)
+    assert page.evaluate("lastRun().completedCount===1 && plans.length===baseCalls+10 && jobs.length===baseJobs+1 && lastRun().error.includes('连续 5 次')")
+    page.evaluate("window.failuresLeft=1; void store.getState().resumeAutoCreation(lastRun().id)")
+    page.wait_for_function("plans.length===baseCalls+11")
+    page.evaluate("store.getState().pauseAutoCreation(lastRun().id)")
+    page.wait_for_timeout(1200)
+    assert page.evaluate("plans.length===baseCalls+11 && jobs.length===baseJobs+1")
+    page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
+    print("PASS four failures recover, success resets, five pause, abort backoff and session style isolation")
+    button("自动创作").click()
+    page.evaluate("store.getState().setExcludedContext(['loras']); window.hold=true")
+    start("不同的日出", "continuous")
+    page.wait_for_function("!!window.resumeRules")
+    n=page.evaluate("jobs.length")
+    button("创作任务").click()
+    button("暂停创作任务").click()
+    page.evaluate("hold=false; resumeRules()")
+    page.wait_for_timeout(250)
+    assert page.evaluate("jobs.length") == n
+    button("继续创作任务").click()
+    queued()
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
+    assert page.evaluate("JSON.parse(plans.at(-1).messages.at(-1).content).近期反馈.length===1 && JSON.parse(plans.at(-1).messages.at(-1).content).近期反馈.every(f=>!f.loras)")
+    button("停止创作任务").click()
+    assert page.evaluate("lastRun().status==='stopped'")
+    page.evaluate("""async () => {
+      const run=lastRun(), shot=store.getState().shots.find(s=>s.id===run.shotIds[0]);
+      const settings={...run.settings,memoryInstructions:['[项目设定]\\n自选画风\\n[项目常驻画风预设]\\n画风预设：旧预设\\n标签系提示词：old','[长期喜好]\\n柔光']};
+      store.getState().restoreAutoCreationRuns([{...run,settings,id:'restored',status:'running',completedCount:0,shotIds:[],currentShotId:shot.id}]);
+      store.setState({comfyEndpoint:'https://example.invalid'});
+      await store.getState().createAutoCreation('禁止远端提交',10);
+    }""")
+    page.wait_for_function("lastRun().completedCount===1")
+    assert page.evaluate("lastRun().settings.memoryInstructions") == ['[项目设定]\n自选画风','[长期喜好]\n柔光']
+    assert page.evaluate("lastRun().id==='restored' && lastRun().status==='paused' && !lastRun().currentShotId && lastRun().pausedByRestart")
+    assert page.evaluate("jobs.length") == n+2
+    print("PASS continuous mode, pause before submit, restart reconciliation and remote rejection")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as p:
+        browser=p.chromium.launch()
+        page=browser.new_page(viewport={"width":1280,"height":800})
+        page.set_default_timeout(6500)
+        errors=[]
+        page.on("pageerror", lambda error: errors.append(error.stack))
+        try:
+            verify(page)
+            assert not errors, errors
+        except Exception:
+            print(errors, page.locator("body").inner_text()[:700])
+            raise
+        finally:
+            browser.close()

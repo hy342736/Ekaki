@@ -1,0 +1,32 @@
+appId: dev.ekaki.studio
+productName: Ekaki
+copyright: Ekaki Contributors
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/main.cjs
+  - dist-electron/preload.cjs
+  - package.json
+extraResources:
+  - from: dist-electron/bin
+    to: bin
+    filter:
+      - ekaki-core.exe
+  - from: profiles
+    to: profiles
+  - from: workflows
+    to: workflows
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

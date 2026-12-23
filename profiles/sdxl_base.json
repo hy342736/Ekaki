@@ -1,0 +1,9 @@
+{
+  "id": "sdxl_base",
+  "extends": "_base_tags",
+  "display_name": "SDXL Base",
+  "recommended_params": {
+    "sampler": "dpmpp_2m_sde",
+    "cfg": 6.5
+  }
+}

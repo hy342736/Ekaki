@@ -1,0 +1,571 @@
+import { approveAgentAction, agentApprovalDenied } from '@/lib/agentPermissions';
+import { isLoopbackEndpoint } from '@/lib/comfyOutput';
+import { creativeMemoryInstructions } from '@/lib/creativeMemory';
+import { aestheticInstructions } from '@/lib/aestheticMemory';
+import { needsPlanConfirmation, normalizePlanItems, requestedImageSizes, selectNextPlanItem, validatePlanForConfirm, reconcilePlanAfterRestart } from '@/lib/autoCreationPlanner';
+import { getLlmSettings } from '@/lib/tauri-ipc';
+import { planAutoCreationChecklist, PlanningExhausted } from '@/lib/studioAgent';
+import { resolveMentions } from '@/lib/mentions';
+import { createComfyCapability } from '@/stores/comfyCapability';
+import { formatTimestamp } from '@/stores/comfyWorkflowResolver';
+import type { AutoCreationCreateOptions, AutoCreationRun, AutoCreationSettingsSnapshot } from '@/types/autoCreation';
+import type { AutoCreationSlice, StudioSliceCreator, StudioState } from '@/stores/types';
+
+const workers = new Set<string>();
+const planningControllers = new Map<string, AbortController>();
+
+function currentMemory(settings: AutoCreationSettingsSnapshot, state: StudioState) {
+  const saved = settings.memoryInstructions ?? [];
+  return settings.excludedContext.includes('preferences') ? saved : [...saved, ...aestheticInstructions(state.shots, state.visualProfile)];
+}
+
+function waitForShot(get: () => StudioState, runId: string, shotId: string): Promise<'completed' | 'failed' | 'stopped' | 'cancelled'> {
+  return new Promise((resolve) => {
+    const poll = () => {
+      const state = get();
+      const run = state.autoCreationRuns.find((item) => item.id === runId);
+      if (!run || run.status === 'stopped' || run.status === 'stopping') return resolve('stopped');
+      if (!run.currentShotId) return resolve('cancelled');
+      const shot = state.shots.find((item) => item.id === shotId);
+      if (!shot) return resolve('failed');
+      if (shot.status !== 'generating') return resolve('completed');
+      window.setTimeout(poll, 500);
+    };
+    poll();
+  });
+}
+
+async function planChecklist(run: AutoCreationRun, get: () => StudioState, set: Parameters<StudioSliceCreator<AutoCreationSlice>>[0]) {
+  const { id, messageId, count, settings } = run;
+  if (!settings) throw new Error('缺少创作任务配置。');
+  const controller = new AbortController();
+  planningControllers.set(id, controller);
+  try {
+    const route = await getLlmSettings();
+    if (!route) throw new Error('请先在设置中选择自动创作使用的对话模型。');
+    const result = await planAutoCreationChecklist(
+      route,
+      get().llmReasoning[route.id],
+      currentMemory(settings, get()),
+      {
+        request: run.request,
+        recentRequests: settings.recentRequests,
+        ...(typeof count === 'number' && { targetCount: count }),
+        characters: settings.cardSnapshot.map(({ name, kind, triggerWord, appearanceTags, negativeAvoid }) =>
+          ({ name, kind, triggerWord, appearanceTags, negativeAvoid })),
+      },
+      controller.signal,
+      (content) => set((current) => ({
+        messages: current.messages.map((message) => message.id === messageId ? { ...message, content } : message),
+      })),
+    );
+    const currentRun = get().autoCreationRuns.find((item) => item.id === id);
+    if (!currentRun || currentRun.status !== 'planning') return;
+    const plan = normalizePlanItems(result.items);
+    set((current) => ({
+      autoCreationRuns: current.autoCreationRuns.map((item) => item.id === id
+        ? { ...item, status: 'awaiting_confirmation', plan, planConfirmed: false, error: undefined } : item),
+      messages: current.messages.map((message) => message.id === messageId
+        ? { ...message, isError: false, content: `已整理 ${plan.length} 条素材计划，请检查并确认后开始生成。` } : message),
+    }));
+  } catch (error) {
+    const currentRun = get().autoCreationRuns.find((item) => item.id === id);
+    if (currentRun?.status === 'stopped' || currentRun?.status === 'stopping' || controller.signal.aborted) return;
+    const detail = error instanceof Error ? error.message : String(error);
+    set((current) => ({
+      autoCreationRuns: current.autoCreationRuns.map((item) => item.id === id
+        ? { ...item, status: error instanceof PlanningExhausted ? 'paused' : 'failed', error: detail } : item),
+      messages: current.messages.map((message) => message.id === messageId
+        ? { ...message, content: detail, isError: true } : message),
+    }));
+  } finally {
+    if (planningControllers.get(id) === controller) planningControllers.delete(id);
+  }
+}
+
+async function runQueue(runId: string, get: () => StudioState, set: Parameters<StudioSliceCreator<AutoCreationSlice>>[0]) {
+  if (workers.has(runId)) return;
+  workers.add(runId);
+  try {
+    while (true) {
+      const state = get();
+      const run = state.autoCreationRuns.find((item) => item.id === runId);
+      if (!run || run.status === 'stopped' || run.status === 'stopping') break;
+      if (run.status === 'planning' || run.status === 'awaiting_confirmation' || run.status === 'failed' || run.status === 'completed') break;
+
+      if (typeof run.count === 'number' && run.completedCount >= run.count) {
+        set((current) => ({
+          autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+            ? { ...item, status: 'completed', error: undefined } : item),
+          messages: current.messages.map((message) => message.id === run.messageId
+            ? { ...message, content: `自动创作完成 · ${run.completedCount} 张` } : message),
+        }));
+        break;
+      }
+
+      if (run.currentShotId) {
+        const result = await waitForShot(get, run.id, run.currentShotId);
+        if (result === 'stopped') break;
+        if (result === 'cancelled') continue;
+        if (result === 'failed') {
+          const detail = '本张生成失败，请检查错误信息后重试或跳过。';
+          set((current) => ({
+            autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+              ? {
+                  ...item,
+                  status: item.currentPlanItemId ? 'paused' : 'failed',
+                  error: detail,
+                  plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId
+                    ? { ...planItem, status: 'failed', error: '本张生成失败。' } : planItem),
+                  currentShotId: undefined,
+                  currentPlanItemId: undefined,
+                } : item),
+            messages: current.messages.map((message) => message.id === run.messageId
+              ? { ...message, content: detail, isError: true } : message),
+          }));
+          break;
+        }
+        const completedShot = get().shots.find((shot) => shot.id === run.currentShotId);
+        set((current) => ({
+          autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+            ? {
+                ...item,
+                completedCount: item.completedCount + 1,
+                shotIds: completedShot ? [...item.shotIds, completedShot.id] : item.shotIds,
+                plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId
+                  ? { ...planItem, status: 'completed', shotId: completedShot?.id, error: undefined } : planItem),
+                currentShotId: undefined,
+                currentPlanItemId: undefined,
+              } : item),
+        }));
+        continue;
+      }
+
+      if (run.status === 'paused') break;
+
+      const nextPlan = run.planConfirmed ? selectNextPlanItem(run.plan ?? []) : undefined;
+      if (run.mode === 'checklist' && nextPlan?.kind === 'completed') {
+        const skipped = run.plan?.filter((item) => item.status === 'skipped').length ?? 0;
+        set((current) => ({
+          autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+            ? { ...item, status: 'completed', error: undefined } : item),
+          messages: current.messages.map((message) => message.id === run.messageId
+            ? { ...message, content: `素材清单已处理 · ${run.completedCount} 张完成${skipped ? ` · ${skipped} 项跳过` : ''}` } : message),
+        }));
+        break;
+      }
+      if (nextPlan?.kind === 'blocked') {
+        set((current) => ({
+          autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+            ? { ...item, status: 'paused', error: '计划被前置依赖阻塞。请重试失败条目，或跳过无法完成的条目。' } : item),
+          messages: current.messages.map((message) => message.id === run.messageId
+            ? { ...message, content: '计划被前置依赖阻塞，已暂停。请重试失败条目，或跳过无法完成的条目。' } : message),
+        }));
+        break;
+      }
+
+      const currentSession = state.sessions.find((session) => session.id === run.sessionId);
+      if (!currentSession || currentSession.projectId !== run.projectId) {
+        set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+          ? { ...item, status: 'failed', error: '创作会话已删除。' } : item) }));
+        break;
+      }
+
+      const messageId = run.messageId;
+      const controller = new AbortController();
+      planningControllers.set(runId, controller);
+      const updateMessage = (update: (message: StudioState['messages'][number]) => StudioState['messages'][number]) => set((current) => ({
+        messages: current.messages.map((message) => message.id === messageId ? update(message) : message),
+      }));
+      const settings = run.settings;
+      const planItem = nextPlan?.kind === 'item' ? nextPlan.item : undefined;
+      const modeHint = run.mode === 'explore'
+        ? '创作方式：灵感抽卡。围绕用户给定的大方向自由探索，每张改变场景、动作、构图或视觉焦点，避免重复。'
+        : run.mode === 'series'
+          ? '创作方式：主题系列。整组保持同一角色和核心画风，变化场景、动作、镜头和情绪，形成连贯系列。'
+          : '';
+      const planPrompt = [modeHint, planItem ? [run.request, '本张以用户确认的计划条目为准：', planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes]
+        .filter(Boolean).join('\n') : nextPlan?.kind === 'completed'
+          ? `${run.request}\n计划条目已完成。请结合已完成条目的提示词和近期生成结果，继续设计不重复的补充画面。`
+          : run.request].filter(Boolean).join('\n\n');
+      const itemSizeText = planItem && [planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes].join(' ');
+      const requestedSizes = itemSizeText ? requestedImageSizes(itemSizeText) : [];
+      const effectiveRequestedSizes = requestedSizes.length ? requestedSizes : requestedImageSizes(run.request);
+      const previousPlanItems = run.plan?.filter((item) => item.status === 'completed' &&
+        (planItem ? item.id === planItem.dependsOnId : true)).slice(planItem ? -1 : -5) ?? [];
+      if (planItem) set((current) => ({
+        autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId ? {
+          ...item,
+          currentPlanItemId: planItem.id,
+          plan: item.plan?.map((entry) => entry.id === planItem.id ? { ...entry, status: 'running', error: undefined } : entry),
+        } : item),
+      }));
+      const runState: StudioState = settings ? {
+        ...state,
+        comfyEndpoint: settings.comfyEndpoint,
+        selectedComfyWorkflow: settings.workflowId,
+        selectedCheckpoint: settings.checkpoint,
+        selectedModelKind: settings.modelKind,
+        activeProfileId: settings.profileId,
+        pipelineMode: settings.pipelineMode,
+        composition: settings.composition,
+        autoLoras: settings.autoLoras,
+        selectedLoras: settings.selectedLoras,
+        removedLoras: settings.removedLoras,
+        excludedContext: settings.excludedContext,
+        inheritedCardIds: settings.inheritedCardIds,
+        activeSessionId: run.sessionId,
+        shots: settings.excludedContext.some((key) => key === 'history' || key === 'outputs' || key === 'loras')
+          ? [] : state.shots.filter((shot) => shot.sessionId === run.sessionId),
+        characters: settings.cardSnapshot.map((card) => ({ ...card, avatarUrl: '' })),
+      } : state;
+      const mentions = resolveMentions(run.request, runState.characters, runState.inheritedCardIds, runState.excludedContext);
+      const capability = createComfyCapability({
+        intent: 'generate', workflowAdvice: false, reverseStyle: false, styleAnalysisOnly: false,
+        state: runState, get, set, sessionId: run.sessionId, activeProjectId: run.projectId,
+        promptBody: planPrompt, mentions, msgId: messageId, direct: false,
+        dailyDate: new Date().toLocaleDateString('sv-SE'),
+        compileStep: { id: `auto_${run.id}`, name: 'auto_creation', label: '自动设计本张画面', status: 'running' },
+        updateMessage,
+        generationOverrides: settings && {
+          width: settings.width,
+          height: settings.height,
+          steps: settings.steps, cfg: settings.cfg,
+          pipelineMode: settings.composition?.second ? 'single_pass' : settings.pipelineMode,
+        },
+      });
+      updateMessage((message) => ({
+        ...message,
+        isError: false,
+        content: `自动创作进行中 · ${run.completedCount + 1}${typeof run.count === 'number' ? ` / ${run.count}` : ''} 张${planItem ? ` · ${planItem.title}` : ''}`,
+      }));
+
+      const recentIds = new Set(run.shotIds.slice(-12));
+      // Even a fresh chat needs its own task history to avoid designing the same picture twice.
+      const recent = state.shots.filter((shot) => recentIds.has(shot.id));
+      try {
+        const queued = await capability.generateDaily(new Date().toLocaleDateString('sv-SE'), {
+          request: planPrompt,
+          completedCount: run.completedCount,
+          planItem,
+          requestedSizes: effectiveRequestedSizes,
+          completedPlanItems: previousPlanItems.map((item) => ({
+            title: item.title,
+            prompt: state.shots.find((shot) => shot.id === item.shotId)?.recipe?.positive.slice(0, 350),
+          })),
+          recentPrompts: recent
+            .slice(0, 8).map((shot) => shot.recipe?.positive.slice(0, 350)),
+          recentFeedback: runState.excludedContext.includes('preferences') ? undefined : recent.map((shot) => ({
+            status: shot.status,
+            rating: shot.rating,
+            issues: shot.issues,
+            likedAs: shot.likedAs,
+            prompt: shot.recipe?.positive.slice(0, 220),
+            loras: runState.excludedContext.includes('loras') ? undefined : shot.recipe?.loras?.filter((item) => item.enabled && item.weight !== 0)
+              .map(({ filename, weight }) => ({ filename, weight })),
+          })),
+          signal: controller.signal,
+          onRetry: (content) => updateMessage((message) => ({ ...message, content })),
+          memoryInstructions: settings && currentMemory(settings, state),
+          recentRequests: settings?.recentRequests,
+        });
+        if (planningControllers.get(runId) === controller) planningControllers.delete(runId);
+        if ('error' in queued) throw new Error(String(queued.error));
+        const currentRun = get().autoCreationRuns.find((item) => item.id === runId);
+        if (!currentRun || currentRun.status === 'stopping' || currentRun.status === 'stopped') {
+          await get().interruptGeneration(queued.shotId);
+          set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId && item.status === 'stopping'
+            ? { ...item, status: 'stopped', currentShotId: undefined } : item) }));
+          break;
+        }
+        set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+          ? { ...item, currentShotId: queued.shotId } : item) }));
+        updateMessage((message) => ({ ...message, content: `自动创作 · 正在生成第 ${run.completedCount + 1} 张` }));
+      } catch (error) {
+        if (planningControllers.get(runId) === controller) planningControllers.delete(runId);
+        updateMessage((message) => ({ ...message, toolSteps: message.toolSteps?.filter((step) => step.status !== 'running') }));
+        const currentRun = get().autoCreationRuns.find((item) => item.id === runId);
+        if (!currentRun || currentRun.status === 'stopped' || currentRun.status === 'stopping') break;
+        if (controller.signal.aborted) {
+          set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId ? {
+            ...item,
+            currentShotId: undefined,
+            currentPlanItemId: undefined,
+            plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId && planItem.status === 'running'
+              ? { ...planItem, status: 'pending' } : planItem),
+          } : item) }));
+          continue;
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        set((current) => ({
+          autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId && item.status !== 'stopped' && item.status !== 'stopping'
+            ? {
+              ...item,
+              status: item.currentPlanItemId || error instanceof PlanningExhausted ? 'paused' : 'failed',
+              error: detail,
+              plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId
+                ? { ...planItem, status: 'failed', error: detail } : planItem),
+              currentShotId: undefined,
+              currentPlanItemId: undefined,
+            } : item),
+          messages: current.messages.map((message) => message.id === run.messageId
+            ? { ...message, content: detail, isError: true } : message),
+        }));
+        break;
+      }
+    }
+  } finally {
+    planningControllers.delete(runId);
+    workers.delete(runId);
+  }
+}
+
+export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (set, get) => ({
+  autoCreationRuns: [],
+  autoCreationOpen: false,
+  setAutoCreationOpen: (open) => set(open
+    ? { autoCreationOpen: true, navSection: 'workspace', sessionTab: 'chat', sendMode: 'agent', galleryRunId: undefined }
+    : { autoCreationOpen: false }),
+  updateAutoCreationRun: (runId, patch) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (!run || !['awaiting_confirmation', 'running', 'paused'].includes(run.status)) return;
+    const request = patch.request?.trim();
+    if (patch.request !== undefined && !request) return get().showToast('创作方向不能为空。', 'warn');
+    set((state) => ({
+      autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
+        ...item,
+        ...(request !== undefined && { request }),
+        ...(patch.settings && item.settings && { settings: { ...item.settings, ...patch.settings } }),
+      } : item),
+    }));
+  },
+  deleteAutoCreationRun: (runId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (!run || !['completed', 'stopped', 'failed'].includes(run.status)) return;
+    set((state) => ({
+      autoCreationRuns: state.autoCreationRuns.filter((item) => item.id !== runId),
+      messages: state.messages.filter((message) => message.id !== run.messageId && message.id !== `msg_user_${runId}`),
+    }));
+    get().showToast('已删除任务记录，成图仍保留在图库中。', 'info');
+  },
+
+  restoreAutoCreationRuns: (runs) => {
+    const autoCreationRuns = runs.map((run) => {
+      const restored = reconcilePlanAfterRestart(run);
+      const settings = restored.settings;
+      if (!settings?.memoryInstructions) return restored;
+      // Older snapshots appended the bundled style to the end of the project section.
+      const memoryInstructions = settings.memoryInstructions.map((section) =>
+        section.replace(/(?:^|\n)\[项目常驻画风预设\]\n画风预设：[\s\S]*$/, '')).filter(Boolean);
+      return { ...restored, settings: { ...settings, memoryInstructions } };
+    });
+    set({ autoCreationRuns });
+    for (const run of autoCreationRuns) {
+      if (run.status === 'paused' && run.currentShotId) void runQueue(run.id, get, set);
+    }
+  },
+
+  createAutoCreation: async (request, count, options?: AutoCreationCreateOptions) => {
+    const state = get();
+    const trimmed = request.trim();
+    if (!trimmed) return;
+    if (!isLoopbackEndpoint(state.comfyEndpoint)) {
+      state.showToast('自动创作需要连接本机 ComfyUI。', 'warn');
+      return;
+    }
+    const session = state.sessions.find((item) => item.id === state.activeSessionId);
+    if (!session) return;
+    const project = state.projects.find((item) => item.id === session.projectId);
+    const needsPlan = options?.mode === 'checklist' || options?.requirePlan === true || needsPlanConfirmation(trimmed);
+    if (!await approveAgentAction(state.agentPermissionMode, {
+      label: '开始自动创作',
+      scope: `AI 将根据你的需求逐张设计并提交${count === 'checklist' ? '清单中的全部任务' : count === 'continuous' ? '不限数量' : `最多 ${count} 张`}到本机 ComfyUI。任务运行期间不会逐张再次询问。`,
+      session: session.title,
+      requiresApproval: true,
+      parameters: { 数量: count, 需求: trimmed },
+    })) {
+      state.showToast(agentApprovalDenied, 'info');
+      return;
+    }
+    const id = crypto.randomUUID();
+    const messageId = `msg_auto_${id}`;
+    const loraState = state.freshMix ?? state;
+    const cardSnapshot = resolveMentions(trimmed, state.characters, state.inheritedCardIds, state.excludedContext).cards
+      .map(({ id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile, portable }) => ({
+        id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile,
+        portable: portable && { ...portable, reference_images: [] },
+      }));
+    // Only freeze explicit settings. Scores are read again before each design.
+    const memoryInstructions = creativeMemoryInstructions({ ...state, shots: [], visualProfile: undefined }, session.projectId, state.excludedContext, session.id);
+    const previous = !state.excludedContext.includes('history') && !state.excludedContext.includes('outputs')
+      ? state.shots.find((shot) => shot.sessionId === session.id && shot.recipe && (shot.status === 'kept' || shot.status === 'neutral'))?.recipe
+      : undefined;
+    if (previous) {
+      const style = {
+        style: previous.style,
+        prompt: previous.style ? undefined : previous.positive.slice(0, 500),
+        loras: state.excludedContext.includes('loras') ? undefined : previous.loras
+          ?.filter((item) => item.enabled && (item.category === 'style' || item.category === 'lighting'))
+          .map(({ filename, weight }) => ({ filename, weight })),
+      };
+      memoryInstructions.push(`本会话上一张成图的画风参考，仅在符合本轮需求时延续，不沿用旧主题或覆盖手选参数。\n${JSON.stringify(style)}`);
+    }
+    const recentRequests = state.excludedContext.includes('history') ? undefined : state.messages
+      .filter((message) => message.sessionId === session.id && message.role === 'user' && !message.content.startsWith('自动创作 · '))
+      .slice(-8).map((message) => message.content.slice(0, 600));
+    const dimensions = project?.pinnedContext?.dimensions;
+    const width = options ? options.width : Number(state.composerOverridesDraft.width) || Number(dimensions?.width);
+    const height = options ? options.height : Number(state.composerOverridesDraft.height) || Number(dimensions?.height);
+    const run: AutoCreationRun = {
+      id, projectId: session.projectId, sessionId: session.id, messageId,
+      request: trimmed, mode: options?.mode ?? 'explore', count, planConfirmed: needsPlan ? false : undefined, status: needsPlan ? 'planning' : 'running', createdAt: new Date().toISOString(),
+      completedCount: 0, shotIds: [],
+      settings: {
+        comfyEndpoint: state.comfyEndpoint,
+        workflowId: options?.workflowId ?? state.selectedComfyWorkflow,
+        checkpoint: state.selectedCheckpoint,
+        steps: options?.steps, cfg: options?.cfg,
+        modelKind: state.selectedModelKind,
+        profileId: state.activeProfileId,
+        ...(width !== undefined && Number.isInteger(width) && width > 0 && { width }),
+        ...(height !== undefined && Number.isInteger(height) && height > 0 && { height }),
+        pipelineMode: options?.pipelineMode ?? state.pipelineMode ?? 'single_pass',
+        composition: options ? options.composition : state.composition,
+        autoLoras: loraState.autoLoras,
+        selectedLoras: loraState.selectedLoras,
+        removedLoras: state.removedLoras,
+        excludedContext: state.excludedContext,
+        inheritedCardIds: state.inheritedCardIds,
+        memoryInstructions,
+        recentRequests,
+        cardSnapshot,
+      },
+    };
+    set((current) => ({
+      ...(current.activeSessionId === session.id && current.autoCreationOpen && current.composerDraft.trim() === trimmed
+        ? { composerDraft: '', autoCreationOpen: false } : {}),
+      autoCreationRuns: [...current.autoCreationRuns, run],
+      messages: [...current.messages,
+        { id: `msg_user_${id}`, sessionId: session.id, role: 'user', content: `自动创作 · ${count === 'checklist' ? '按清单完成' : count === 'continuous' ? '持续生成' : `${count} 张`}\n${trimmed}`, timestamp: formatTimestamp() },
+        { id: messageId, sessionId: session.id, role: 'assistant', content: needsPlan ? '正在整理素材清单…' : '正在准备自动创作…', timestamp: formatTimestamp(), toolSteps: [] },
+      ],
+    }));
+    if (!needsPlan) {
+      void runQueue(id, get, set);
+      return;
+    }
+    await planChecklist(run, get, set);
+  },
+
+  pauseAutoCreation: (runId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (run?.status !== 'running') return;
+    set((state) => ({
+      autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? { ...item, status: 'paused' } : item),
+      messages: state.messages.map((message) => message.id === run.messageId ? { ...message, content: '自动创作已暂停。' } : message),
+    }));
+    planningControllers.get(runId)?.abort();
+  },
+
+  resumeAutoCreation: async (runId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (run?.status !== 'paused') return;
+    const planning = run.planConfirmed === false && !run.plan;
+    set((state) => ({
+      autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId
+        ? { ...item, status: planning ? 'planning' : 'running', pausedByRestart: false, error: undefined } : item),
+      ...(planning && { messages: state.messages.map((message) => message.id === run.messageId
+        ? { ...message, content: '正在整理素材清单…', isError: false } : message) }),
+    }));
+    if (planning) return planChecklist(run, get, set);
+    await runQueue(runId, get, set);
+  },
+
+  stopAutoCreation: async (runId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (!run || ['completed', 'stopped', 'failed', 'stopping'].includes(run.status)) return;
+    set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? { ...item, status: 'stopping' } : item) }));
+    planningControllers.get(runId)?.abort();
+    if (run.currentShotId) await get().interruptGeneration(run.currentShotId);
+    const finishedShot = run.currentShotId ? get().shots.find((item) => item.id === run.currentShotId && item.status !== 'generating') : undefined;
+    set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
+      ...item,
+      status: 'stopped',
+      completedCount: item.completedCount + (finishedShot ? 1 : 0),
+      shotIds: finishedShot ? [...item.shotIds, finishedShot.id] : item.shotIds,
+      currentShotId: undefined,
+      currentPlanItemId: undefined,
+      plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId && planItem.status === 'running'
+        ? finishedShot
+          ? { ...planItem, status: 'completed', shotId: finishedShot.id }
+          : { ...planItem, status: 'pending' }
+        : planItem),
+    } : item), messages: state.messages.map((message) => message.id === run.messageId
+      ? { ...message, content: '自动创作已停止。' } : message) }));
+  },
+
+  updateAutoCreationPlan: (runId, items) => set((state) => ({
+    autoCreationRuns: state.autoCreationRuns.map((run) => {
+      if (run.id !== runId || !run.plan || !['awaiting_confirmation', 'running', 'paused'].includes(run.status)) return run;
+      if (!run.planConfirmed) return { ...run, plan: items };
+      return {
+        ...run,
+        plan: run.plan.map((item) => {
+          if (item.status !== 'pending') return item;
+          const edited = items.find((entry) => entry.id === item.id);
+          return edited ? {
+            ...item,
+            title: edited.title,
+            promptDraft: edited.promptDraft,
+            fixedConstraints: edited.fixedConstraints,
+            variableNotes: edited.variableNotes,
+          } : item;
+        }),
+      };
+    }),
+  })),
+
+  confirmAutoCreationPlan: (runId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (!run || run.status !== 'awaiting_confirmation' || run.planConfirmed) return;
+    const plan = run.plan ?? [];
+    const error = validatePlanForConfirm(plan);
+    if (error) return get().showToast(error, 'warn');
+    if (plan.length > (typeof run.count === 'number' ? run.count : 50)) {
+      return get().showToast(`本次最多生成 ${typeof run.count === 'number' ? run.count : 50} 张，请删除多余计划条目。`, 'warn');
+    }
+    set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId
+      ? { ...item, count: item.mode === 'checklist' ? plan.length : item.count, status: 'running', planConfirmed: true, error: undefined } : item) }));
+    void runQueue(runId, get, set);
+  },
+
+  retryAutoCreationPlanItem: (runId, itemId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (run?.status !== 'paused' || run.currentShotId || run.currentPlanItemId || !run.plan?.some((item) => item.id === itemId && item.status === 'failed')) return;
+    set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
+      ...item,
+      status: 'running',
+      error: undefined,
+      currentShotId: undefined,
+      currentPlanItemId: undefined,
+      plan: item.plan?.map((entry) => entry.id === itemId
+        ? { ...entry, status: 'pending', error: undefined } : entry),
+    } : item) }));
+    void runQueue(runId, get, set);
+  },
+
+  skipAutoCreationPlanItem: (runId, itemId) => {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (run?.status !== 'paused' || run.currentShotId || run.currentPlanItemId || !run.plan?.some((item) => item.id === itemId && (item.status === 'failed' || item.status === 'pending'))) return;
+    set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
+      ...item,
+      status: 'running',
+      error: undefined,
+      currentShotId: undefined,
+      currentPlanItemId: undefined,
+      plan: item.plan?.map((entry) => entry.id === itemId
+        ? { ...entry, status: 'skipped', error: undefined } : entry),
+    } : item) }));
+    void runQueue(runId, get, set);
+  },
+});

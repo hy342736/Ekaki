@@ -1,0 +1,35 @@
+# 竞品界面截图仅本地参考，不随仓库发布
+docs/assets/ui-refs/
+
+# Build outputs & logs
+node_modules/
+dist/
+dist-electron/
+release/
+crates/ekaki-core/target/
+output/
+*.log
+*.tsbuildinfo
+
+# Local secrets, databases, and OS metadata
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+
+# Local scratch, temp weights, debug scripts & Python caches
+tmp/
+.desktop-*.cjs
+__pycache__/
+*.pyc
+
+# Internal planning, design & AI workflow docs (local only)
+AGENTS.md
+DESIGN.md
+docs/
+
