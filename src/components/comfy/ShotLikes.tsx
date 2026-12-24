@@ -21,7 +21,7 @@ export function ShotLikes({ shot }: { shot: ShotItem }) {
               event.stopPropagation();
               rateShot(shot.id, shot.rating === score ? undefined : score);
             }}>
-            <Star aria-hidden="true" className={cn('size-4 group-hover/star:fill-primary-soft', score <= (shot.rating ?? 0) && 'fill-primary text-primary')} />
+            <Star aria-hidden="true" className={cn('size-4 transition-transform duration-150 group-hover/star:scale-110 group-hover/star:fill-primary-soft group-active/star:scale-95', score <= (shot.rating ?? 0) && 'fill-primary text-primary')} />
           </button>
         ))}
       </div>
@@ -42,7 +42,7 @@ export function ShotLikes({ shot }: { shot: ShotItem }) {
                   toggleShotFeedback(shot.id, option);
                 }}
                 className={cn(
-                  'rounded-chip border px-2 py-0.5 text-[11.5px] leading-tight transition-colors',
+                  'rounded-full border px-2.5 py-0.5 text-[11.5px] leading-tight transition-all duration-150',
                   active
                     ? low ? 'border-danger bg-danger-soft text-danger-text' : 'border-keep bg-keep-soft text-keep-text'
                     : 'border-border-subtle bg-surface text-ink-secondary hover:bg-surface-subtle',

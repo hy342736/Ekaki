@@ -11,6 +11,7 @@ import { MemorySettingsSection } from '@/components/views/settings/MemorySetting
 import { NetworkSettingsSection } from '@/components/views/settings/NetworkSettingsSection';
 import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
+import { useUpdateStore } from '@/stores/updateStore';
 import type { SettingsAnchor } from '@/stores/types';
 
 type LocalSettingsAnchor = Exclude<SettingsAnchor, 'image-api'>;
@@ -25,7 +26,7 @@ const ANCHORS: Array<{
   { id: 'network', label: '网络', subtitle: '统一代理与连通诊断', icon: Globe },
   { id: 'llm', label: '对话 API', subtitle: '策划与提示词编译模型', icon: Sparkles },
   { id: 'memory', label: '创作记忆', subtitle: '长期喜好与避坑雷区', icon: Brain },
-  { id: 'about', label: '关于与日志', subtitle: '版本信息与诊断日志', icon: Info },
+  { id: 'about', label: '关于与日志', subtitle: '软件更新、版本信息与日志', icon: Info },
 ];
 
 export function SettingsView() {
@@ -39,6 +40,9 @@ export function SettingsView() {
   const vramTotalGb = useStudioStore((s) => s.vramTotalGb);
   const networkSettings = useStudioStore((s) => s.networkSettings);
   const avoidRules = useStudioStore((s) => s.avoidRules);
+  const updatePhase = useUpdateStore((s) => s.phase);
+  const hasUpdate =
+    updatePhase === 'available' || updatePhase === 'downloading' || updatePhase === 'ready';
 
   const [outputEndpoint, setOutputEndpoint] = useState<string | null>(settingsOutputEndpoint);
   const [activeAnchor, setActiveAnchor] = useState<LocalSettingsAnchor>('comfy');
@@ -244,6 +248,12 @@ export function SettingsView() {
                       <span className="hidden rounded-chip bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary tabular-nums md:inline">
                         {avoidRules.length}
                       </span>
+                    )}
+                    {item.id === 'about' && hasUpdate && (
+                      <span
+                        aria-label="有新版本可更新"
+                        className="size-2 shrink-0 rounded-full bg-primary"
+                      />
                     )}
                   </button>
                 );

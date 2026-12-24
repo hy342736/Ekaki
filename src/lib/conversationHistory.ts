@@ -30,15 +30,18 @@ export function conversationHistory(sessionMessages: ChatMessage[], model: strin
       const reply = sessionMessages[i + 1];
       if (!message.content.trim() || (reply?.role === 'assistant' && incomplete(reply))) continue;
       const references = reply?.agentRun?.references;
-      history.push({ id: message.id, messages: [{
-        role: 'user', content: references ? `${message.content}\n[当时的参考图] ${references}` : message.content, timestamp: 0,
-      }] });
+      const messages: AgentMessage[] = [{ role: 'user', content: message.content, timestamp: 0 }];
+      if (references) messages.push({ role: 'user', content: `[当时的参考图] ${references}`, timestamp: 0 });
+      history.push({ id: message.id, messages });
       continue;
     }
     if (incomplete(message) || message.id.startsWith('msg_carry_')) continue;
 
     // A transcript can include steering from the workbench. Only replay the user's original message above.
     const transcript = message.agentRun?.transcript?.filter((entry) => entry.role !== 'user').map<AgentMessage>((entry) => {
+      if (entry.role === 'toolResult' && ['search_web', 'read_webpage', 'search_images'].includes(entry.toolName)) {
+        return { ...entry, content: [{ type: 'text', text: '网页摘录已省略，见当时的答复。' }] };
+      }
       // Inventory and gallery results contain ratings that may have changed or been disabled.
       if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_compatible_loras') {
         return { ...entry, content: [{ type: 'text', text: '历史 LoRA 清单已省略，按需重新查询当前清单与评分。' }] };
@@ -46,8 +49,7 @@ export function conversationHistory(sessionMessages: ChatMessage[], model: strin
       if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_session_images') {
         return { ...entry, content: entry.content.map((part) => {
           if (part.type !== 'text' || !part.text.startsWith('[')) return part;
-          const images = JSON.parse(part.text, (key, value) => ['rating', 'liked_as', 'issues'].includes(key) ? undefined : value);
-          return { ...part, text: JSON.stringify(images) };
+          return { ...part, text: JSON.stringify(JSON.parse(part.text), ['artifactId', 'title', 'round']) };
         }) };
       }
       // Older inspections included the template's prompts. Keep the tool call/result pair intact.
@@ -62,7 +64,10 @@ export function conversationHistory(sessionMessages: ChatMessage[], model: strin
       continue;
     }
     const artifacts = message.shotIds ?? [];
-    const text = [message.content, artifacts.length && `本轮图片引用：${artifacts.join('、')}`]
+    const content = message.webSources && !message.agentRun
+      ? `已返回 ${message.webSources.length} 条网页来源，原始摘录已省略。`
+      : message.content;
+    const text = [content, artifacts.length && `本轮图片引用：${artifacts.join('、')}`]
       .filter(Boolean).join('\n');
     if (!text.trim()) continue;
     history.push({ id: message.id, messages: [toAssistantMessage(text, message.agentRun?.modelId ?? model)] });

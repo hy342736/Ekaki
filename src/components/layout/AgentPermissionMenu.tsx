@@ -6,8 +6,8 @@ import { useStudioStore } from '@/stores/studioStore';
 
 export const permissionModes = {
   ask: { label: '每次询问', description: 'Agent 调用工具或执行指令前先问你。', icon: ShieldCheck },
-  auto: { label: '自动审批', description: '放行本机查询及工作区规则，提交生图、启动程序或访问远程 ComfyUI 前询问。', icon: CirclePlay },
-  full: { label: '完全访问', description: '直接执行 Ekaki 已接入的工具和指令。', icon: TriangleAlert },
+  auto: { label: '自动审批', description: '放行本机查询及工作区规则，联网搜索、提交生图、启动程序或访问远程 ComfyUI 前询问。', icon: CirclePlay },
+  full: { label: '完全访问', description: '直接执行工具和指令，原生联网搜索可能额外计费。', icon: TriangleAlert },
 } satisfies Record<AgentPermissionMode, { label: string; description: string; icon: typeof ShieldCheck }>;
 
 export function AgentPermissionOptions() {

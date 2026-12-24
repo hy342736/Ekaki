@@ -365,6 +365,7 @@ export interface ChatMessage {
   sessionId: string;
   role: 'user' | 'assistant';
   content: string;
+  webSources?: { title: string; url: string }[];
   agentRun?: {
     serviceId: string;
     providerName: string;

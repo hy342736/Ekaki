@@ -285,3 +285,43 @@ async fn stream_validates_forwards_and_cancels() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn update_settings_rpc_contract() {
+    let s = Server::start().await;
+    let initial = s
+        .rpc("get_update_settings", json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(initial["auto_check"], true);
+    assert!(initial["dismissed_version"].is_null());
+
+    let saved = s
+        .rpc(
+            "save_update_settings",
+            json!({
+                "settings": {
+                    "auto_check": false,
+                    "dismissed_version": "0.1.5",
+                    "last_checked_at": null
+                }
+            }),
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(saved["auto_check"], false);
+    assert_eq!(saved["dismissed_version"], "0.1.5");
+
+    let dismissed = s
+        .rpc("dismiss_update_version", json!({ "version": "v0.2.0" }))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(dismissed["dismissed_version"], "0.2.0");
+    assert_eq!(dismissed["auto_check"], false);
+}

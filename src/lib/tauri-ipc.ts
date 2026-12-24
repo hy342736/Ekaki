@@ -13,6 +13,30 @@ import type { CardLora, IpAdapterReference, LoraCategory, LoraSelection, Pipelin
 
 export { getDesktopPlatform, isDesktopRuntime };
 
+export function searchWeb(query: string) {
+  return webRequest<{ title: string; url: string; snippet: string }[]>('search_web', { query });
+}
+
+export function readWebpage(url: string) {
+  return webRequest<string>('read_webpage', { url });
+}
+
+type Orientation = 'landscape' | 'portrait' | 'square';
+
+export function searchImages(query: string, source: 'openverse' | 'pixai' = 'openverse', orientation?: Orientation) {
+  return webRequest<{ title: string; url: string; creator: string; license?: string; prompt?: string; orientation?: Orientation; thumbnail?: string }[]>(
+    source === 'pixai' ? 'search_prompt_examples' : 'search_images', orientation ? { query, orientation } : { query });
+}
+
+async function webRequest<T>(command: string, args: Record<string, string>): Promise<T> {
+  try {
+    return await invoke(command, args);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(detail.replace(/^Error invoking remote method 'ekaki:invoke': Error: /, ''));
+  }
+}
+
 export interface CardAsset {
   card: PortableCard;
   cover_base64: string;
@@ -557,7 +581,7 @@ export async function launchComfy(
   endpoint: string,
 ): Promise<string> {
   if (!isTauriRuntime()) {
-    throw new Error('当前运行在浏览器预览模式，请通过 Tauri 桌面端启动本地 ComfyUI');
+    throw new Error('当前运行在浏览器预览模式，请通过 Ekaki 桌面端启动本地 ComfyUI');
   }
   return invoke<string>('launch_comfy', { launchPath, endpoint });
 }
@@ -617,7 +641,7 @@ export async function queueTxt2Img(
   request: Txt2ImgRequest,
 ): Promise<QueueResult> {
   if (!isTauriRuntime()) {
-    throw new Error('当前运行在浏览器预览模式，请在 Tauri 桌面端提交本地 ComfyUI 生成任务');
+    throw new Error('当前运行在浏览器预览模式，请在 Ekaki 桌面端提交本地 ComfyUI 生成任务');
   }
   return invoke<QueueResult>('queue_txt2img', { request });
 }

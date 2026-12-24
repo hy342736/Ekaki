@@ -1,4 +1,7 @@
-import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, powerSaveBlocker } from 'electron';
+import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, powerSaveBlocker, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ComfyViewManager, type DrawerBounds } from './comfyView';
 import { CoreSupervisor } from './coreSupervisor';
@@ -127,6 +130,14 @@ function createMainWindow() {
   mainWindow = win;
   comfyView = new ComfyViewManager(win);
 
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const target = URL.parse(url);
+    if (target && ['https:', 'http:'].includes(target.protocol) && !target.username && !target.password) {
+      void shell.openExternal(target.href).catch(() => dialog.showErrorBox('打开链接失败', '请检查系统默认浏览器设置。'));
+    }
+    return { action: 'deny' };
+  });
+
   win.once('ready-to-show', () => {
     win.show();
     emitWindowState(win);
@@ -252,6 +263,58 @@ function registerIpcHandlers() {
 
   ipcMain.handle('ekaki:auto-creation-active', (_event, active: boolean) => {
     setAutoCreationActive(active);
+  });
+
+  ipcMain.handle('ekaki:app-version', () => {
+    return app.getVersion();
+  });
+
+  ipcMain.handle('ekaki:open-external', async (_event, rawUrl: string) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error('无效的外部链接地址');
+    }
+    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new Error('仅支持打开安全的 HTTP/HTTPS 链接');
+    }
+    await shell.openExternal(parsed.href);
+  });
+
+  ipcMain.handle('ekaki:install-update', async (_event, installerPath: string) => {
+    if (process.platform !== 'win32') {
+      throw new Error('当前平台暂不支持自动启动 Windows 安装包');
+    }
+    const allowedDir = path.resolve(os.tmpdir(), 'ekaki-updates');
+    const resolved = path.resolve(String(installerPath ?? ''));
+    const prefix = `${allowedDir.toLowerCase()}${path.sep}`;
+    if (!resolved.toLowerCase().startsWith(prefix) || !resolved.toLowerCase().endsWith('.exe')) {
+      throw new Error('拒绝运行非更新临时目录的安装包');
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(resolved);
+    } catch {
+      throw new Error('找不到已下载的安装包，请重新下载');
+    }
+    if (!stat.isFile()) {
+      throw new Error('更新安装包路径无效');
+    }
+
+    quitting = true;
+    setAutoCreationActive(false);
+    await comfyView?.hide().catch(() => undefined);
+    tray?.destroy();
+    tray = null;
+    await core.stop();
+
+    const child = spawn(resolved, [], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    app.exit(0);
   });
 
   ipcMain.handle(

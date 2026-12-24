@@ -12,6 +12,8 @@ mod rpc;
 mod server;
 mod settings;
 mod setup;
+mod updater;
+mod web_search;
 
 use context::CoreContext;
 use std::{

@@ -322,3 +322,35 @@ export function subscribeDesktopWindowState(
 export async function setDesktopAutoCreationActive(active: boolean): Promise<void> {
   await getBridge()?.setAutoCreationActive?.(active);
 }
+
+export async function getDesktopAppVersion(): Promise<string> {
+  const getVersion = getBridge()?.getAppVersion;
+  if (getVersion) {
+    try {
+      const version = await getVersion();
+      if (typeof version === 'string' && version.trim()) return version.trim();
+    } catch {
+      // Fall back to build-time package version.
+    }
+  }
+  return typeof __EKAKI_APP_VERSION__ === 'string' ? __EKAKI_APP_VERSION__ : '0.1.1';
+}
+
+export async function openDesktopExternalUrl(url: string): Promise<void> {
+  const openUrl = getBridge()?.openExternalUrl;
+  if (openUrl) {
+    await openUrl(url);
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
+export async function installDesktopUpdate(installerPath: string): Promise<void> {
+  const install = getBridge()?.installDownloadedUpdate;
+  if (!install) {
+    throw new Error('请在 Ekaki 桌面端安装更新');
+  }
+  await install(installerPath);
+}

@@ -24,6 +24,7 @@ Thumbs.db
 
 # Local scratch, temp weights, debug scripts & Python caches
 tmp/
+.scratch/
 .desktop-*.cjs
 __pycache__/
 *.pyc

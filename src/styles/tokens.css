@@ -67,6 +67,7 @@
   --shadow-composer-focus: 0 8px 28px rgba(27, 149, 242, 0.16);
   --shadow-btn-primary: 0 2px 8px rgba(27, 149, 242, 0.35);
   --shadow-turn-user: 0 1px 4px rgba(27, 149, 242, 0.05);
+  --shadow-pill: 0 1px 3px rgba(18, 44, 82, 0.08), 0 1px 1px rgba(27, 149, 242, 0.06);
 
   /* Canvas Pixel & Mask Tokens */
   --color-pixel-marine: #184F9C;
@@ -139,6 +140,25 @@
 
 .shadow-turn-user {
   box-shadow: var(--shadow-turn-user);
+}
+
+.shadow-pill {
+  box-shadow: var(--shadow-pill);
+}
+
+@keyframes ekaki-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ekaki-enter {
+  animation: ekaki-fade-up 160ms var(--ease-float) both;
 }
 
 .canvas-dot-grid {
@@ -229,11 +249,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border-strong);
+  background: var(--color-border-subtle);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-primary);
+  background: var(--color-border-strong);
 }
 
 /* React Flow overrides */

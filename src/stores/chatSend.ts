@@ -1,5 +1,9 @@
 import { previousImages } from '@/lib/conversationHistory';
-import { asksForStyleReverse, asksForWorkflowAdvice, asksNotToGenerate } from '@/skills/intent';
+import { skill } from '@/skills';
+import { asksForStyleReverse, asksForWebResearch, asksForWebSearch, asksForWorkflowAdvice, asksNotToGenerate } from '@/skills/intent';
+import { publicQuery, publicWebSearch, webSearchCapability } from '@/lib/webSearch';
+import { researchTaste } from '@/lib/aestheticMemory';
+import { getWebSearchMode, webSearchDecision } from '@/lib/webSearchMode';
 import { compositionLabel } from '@/lib/generationOverrides';
 import { updateSessionDraft } from '@/stores/draftImages';
 import { buildMediaUrl } from '@/lib/desktop-ipc';
@@ -146,13 +150,22 @@ export function runSendChatPrompt(
   const dailyDate = options?.dailyDate;
   const state = snapshot.freshMix && !dailyDate ? { ...snapshot, ...snapshot.freshMix } : snapshot;
   const generationCommand = !options?.direct && /^\/gen(?:\s|$)/i.test(trimmed);
+  const searchCommand = !options?.direct && /^\/search(?:\s|$)/i.test(trimmed);
+  if (!options?.direct && !dailyDate && getWebSearchMode() === 'off' && (searchCommand || asksForWebSearch(trimmed))) {
+    state.showToast('联网已关闭，可在输入框的地球菜单中开启。', 'info');
+    return false;
+  }
+  if (searchCommand && !/^\/search\s+.{1,240}$/isu.test(trimmed)) {
+    state.showToast('请在 /search 后填写 1 到 240 个字符的搜索词。', 'warn');
+    return false;
+  }
   const workflowAdvice = !options?.direct && !options?.intent && !trimmed.startsWith('/') && asksForWorkflowAdvice(trimmed);
-  const reverseStyle = !options?.direct && !dailyDate && !workflowAdvice && asksForStyleReverse(trimmed);
+  const reverseStyle = !options?.direct && !dailyDate && !searchCommand && !workflowAdvice && asksForStyleReverse(trimmed);
   const styleAnalysisOnly = reverseStyle && !options?.intent && !trimmed.startsWith('/') &&
     /只(?:要|需)?(?:分析|讲解|解释|描述)|(?:不要|不用|无需|不需要|别)(?:给我|给|生成)?方案/.test(trimmed);
   const planOnly = !options?.direct && !workflowAdvice && !styleAnalysisOnly && (/^\/plan(?:\s|$)/i.test(trimmed) ||
     /(?:先给|只给)(?:我)?(?:几个|几|两|三|四|多)?(?:个|版)?(?:选项|方案)|(?:不要|别)(?:直接)?(?:生图|出图|跑图).{0,15}(?:给我|看看|看一下|设计).{0,6}方案/.test(trimmed));
-  const intent = planOnly ? 'plan' : asksNotToGenerate(trimmed) ? undefined : options?.intent ?? (generationCommand ? 'generate' : undefined);
+  const intent = searchCommand ? undefined : planOnly ? 'plan' : asksNotToGenerate(trimmed) ? undefined : options?.intent ?? (generationCommand ? 'generate' : undefined);
   const direct = options?.direct === true || dailyDate !== undefined;
   const command = direct ? '' : trimmed;
   const sessionId = state.activeSessionId;
@@ -190,7 +203,7 @@ export function runSendChatPrompt(
     return;
   }
   const ts = formatTimestamp();
-  const attachmentsSnapshot = direct || options?.firstImage ? []
+  const attachmentsSnapshot = direct || searchCommand || options?.firstImage ? []
     : options?.retryAttachments ?? state.draftAttachments.filter((item) => !state.excludedContext.includes(imageSource(item)));
 
   if (attachmentsSnapshot.some((item) => !item.shotId && !item.dataBase64)) {
@@ -201,7 +214,7 @@ export function runSendChatPrompt(
   const mentions = options?.direct
     ? resolveMentions(trimmed, state.characters)
     : resolveMentions(trimmed, state.characters, state.inheritedCardIds, state.excludedContext);
-  const coverCards = mentions.cards.filter((card) => card.avatarUrl);
+  const coverCards = searchCommand ? [] : mentions.cards.filter((card) => card.avatarUrl);
   const userAttachments: ReferenceAttachment[] = [
     ...attachmentsSnapshot.map(({ dataBase64, ...preview }) => preview),
     ...coverCards.map((card) => ({
@@ -212,7 +225,7 @@ export function runSendChatPrompt(
     })),
   ];
 
-  const inheritedImages = direct || options?.firstImage || state.excludedContext.includes('history')
+  const inheritedImages = direct || searchCommand || options?.firstImage || state.excludedContext.includes('history')
     || (options?.retryAttachments ?? state.draftAttachments).length || mentions.references.length
     ? []
     : (options?.retryContextImages ?? previousImages(state.messages, sessionId)).filter((item) =>
@@ -245,7 +258,7 @@ export function runSendChatPrompt(
         generationOverrides: options?.generationOverrides,
       };
 
-  // Slash commands never produce a retryDraft, so they keep the reference images in the composer.
+  // Only creative turns consume reference images from the composer.
   const commitTurn = (assistantMsg: ChatMessage, consumeAttachments = false) => {
     set((s) => ({
       ...(options?.firstImage ? {} : { navSection: 'workspace' }),
@@ -255,7 +268,7 @@ export function runSendChatPrompt(
               ...sess,
               title:
                 sess.title === '新创作会话' || sess.title === '续接创作会话'
-                  ? trimmed.replace(/^\/(?:gen|plan)\s+/i, '').slice(0, 18) ||
+                  ? trimmed.replace(/^\/(?:gen|plan|search)\s+/i, '').slice(0, 18) ||
                     trimmed.slice(0, 18)
                   : sess.title,
               updatedLabel: '刚刚',
@@ -278,7 +291,7 @@ export function runSendChatPrompt(
 
   const promptBody = options?.direct
     ? trimmed
-    : trimmed.replace(/^\/(?:gen|plan)\s+/i, '').trim();
+    : trimmed.replace(/^\/(?:gen|plan|search)\s+/i, '').trim();
 
   if (!isTauriRuntime()) {
     commitTurn({
@@ -395,6 +408,23 @@ export function runSendChatPrompt(
         return queued;
       }
 
+      if (searchCommand) {
+        const query = promptBody;
+        const step = { id: 'step_search', name: 'search_web', label: '联网搜索' };
+        updateMessage((message) => ({ ...message, content: '正在搜索创作资料…', toolSteps: [{ ...step, status: 'running' }] }));
+        if (!await approveAgentAction(state.agentPermissionMode, {
+          label: step.label, scope: '仅将搜索词发给 Exa。', session: sessionTitle, requiresApproval: true, parameters: { query },
+        }, controller?.signal)) throw new Error(agentApprovalDenied);
+        const results = await publicWebSearch(publicQuery(query, state.characters));
+        controller?.signal.throwIfAborted();
+        updateMessage((message) => ({
+          ...message, webSources: results.map(({ title, url }) => ({ title, url })),
+          content: results.map(({ title, snippet }, i) => `[${i + 1}] ${title}\n${snippet}`).join('\n\n') || '没有找到相关资料，请尝试其他关键词。',
+          toolSteps: [{ ...step, status: 'done' }],
+        }));
+        return;
+      }
+
       const imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item, index) => {
         const uploaded = attachmentsSnapshot[index];
         if (uploaded?.dataBase64 && uploaded.mimeType) {
@@ -431,7 +461,11 @@ export function runSendChatPrompt(
         draftAttachments: inheritedImages.length ? inheritedImages.map(({ revision, ...image }) => image) : attachmentsSnapshot,
         ...(state.excludedContext.includes('history') && { messages: [], shots: [] }),
       };
+      const creative = createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides });
+      // Keep the same tool prefix across ordinary chat and design turns. Only load research guidance when relevant.
+      const search = webSearchDecision(promptBody, !workflowAdvice && !styleAnalysisOnly);
       await runAgentTurn({
+        needsSources: search === 'required' ? () => !get().messages.find((message) => message.id === msgId)?.webSources?.length : undefined,
         sessionId,
         sessionTitle,
         userMessageId: userMsg.id,
@@ -444,7 +478,19 @@ export function runSendChatPrompt(
         memoryInstructions: creativeMemoryInstructions(state, activeProjectId, [...state.excludedContext, 'system'], sessionId),
         messages: contextState.messages,
         reasoning: state.llmReasoning,
-        capabilities: (compiler) => [createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides }).agentTools(compiler)],
+        capabilities: (compiler, planner) => {
+          const comfy = creative.agentTools(compiler);
+          if (search === 'none') return [comfy];
+          const research = webSearchCapability(planner, search, (webSources) =>
+            updateMessage((message) => ({ ...message, webSources })), state.characters, generationOverrides);
+          if (search === 'required' || creative.designing || asksForWebResearch(promptBody)) {
+            research.turnContext = [
+              skill('research'),
+              !state.excludedContext.includes('preferences') && researchTaste(state.shots, state.messages),
+            ].filter(Boolean).join('\n');
+          }
+          return [comfy, research];
+        },
         onModel: (agentRun) => updateMessage((message) => ({
           ...message,
           agentRun: { ...agentRun, cardIds: mentions.references.map((item) => item.id) },
@@ -472,6 +518,11 @@ export function runSendChatPrompt(
         })),
       });
       const response = get().messages.find((message) => message.id === msgId);
+      if (search === 'required' && !response?.webSources?.length) {
+        if (response?.webSources) throw new Error('未找到相关公开资料，请换一组关键词再试。');
+        const failure = response?.toolSteps?.find((step) => ['search_web', 'search_images'].includes(step.name) && step.status === 'error');
+        throw new Error(failure?.detail || '本轮模型未调用联网搜索。可用 /search 加关键词直接查询。');
+      }
       const proposal = response?.proposals;
       if (intent && !proposal?.length) {
         const failure = response?.toolSteps?.slice().reverse().find((step) => step.status === 'error')?.detail;

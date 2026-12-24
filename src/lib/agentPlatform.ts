@@ -27,7 +27,8 @@ interface AgentTurn {
   memoryInstructions: string[];
   messages: ChatMessage[];
   reasoning: Partial<Record<string, PlannerReasoning>>;
-  capabilities: (compiler: LlmSettings | null) => AgentCapability[];
+  needsSources?: () => boolean;
+  capabilities: (compiler: LlmSettings | null, planner: LlmSettings) => AgentCapability[];
   onModel: (model: NonNullable<ChatMessage['agentRun']>) => void;
   onText: (text: string) => void;
   onToolStep: (step: ToolStep) => void;
@@ -39,11 +40,13 @@ interface AgentTurn {
 export async function runAgentTurn(turn: AgentTurn): Promise<void> {
   const route = await getLlmSettings();
   if (!route) throw new Error('请在设置的「对话 API」中选择对话模型。');
-  const modules = turn.capabilities(await getLlmSettings('compiler'));
+  const modules = turn.capabilities(await getLlmSettings('compiler'), route);
   const tools = modules.flatMap((capability) => capability.tools)
     .sort((a, b) => a.tool.name.localeCompare(b.tool.name));
   const toolsByName = new Map(tools.map((entry) => [entry.tool.name, entry]));
   let denied = false;
+  let researchCalls = 0;
+  let blockedDesigns = 0;
   const sessionMessages = turn.messages.filter((message) => message.sessionId === turn.sessionId);
   const { history, contextSummary, taskUpdate } = conversationHistory(sessionMessages, route.config.model);
   // Keep variable project data and live workflow state after the replayable conversation.
@@ -53,7 +56,6 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
     turn.attachmentSummary && `本轮参考图：${turn.attachmentSummary}`,
     taskUpdate,
   ].filter(Boolean).join('\n');
-  const prompt = turnContext ? `${turn.prompt}\n\n[本轮工作台状态]\n${turnContext}` : turn.prompt;
   turn.onModel({
     serviceId: route.id, providerName: route.name, modelId: route.config.model,
     references: turn.attachmentSummary,
@@ -63,7 +65,8 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
     route,
     sessionId: turn.sessionId,
     reasoning: turn.reasoning[route.id],
-    prompt,
+    prompt: turn.prompt,
+    workbench: turnContext && `[本轮工作台状态]\n${turnContext}`,
     images: turn.images,
     signal: turn.signal,
     userMessageId: turn.userMessageId,
@@ -74,8 +77,13 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
     ].filter(Boolean).join('\n'),
     tools: tools.map(({ tool }) => tool),
     requiredTool: modules.find((capability) => capability.requiredTool)?.requiredTool,
-    beforeToolCall: async ({ toolCall, args }, signal) => {
+    beforeToolCall: async ({ toolCall, args, assistantMessage }, signal) => {
       const entry = toolsByName.get(toolCall.name);
+      if (['search_web', 'search_images', 'read_webpage'].includes(toolCall.name) && ++researchCalls > 4)
+        return { block: true, reason: '本轮检索已达上限。', terminate: true };
+      if (['generate_image', 'generate_custom_workflow', 'revise_image_prompt', 'propose_recipe_variants'].includes(toolCall.name)
+        && (turn.needsSources?.() || assistantMessage.content.some((part) => part.type === 'toolCall' && ['search_web', 'search_images', 'read_webpage'].includes(part.name))))
+        return { block: true, reason: '请先查到本轮可用的公开资料，阅读结果后再设计配方。', terminate: ++blockedDesigns > 1 };
       if (entry?.previewOnly && !denied && !signal?.aborted) return;
       if (entry && !denied && await approveAgentAction(turn.permissionMode, {
         label: entry.tool.label,

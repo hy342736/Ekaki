@@ -801,7 +801,7 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
         if (current.template && bindings.seed) changes.seed = String(randomSeed());
         if (bindings.character && variant.character !== undefined) changes.character = variant.character;
         if (bindings.style && variant.style !== undefined) changes.style = variant.style;
-        if (bindings.negative && variant.negative !== undefined) changes.negative = variant.negative;
+        if (bindings.negative) changes.negative = variant.supportsNegative === false ? '' : variant.negative;
         if (bindings.steps) changes.steps = variant.steps;
         if (bindings.cfg) changes.cfg = variant.cfg;
         if (bindings.width) changes.width = variant.width;
@@ -816,6 +816,8 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
         });
         const customRecipe: RecipeData = {
           ...prepared,
+          dialect: variant.compiled?.dialect ?? prepared.dialect,
+          supportsNegative: variant.supportsNegative ?? prepared.supportsNegative,
           finalSize: variant.finalSize,
           composition: variant.composition,
           injectedTriggers: variant.injectedTriggers,

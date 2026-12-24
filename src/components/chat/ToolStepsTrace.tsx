@@ -26,7 +26,7 @@ export function ToolStepsTrace({ steps }: { steps: ToolStep[] }) {
   }
 
   return (
-    <div className="px-1 py-1 text-ink-secondary">
+    <div className="rounded-control border border-border-subtle/75 bg-surface/80 px-2.5 py-1.5 text-ink-secondary transition-colors hover:border-border-strong/70">
       <button
         type="button"
         aria-expanded={expanded}
@@ -66,7 +66,7 @@ export function ToolStepsTrace({ steps }: { steps: ToolStep[] }) {
       </button>
 
       {expanded ? (
-        <div className="mt-2 flex flex-col gap-1.5 border-t border-border-subtle pt-2">
+        <div className="mt-2 ml-1.5 flex flex-col gap-2 border-l border-border-subtle pt-0.5 pl-3">
           {steps.map((step) => (
             <div
               key={step.id}
@@ -113,7 +113,7 @@ export function ToolStepsTrace({ steps }: { steps: ToolStep[] }) {
                 </div>
               </div>
               {step.durationMs !== undefined ? (
-                <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+                <span className="shrink-0 rounded-chip bg-app px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
                   {step.durationMs}ms
                 </span>
               ) : null}

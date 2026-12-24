@@ -3,5 +3,5 @@
   "extends": "_base_tags",
   "display_name": "Illustrious XL",
   "quality_prefix": "masterpiece, best quality, newest, absurdres",
-  "compiler_rules": "质量标签置顶。"
+  "compiler_rules": "质量标签置顶。优先用精确的 Danbooru 标签，人数后写角色和作品，选一个主景别，按需写视角、视线与媒介。避免长段叙述和其他模型的画师前缀。"
 }

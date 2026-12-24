@@ -121,7 +121,7 @@ def install_fixture(page):
             return {checkpoint:model,modelKind:'checkpoint',workflowName:args.id,workflowJson:'{}',sourceRevision:'r1',
               canEditLoras:editable,canChangePipeline:editable,pipelineMode:args.pipelineMode || 'single_pass',
               positive:'original',negative:'',width:768,height:1024,steps:19,cfg:3, ...args.changes,
-              customWorkflow:{outputId:'9',bindings},sampler:'euler',dialect:'tag_based',supportsNegative:true,
+            customWorkflow:{outputId:'9',bindings},sampler:'euler',dialect:'natural_language',supportsNegative:true,
               loras:args.loras || [{filename:'rin.safetensors',category:'character',enabled:true,weight:0.35}]};
           }
           if (cmd === 'queue_txt2img') {
@@ -354,15 +354,29 @@ def verify(page):
     assert page.evaluate("jobs.length") == before
     assert page.evaluate("JSON.stringify(calls).includes(savedId) && JSON.stringify(calls).includes('liked_as')")
     assert page.evaluate("!JSON.stringify(calls).includes('gone.safetensors')")
-    mix = page.evaluate("""() => {
+    inventory = page.evaluate("""() => {
       const tool = calls.at(-1).messages.findLast(m => m.role==='tool' && m.content.includes('rated_mixes'));
-      return JSON.parse(tool.content).rated_mixes[0];
+      return JSON.parse(tool.content);
     }""")
+    id_map = {item['id']: item['filename'] for entries in inventory['groups'].values() for item in entries}
+    assert set(id_map.values()) == {'rin.safetensors', 'wash.safetensors', 'sun.safetensors'}, inventory['groups']
+    assert all('kept_runs' not in item for entries in inventory['groups'].values() for item in entries)
+    assert '.safetensors' not in str({k: inventory[k] for k in ('kept_runs', 'rated_mixes', 'preferred_style_mixes')})
+    assert len(inventory['kept_runs']) == 1, inventory['kept_runs']
+    kept = inventory['kept_runs'][0]
+    assert kept['shot_id'] == page.evaluate("savedId") and kept['rating'] == 4 and len(kept['liked_as']) == 2
+    assert [(id_map[l['id']], l['weight']) for l in kept['loras']] == [
+        ('rin.safetensors', 0.2), ('wash.safetensors', 0.55), ('sun.safetensors', 1.2)
+    ], kept
+    mix = inventory['rated_mixes'][0]
     assert mix['average'] == 2.5 and mix['count'] == 2
-    example = mix['high_rated_example']
-    assert example['rating'] == 4 and len(example['liked_as']) == 2
-    assert [l['filename'] for l in example['loras']] == ['rin.safetensors','wash.safetensors','sun.safetensors']
-    assert example['loras'][-1]['weight'] == 1.2
+    assert set(id_map[i] for i in mix['lora_ids']) == {'rin.safetensors', 'wash.safetensors', 'sun.safetensors'}
+    assert mix['high_rated_example'] == {'shot_id': kept['shot_id']}
+    style_mix = inventory['preferred_style_mixes'][0]
+    assert style_mix['count'] == 1 and style_mix['average'] == 4
+    assert [(id_map[l['id']], l['weight']) for l in style_mix['loras']] == [
+        ('wash.safetensors', 0.55), ('sun.safetensors', 1.2)
+    ]
     page.get_by_role("button", name="就地编辑").last.click()
     button("移除 LoRA wash").last.click()
     positive = page.get_by_role("textbox", name="正向提示词", exact=True).last
@@ -687,6 +701,7 @@ def verify_card_conflicts(page):
       store.setState({selectedComfyWorkflow:'custom:editable',characters:[character,{...style,portable:character.portable}]});
     }""")
     custom = page.evaluate("cardPlan('只画无人雪山','snowy mountains')")
+    assert custom['compiled']['dialect'] == 'tag_based'
     assert custom['character'] == '' and [item['category'] for item in custom['loras']] == ['style']
     page.evaluate("store.setState({selectedComfyWorkflow:'内置：Anima',selectedLoras:[{filename:'rin.safetensors',category:'character',enabled:true,locked:true,weight:0.32}]})")
     locked = page.evaluate("cardPlan('只画无人雪山','snow mountain')")
@@ -696,6 +711,185 @@ def verify_card_conflicts(page):
     assert [(item['filename'],item['weight']) for item in manual['loras']] == [('rin.safetensors',0.46)]
     assert page.evaluate("jobs.length") == before
     print("PASS outfit overrides, no-person scene, preserved identity/style, original card, locked and manual weights")
+
+
+def verify_compact_lora_evidence(page):
+    install_fixture(page)
+    char_lora = 'Anima/character/Very_Long_Character_Rin_v3.safetensors'
+    style_lora = 'Anima/style/Very_Long_Watercolor_Brush_v2.safetensors'
+    light_lora = 'Anima/lighting/Very_Long_Rim_Sunlight_v1.safetensors'
+    extra_lora = 'Anima/style/Very_Long_Ink_Lineart_v1.safetensors'
+    page.evaluate("""([charLora, styleLora, lightLora, extraLora]) => {
+      const model = 'anima.safetensors';
+      const model_id = 'checkpoint::' + model;
+      const groups = {
+        character: [{
+          filename: charLora, category: 'character', detected_trigger_words: 'tr_rin', detected_effect: '默认角色',
+          profile: { aliases: '凛月', effect: '角色蓝瞳银发', trigger_words: 'tr_rin', model_notes: 'Anima 实跑 0.8',
+            source_detail: '', recommended_weights: { [model_id]: 0.8 } },
+        }],
+        style: [
+          {
+            filename: styleLora, category: 'style', detected_trigger_words: 'tr_wash', detected_effect: '默认水彩',
+            profile: { aliases: '', effect: '通透水彩', trigger_words: 'tr_wash', model_notes: '水彩叠层',
+              source_detail: '', recommended_weights: { [model_id]: 0.65 } },
+          },
+          {
+            filename: extraLora, category: 'style', detected_trigger_words: 'tr_ink', detected_effect: '默认线稿',
+            profile: { aliases: '', effect: '细墨线稿', trigger_words: 'tr_ink', model_notes: '线稿细节',
+              source_detail: '', recommended_weights: { [model_id]: 0.5 } },
+          },
+        ],
+        lighting: [{
+          filename: lightLora, category: 'lighting', detected_trigger_words: 'tr_sun', detected_effect: '默认逆光',
+          profile: { aliases: '', effect: '柔和逆光', trigger_words: 'tr_sun', model_notes: '逆光氛围',
+            source_detail: '', recommended_weights: { [model_id]: 1.1 } },
+        }],
+        other: [],
+      };
+      const ipc = window.__TAURI_INTERNALS__, prev = ipc.invoke;
+      const allLoras = [charLora, styleLora, extraLora, lightLora];
+      ipc.invoke = async (cmd, args) => {
+        if (cmd === 'list_comfy_loras') return { model_id, groups, pending: [], other_models: [] };
+        if (cmd === 'inspect_comfy_environment') {
+          const base = await prev(cmd, args);
+          return { ...base, loras: [...base.loras, ...allLoras] };
+        }
+        return prev(cmd, args);
+      };
+      const endpoint = store.getState().comfyEndpoint;
+      const makeShot = (id, status, rating, loras, extra = {}) => ({
+        id, sessionId: store.getState().activeSessionId, comfyEndpoint: endpoint, round: 1, title: id,
+        imageUrl: '/atelier-cover.webp', output: { filename: id + '.png', subfolder: '' },
+        modelShort: 'anima', width: 832, height: 1216, durationSec: 1, status, rating, ...extra,
+        recipe: {
+          id: 'rec_' + id, profileLabel: 'Anima', dialect: 'tag_based', checkpoint: model, modelKind: 'checkpoint',
+          sampler: 'euler', steps: 25, cfg: 5, width: 832, height: 1216, loraName: '无', loraWeight: 0,
+          seed: 1, positive: 'scene', negative: '', loras,
+        },
+      });
+      window.picks = [
+        { filename: charLora, weight: 0.8, reason: '角色特征' },
+        { filename: styleLora, weight: 0.6, reason: '通透水彩' },
+        { filename: lightLora, weight: 1.2, reason: '逆光氛围' },
+      ];
+      store.setState({
+        characters: [], selectedLoras: [], removedLoras: [], excludedContext: [], autoLoras: true,
+        comfyEnv: { ...store.getState().comfyEnv, loras: [...store.getState().comfyEnv.loras, ...allLoras] },
+        shots: [
+          makeShot('shot_kept_1', 'kept', 5, [
+            { filename: charLora, category: 'character', enabled: true, weight: 0.8, clipWeight: 0.7 },
+            { filename: styleLora, category: 'style', enabled: true, weight: 0.6 },
+            { filename: lightLora, category: 'lighting', enabled: true, weight: 1.2 },
+          ], { likedAs: ['画风', '光影'] }),
+          makeShot('shot_unkept_hi', 'neutral', 4, [
+            { filename: styleLora, category: 'style', enabled: true, weight: 0.75 },
+            { filename: extraLora, category: 'style', enabled: true, weight: 0.45 },
+          ], { likedAs: ['色彩'] }),
+          makeShot('shot_low_1', 'dropped', 1, [
+            { filename: lightLora, category: 'lighting', enabled: true, weight: 1.4 },
+            { filename: extraLora, category: 'style', enabled: true, weight: 0.9 },
+          ], { issues: ['画风'] }),
+          makeShot('shot_low_2', 'neutral', 2, [
+            { filename: lightLora, category: 'lighting', enabled: true, weight: 1.1 },
+            { filename: extraLora, category: 'style', enabled: true, weight: 0.7 },
+          ], { issues: ['色彩'] }),
+          makeShot('shot_nolora', 'neutral', 3, []),
+        ],
+      });
+    }""", [char_lora, style_lora, light_lora, extra_lora])
+
+    def run_inventory(prompt):
+        page.evaluate("""async prompt => {
+          calls.length = 0; turnStep = 0; store.setState({ messages: [] });
+          await store.getState().sendChatPrompt(prompt, { intent: 'plan' });
+        }""", prompt)
+        return page.evaluate("""() => {
+          const tool = calls.at(-1).messages.findLast(m => m.role==='tool' && m.content.includes('rated_mixes'));
+          return { inventory: JSON.parse(tool.content), proposal: store.getState().messages.at(-1).proposals[0] };
+        }""")
+
+    full = run_inventory('按我的习惯画一张海边插画')
+    inv = full['inventory']
+    id_map = {item['id']: item['filename'] for entries in inv['groups'].values() for item in entries}
+    assert set(id_map.values()) == {char_lora, style_lora, light_lora, extra_lora}
+    assert len(id_map) == 4
+    char_entry = inv['groups']['character'][0]
+    assert char_entry['aliases'] == '凛月' and char_entry['effect'] == '角色蓝瞳银发'
+    assert char_entry['trigger_words'] == 'tr_rin' and char_entry['model_notes'] == 'Anima 实跑 0.8'
+    assert char_entry['recommended_weight'] == 0.8 and 'kept_runs' not in char_entry
+    assert '.safetensors' not in str({k: inv[k] for k in ('kept_runs', 'rated_mixes', 'preferred_style_mixes')})
+    assert len(inv['kept_runs']) == 1
+    kept = inv['kept_runs'][0]
+    assert kept['shot_id'] == 'shot_kept_1' and kept['rating'] == 5 and kept['liked_as'] == ['画风', '光影']
+    assert [(id_map[l['id']], l['weight'], l.get('clip_weight')) for l in kept['loras']] == [
+        (char_lora, 0.8, 0.7), (style_lora, 0.6, None), (light_lora, 1.2, None)
+    ]
+    by_set = {frozenset(id_map[i] for i in m['lora_ids']): m for m in inv['rated_mixes']}
+    assert len(by_set) == 4
+    assert by_set[frozenset({char_lora, style_lora, light_lora})]['high_rated_example'] == {'shot_id': 'shot_kept_1'}
+    unkept_ex = by_set[frozenset({style_lora, extra_lora})]['high_rated_example']
+    assert unkept_ex['rating'] == 4 and unkept_ex['liked_as'] == ['色彩']
+    assert [(id_map[l['id']], l['weight']) for l in unkept_ex['loras']] == [(style_lora, 0.75), (extra_lora, 0.45)]
+    low_mix = by_set[frozenset({light_lora, extra_lora})]
+    assert low_mix['count'] == 2 and low_mix['average'] == 1.5 and 'high_rated_example' not in low_mix
+    assert by_set[frozenset()] == {'lora_ids': [], 'count': 1, 'average': 3}
+    prefs = [([(id_map[l['id']], l['weight']) for l in m['loras']], m['count'], m['average']) for m in inv['preferred_style_mixes']]
+    assert prefs == [
+        ([(style_lora, 0.6), (light_lora, 1.2)], 1, 5),
+        ([(style_lora, 0.75), (extra_lora, 0.45)], 1, 4),
+    ], prefs
+    assert [(l['filename'], l['weight']) for l in full['proposal']['loras']] == [
+        (char_lora, 0.8), (style_lora, 0.6), (light_lora, 1.2)
+    ]
+
+    directions = page.evaluate("""async () => {
+      const s=store.getState(), first=s.messages.at(-1);
+      store.setState({messages:[...s.messages, {...first,id:'failed',isError:true},
+        {...first,id:'foreign',sessionId:'other'}, {...first,id:'chat',proposals:undefined}]});
+      const directions=[];
+      for(const excluded of [[],[],['preferences']]){
+        store.getState().setExcludedContext(excluded);
+        calls.length=0; turnStep=0;
+        await store.getState().sendChatPrompt('先别生图，先给我方案，设计一张新壁纸',{intent:'plan'});
+        const text=calls[0].messages.at(-1).content;
+        directions.push([text.includes('延续偏好：'),text.includes('探索变化：')]);
+        if(!store.getState().messages.at(-1).proposals)throw Error('方案缺失');
+      }
+      store.getState().setExcludedContext([]);
+      return directions;
+    }""")
+    assert directions == [[True, False], [False, True], [False, False]], directions
+    print("PASS chat design rotation ignores failed, casual and foreign turns and respects opt-out")
+
+    page.evaluate("extraLora => store.setState({ removedLoras: [extraLora] })", extra_lora)
+    excluded = run_inventory('按我的习惯画一张海边插画')['inventory']
+    ex_map = {item['id']: item['filename'] for entries in excluded['groups'].values() for item in entries}
+    assert extra_lora not in ex_map.values() and extra_lora not in str(excluded)
+    assert all(l['id'] in ex_map for run in excluded['kept_runs'] for l in run['loras'])
+    assert all(i in ex_map for m in excluded['rated_mixes'] for i in m['lora_ids'])
+    assert len(excluded['preferred_style_mixes']) == 1
+
+    page.evaluate("""([styleLora, lightLora]) => {
+      window.picks = [
+        { filename: styleLora, weight: 0.6, reason: '通透水彩' },
+        { filename: lightLora, weight: 1.2, reason: '逆光氛围' },
+      ];
+      store.setState({ selectedLoras: [], removedLoras: [] });
+    }""", [style_lora, light_lora])
+    no_people = run_inventory('只画无人的雪山，不要人物')
+    np_inv = no_people['inventory']
+    np_map = {item['id']: item['filename'] for entries in np_inv['groups'].values() for item in entries}
+    assert np_inv['groups']['character'] == [] and char_lora not in str(np_inv)
+    assert np_inv['kept_runs'] == []
+    assert all(i in np_map for m in np_inv['rated_mixes'] for i in m['lora_ids'])
+    assert [(np_map[l['id']], l['weight']) for l in np_inv['preferred_style_mixes'][0]['loras']] == [
+        (style_lora, 0.6), (light_lora, 1.2)
+    ]
+    assert [(l['filename'], l['weight']) for l in no_people['proposal']['loras']] == [
+        (style_lora, 0.6), (light_lora, 1.2)
+    ]
+    print("PASS compact list_compatible_loras IDs, single-entry kept runs, inline/ref high-rated examples, negative mixes, exclusions and no-people constraints")
 
 
 if __name__ == "__main__":
@@ -709,6 +903,7 @@ if __name__ == "__main__":
             verify(page)
             verify_skills(page)
             verify_card_conflicts(page)
+            verify_compact_lora_evidence(page)
             verify_truncation(page)
             assert not errors, errors
         finally:

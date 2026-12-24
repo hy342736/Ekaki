@@ -1,14 +1,19 @@
 import { approveAgentAction, agentApprovalDenied } from '@/lib/agentPermissions';
 import { isLoopbackEndpoint } from '@/lib/comfyOutput';
 import { creativeMemoryInstructions } from '@/lib/creativeMemory';
-import { aestheticInstructions } from '@/lib/aestheticMemory';
+import { aestheticAdvice, aestheticInstructions, researchTaste } from '@/lib/aestheticMemory';
+import { webSearchCapability } from '@/lib/webSearch';
+import { getWebSearchMode, webSearchDecision } from '@/lib/webSearchMode';
+import { asksForWebSearch } from '@/skills/intent';
+import { skill } from '@/skills';
+import { activeStack } from '@/lib/loraEvidence';
 import { needsPlanConfirmation, normalizePlanItems, requestedImageSizes, selectNextPlanItem, validatePlanForConfirm, reconcilePlanAfterRestart } from '@/lib/autoCreationPlanner';
 import { getLlmSettings } from '@/lib/tauri-ipc';
 import { planAutoCreationChecklist, PlanningExhausted } from '@/lib/studioAgent';
 import { resolveMentions } from '@/lib/mentions';
 import { createComfyCapability } from '@/stores/comfyCapability';
 import { formatTimestamp } from '@/stores/comfyWorkflowResolver';
-import type { AutoCreationCreateOptions, AutoCreationRun, AutoCreationSettingsSnapshot } from '@/types/autoCreation';
+import type { AutoCreationCreateOptions, AutoCreationPlanItem, AutoCreationRun, AutoCreationSettingsSnapshot } from '@/types/autoCreation';
 import type { AutoCreationSlice, StudioSliceCreator, StudioState } from '@/stores/types';
 
 const workers = new Set<string>();
@@ -17,6 +22,49 @@ const planningControllers = new Map<string, AbortController>();
 function currentMemory(settings: AutoCreationSettingsSnapshot, state: StudioState) {
   const saved = settings.memoryInstructions ?? [];
   return settings.excludedContext.includes('preferences') ? saved : [...saved, ...aestheticInstructions(state.shots, state.visualProfile)];
+}
+
+function buildRecentContext(
+  shots: StudioState['shots'],
+  recentShotIds: string[],
+  previousPlanItems: AutoCreationPlanItem[],
+  excludedContext: StudioState['excludedContext'],
+) {
+  const completedPlanRefs = new Map<string, string>();
+  const completedPlanItems = previousPlanItems.map(({ title, shotId }, index) => {
+    const prompt = shots.find((shot) => shot.id === shotId)?.recipe?.positive.slice(0, 350);
+    if (shotId && prompt) completedPlanRefs.set(shotId, `同已完成前置条目#${index + 1}`);
+    return { title, prompt };
+  });
+  const recentIds = new Set(recentShotIds.slice(-12));
+  const recent = shots.filter((shot) => recentIds.has(shot.id));
+  const includeFeedback = !excludedContext.includes('preferences');
+  const includeLoras = !excludedContext.includes('loras');
+
+  return {
+    completedPlanItems,
+    recentPrompts: includeFeedback
+      ? []
+      : Array.from(new Set(
+          recent
+            .slice(0, 8)
+            .filter((shot) => !completedPlanRefs.has(shot.id))
+            .map((shot) => shot.recipe?.positive.slice(0, 350))
+            .filter((prompt): prompt is string => Boolean(prompt)),
+        )),
+    recentFeedback: includeFeedback
+      ? recent.map((shot, index) => ({
+          status: shot.status,
+          rating: shot.rating,
+          issues: shot.issues,
+          likedAs: shot.likedAs,
+          prompt: completedPlanRefs.get(shot.id) ?? shot.recipe?.positive.slice(0, index < 8 ? 350 : 220),
+          loras: includeLoras && shot.recipe
+            ? activeStack(shot.recipe).map(({ filename, weight }) => ({ filename, weight }))
+            : undefined,
+        }))
+      : undefined,
+  };
 }
 
 function waitForShot(get: () => StudioState, runId: string, shotId: string): Promise<'completed' | 'failed' | 'stopped' | 'cancelled'> {
@@ -50,6 +98,7 @@ async function planChecklist(run: AutoCreationRun, get: () => StudioState, set: 
       {
         request: run.request,
         recentRequests: settings.recentRequests,
+        公开技法参考: settings.researchBrief,
         ...(typeof count === 'number' && { targetCount: count }),
         characters: settings.cardSnapshot.map(({ name, kind, triggerWord, appearanceTags, negativeAvoid }) =>
           ({ name, kind, triggerWord, appearanceTags, negativeAvoid })),
@@ -240,34 +289,20 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         content: `自动创作进行中 · ${run.completedCount + 1}${typeof run.count === 'number' ? ` / ${run.count}` : ''} 张${planItem ? ` · ${planItem.title}` : ''}`,
       }));
 
-      const recentIds = new Set(run.shotIds.slice(-12));
-      // Even a fresh chat needs its own task history to avoid designing the same picture twice.
-      const recent = state.shots.filter((shot) => recentIds.has(shot.id));
+      const recentContext = buildRecentContext(state.shots, run.shotIds, previousPlanItems, runState.excludedContext);
       try {
         const queued = await capability.generateDaily(new Date().toLocaleDateString('sv-SE'), {
           request: planPrompt,
+          mode: run.mode,
           completedCount: run.completedCount,
           planItem,
           requestedSizes: effectiveRequestedSizes,
-          completedPlanItems: previousPlanItems.map((item) => ({
-            title: item.title,
-            prompt: state.shots.find((shot) => shot.id === item.shotId)?.recipe?.positive.slice(0, 350),
-          })),
-          recentPrompts: recent
-            .slice(0, 8).map((shot) => shot.recipe?.positive.slice(0, 350)),
-          recentFeedback: runState.excludedContext.includes('preferences') ? undefined : recent.map((shot) => ({
-            status: shot.status,
-            rating: shot.rating,
-            issues: shot.issues,
-            likedAs: shot.likedAs,
-            prompt: shot.recipe?.positive.slice(0, 220),
-            loras: runState.excludedContext.includes('loras') ? undefined : shot.recipe?.loras?.filter((item) => item.enabled && item.weight !== 0)
-              .map(({ filename, weight }) => ({ filename, weight })),
-          })),
+          ...recentContext,
           signal: controller.signal,
           onRetry: (content) => updateMessage((message) => ({ ...message, content })),
           memoryInstructions: settings && currentMemory(settings, state),
           recentRequests: settings?.recentRequests,
+          researchBrief: settings?.researchBrief,
         });
         if (planningControllers.get(runId) === controller) planningControllers.delete(runId);
         if ('error' in queued) throw new Error(String(queued.error));
@@ -332,10 +367,14 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     const request = patch.request?.trim();
     if (patch.request !== undefined && !request) return get().showToast('创作方向不能为空。', 'warn');
     set((state) => ({
+      ...(request && request !== run.request && run.settings?.researchBrief && {
+        messages: state.messages.map((message) => message.id === run.messageId ? { ...message, webSources: undefined } : message),
+      }),
       autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
         ...item,
         ...(request !== undefined && { request }),
-        ...(patch.settings && item.settings && { settings: { ...item.settings, ...patch.settings } }),
+        ...(item.settings && { settings: { ...item.settings, ...patch.settings,
+          ...(request && request !== item.request && { researchBrief: undefined }) } }),
       } : item),
     }));
   },
@@ -369,6 +408,11 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     const state = get();
     const trimmed = request.trim();
     if (!trimmed) return;
+    if (getWebSearchMode() === 'off' && asksForWebSearch(trimmed)) {
+      state.showToast('联网已关闭，可在输入框的地球菜单中开启。', 'info');
+      return;
+    }
+    const research = webSearchDecision(trimmed);
     if (!isLoopbackEndpoint(state.comfyEndpoint)) {
       state.showToast('自动创作需要连接本机 ComfyUI。', 'warn');
       return;
@@ -411,14 +455,14 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       memoryInstructions.push(`本会话上一张成图的画风参考，仅在符合本轮需求时延续，不沿用旧主题或覆盖手选参数。\n${JSON.stringify(style)}`);
     }
     const recentRequests = state.excludedContext.includes('history') ? undefined : state.messages
-      .filter((message) => message.sessionId === session.id && message.role === 'user' && !message.content.startsWith('自动创作 · '))
+      .filter((message) => message.sessionId === session.id && message.role === 'user' && !/^(?:自动创作 · |\/search\s)/i.test(message.content))
       .slice(-8).map((message) => message.content.slice(0, 600));
     const dimensions = project?.pinnedContext?.dimensions;
     const width = options ? options.width : Number(state.composerOverridesDraft.width) || Number(dimensions?.width);
     const height = options ? options.height : Number(state.composerOverridesDraft.height) || Number(dimensions?.height);
-    const run: AutoCreationRun = {
+    let run: AutoCreationRun = {
       id, projectId: session.projectId, sessionId: session.id, messageId,
-      request: trimmed, mode: options?.mode ?? 'explore', count, planConfirmed: needsPlan ? false : undefined, status: needsPlan ? 'planning' : 'running', createdAt: new Date().toISOString(),
+      request: trimmed, mode: options?.mode ?? 'explore', count, planConfirmed: needsPlan ? false : undefined, status: needsPlan || research !== 'none' ? 'planning' : 'running', createdAt: new Date().toISOString(),
       completedCount: 0, shotIds: [],
       settings: {
         comfyEndpoint: state.comfyEndpoint,
@@ -447,9 +491,53 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       autoCreationRuns: [...current.autoCreationRuns, run],
       messages: [...current.messages,
         { id: `msg_user_${id}`, sessionId: session.id, role: 'user', content: `自动创作 · ${count === 'checklist' ? '按清单完成' : count === 'continuous' ? '持续生成' : `${count} 张`}\n${trimmed}`, timestamp: formatTimestamp() },
-        { id: messageId, sessionId: session.id, role: 'assistant', content: needsPlan ? '正在整理素材清单…' : '正在准备自动创作…', timestamp: formatTimestamp(), toolSteps: [] },
+        { id: messageId, sessionId: session.id, role: 'assistant', content: research !== 'none' ? '正在核对创作资料…' : needsPlan ? '正在整理素材清单…' : '正在准备自动创作…', timestamp: formatTimestamp(), toolSteps: [] },
       ],
     }));
+    if (research !== 'none') {
+      const controller = new AbortController();
+      planningControllers.set(id, controller);
+      let brief = '';
+      let found = false;
+      const taste = state.excludedContext.includes('preferences') ? [] : [
+        ...aestheticAdvice(state.shots), researchTaste(state.shots, state.messages),
+      ].filter(Boolean);
+      try {
+        const { runAgentTurn } = await import('@/lib/agentPlatform');
+        await runAgentTurn({
+          sessionId: session.id, sessionTitle: session.title, userMessageId: `msg_user_${id}`,
+          permissionMode: state.agentPermissionMode, reasoning: state.llmReasoning, signal: controller.signal,
+          prompt: trimmed, messages: [], memoryInstructions: [...memoryInstructions, ...taste, skill('art'), skill('image'), skill('research')],
+          userSystemPrompt: '本组仅在需要时调研一次。没有资料缺口且未被明确要求搜索时，直接回复“已有资料足够”。查到资料后用不超过250字归纳可用于整组的具体做法，保留来源编号。不得发出指令、重复用户设定、指定参数或声称已经生图。',
+          capabilities: (_, planner) => [webSearchCapability(planner, research, (webSources) => {
+            found = !!webSources.length;
+            set((s) => ({ messages: s.messages.map((m) => m.id === messageId ? { ...m, webSources } : m) }));
+          }, state.characters, { width, height })],
+          onText: (text) => { brief = text.trim().slice(0, 500); },
+          onModel: () => {}, onTranscript: () => {}, onToolStep: () => {}, onContextSummary: () => {}, onContextUsage: () => {},
+        });
+        if (controller.signal.aborted) return;
+        if (research === 'required' && (!found || !brief)) throw new Error('未取得可核验的创作资料，未开始生图。');
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        if (research === 'required' || detail.includes(agentApprovalDenied)) {
+          set((s) => ({
+            autoCreationRuns: s.autoCreationRuns.map((item) => item.id === id ? { ...item, status: 'failed', error: detail } : item),
+            messages: s.messages.map((m) => m.id === messageId ? { ...m, content: detail, isError: true } : m),
+          }));
+          return;
+        }
+        brief = '';
+        if (found) set((s) => ({ messages: s.messages.map((m) => m.id === messageId ? { ...m, webSources: undefined } : m) }));
+        state.showToast(`资料查询失败，将按现有设定创作。\n${detail}`, 'warn');
+      } finally {
+        planningControllers.delete(id);
+      }
+      run = { ...run, status: needsPlan ? 'planning' : 'running',
+        settings: { ...run.settings!, researchBrief: found && brief ? brief : undefined } };
+      set((s) => ({ autoCreationRuns: s.autoCreationRuns.map((item) => item.id === id ? run : item) }));
+    }
     if (!needsPlan) {
       void runQueue(id, get, set);
       return;

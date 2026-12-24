@@ -258,7 +258,7 @@ export function RecipeProposalList({
   return (
     <section
       aria-label={title}
-      className="@container border-y border-border-subtle/80"
+      className="@container rounded-card border border-border-subtle/85 bg-surface px-4 py-3 shadow-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -306,16 +306,16 @@ export function RecipeProposalList({
                     {source.rationale}
                   </p>
                   {enabledLoras.map((item) => (
-                    <p key={item.filename} className="mt-1 break-words text-[12px] text-ink-secondary">
-                      <span className="font-mono text-ink">{shortLoraName(item.filename)} × {item.weight}</span>
-                      {item.reason && ` · ${item.reason}`}
+                    <p key={item.filename} className="mt-1 break-words text-[12px] leading-relaxed text-ink-secondary">
+                      <span className="inline-block rounded-chip bg-surface-subtle/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink">{shortLoraName(item.filename)} × {item.weight}</span>
+                      {item.reason && <span className="ml-1.5">{item.reason}</span>}
                     </p>
                   ))}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <Button
-                    variant="soft"
+                    variant="primary"
                     size="sm"
                     disabled={disabled || !variant}
                     aria-label={`一键生图：${source.title}`}

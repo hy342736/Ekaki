@@ -2,7 +2,7 @@
   "id": "noobai_xl",
   "extends": "_base_tags",
   "display_name": "NoobAI XL",
-  "compiler_rules": "人数、角色名、作品名后再写特殊标签与通用细节。沿用工作流的采样类型，不从画风推断 EPS 或 V-Pred。",
+  "compiler_rules": "人数、角色名、作品名后再写特殊标签与通用细节。用简短标签区分人物姿势、视线和镜头，不套其他模型的画师前缀。沿用工作流的采样类型，不从画风推断 EPS 或 V-Pred。",
   "quality_prefix": "masterpiece, best quality, newest",
   "recommended_params": {
     "cfg": 5

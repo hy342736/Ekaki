@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronDown, Image, ListTodo, Pause, Play, Search, Square
 import { AutoCreationPlanEditor } from '@/components/views/auto/AutoCreationPlanEditor';
 import { AutoCreationTaskResults } from '@/components/views/auto/AutoCreationTaskResults';
 import { isCustomWorkflow, listCustomWorkflows, type SavedWorkflow } from '@/lib/customWorkflows';
-import { isTauriRuntime } from '@/lib/tauri-ipc';
+import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
 import type { AutoCreationRun, AutoCreationStatus } from '@/types/autoCreation';
 
@@ -34,9 +34,10 @@ function fileName(path: string) {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-function TaskRecord({ run, workflowName, projectName, sessionName }: {
+function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionName }: {
   run: AutoCreationRun;
   workflowName: string;
+  workflowOptions: Map<string, string>;
   projectName: string;
   sessionName: string;
 }) {
@@ -60,6 +61,7 @@ function TaskRecord({ run, workflowName, projectName, sessionName }: {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [requestDraft, setRequestDraft] = useState(run.request);
+  const [workflowDraft, setWorkflowDraft] = useState(run.settings?.workflowId ?? '');
   const [widthDraft, setWidthDraft] = useState(run.settings?.width?.toString() ?? '');
   const [heightDraft, setHeightDraft] = useState(run.settings?.height?.toString() ?? '');
   const [pipelineDraft, setPipelineDraft] = useState(run.settings?.pipelineMode ?? 'single_pass');
@@ -71,7 +73,7 @@ function TaskRecord({ run, workflowName, projectName, sessionName }: {
   const adjustable = ['awaiting_confirmation', 'running', 'paused'].includes(run.status);
 
   return (
-    <article className="border-b border-border-subtle py-4 first:pt-1">
+    <article className="mb-3 rounded-card border border-border-subtle/85 bg-surface px-4 py-3.5 shadow-card transition-colors hover:border-border-strong/70">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -87,7 +89,7 @@ function TaskRecord({ run, workflowName, projectName, sessionName }: {
           <p className="mt-1 text-[11px] text-ink-muted">
             {projectName} · {sessionName} · {new Date(run.createdAt).toLocaleString()}
           </p>
-          {ratio !== undefined && <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface-subtle" aria-label={`任务进度 ${ratio}%`}>
+          {ratio !== undefined && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-subtle" aria-label={`任务进度 ${ratio}%`}>
             <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${ratio}%` }} />
           </div>}
           {progress?.startsWith('创作请求中断') && <p className="mt-1 text-xs text-warn-text">{progress}</p>}
@@ -117,6 +119,15 @@ function TaskRecord({ run, workflowName, projectName, sessionName }: {
             className="min-w-0 rounded-control border border-border-subtle bg-surface px-2 py-1.5 text-sm text-ink outline-none focus:border-primary" />
         </label>
         <div className="flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+          <label className="inline-flex items-center gap-1.5">工作流
+            <select aria-label="后续工作流" value={workflowDraft} onChange={(event) => setWorkflowDraft(event.target.value)}
+              className="h-8 max-w-56 rounded-control border border-border-subtle bg-surface px-2 text-ink">
+              <option value="">自动匹配</option>
+              {run.settings.workflowId && !workflowOptions.has(run.settings.workflowId) &&
+                <option value={run.settings.workflowId}>{workflowName}</option>}
+              {[...workflowOptions].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
           <label className="inline-flex items-center gap-1.5">最终宽度
             <input aria-label="后续最终宽度" type="number" min={256} max={16384} step={8} value={widthDraft}
               onChange={(event) => setWidthDraft(event.target.value)} className="h-8 w-24 rounded-control border border-border-subtle bg-surface px-2 font-mono text-ink" />
@@ -136,7 +147,7 @@ function TaskRecord({ run, workflowName, projectName, sessionName }: {
             const height = heightDraft.trim() ? Number(heightDraft) : undefined;
             if ((width !== undefined && (!Number.isInteger(width) || width < 256 || width > 16384)) ||
                 (height !== undefined && (!Number.isInteger(height) || height < 256 || height > 16384))) return;
-            updateRun(run.id, { request: requestDraft, settings: { width, height, pipelineMode: pipelineDraft } });
+            updateRun(run.id, { request: requestDraft, settings: { workflowId: workflowDraft, width, height, pipelineMode: pipelineDraft } });
             setAdjustOpen(false);
           }} className="h-8 rounded-control bg-primary-text px-3 font-semibold text-ink-on-dark hover:bg-border-ink">应用到后续</button>
           <span className="text-ink-muted">当前已提交图片不变；空白尺寸使用工作流尺寸。自定义工作流仅能修改已开放的参数。</span>
@@ -197,8 +208,10 @@ export function AutoCreationTasksView() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    void listCustomWorkflows().then((workflows: SavedWorkflow[]) => {
-      setWorkflowNames(new Map(workflows.map((workflow) => [workflow.id, workflow.name])));
+    void Promise.all([listCustomWorkflows(), listComfyWorkflows(useStudioStore.getState().comfyEndpoint)]).then(([saved, comfy]: [SavedWorkflow[], string[]]) => {
+      const names = new Map(saved.map((workflow) => [workflow.id, workflow.name]));
+      for (const workflow of comfy) names.set(workflow, fileName(workflow).replace(/\.json$/i, ''));
+      setWorkflowNames(names);
       setWorkflowError('');
     }, (error: unknown) => setWorkflowError(String(error)));
   }, []);
@@ -259,7 +272,7 @@ export function AutoCreationTasksView() {
           const sessionName = sessions.find((item) => item.id === run.sessionId)?.title ?? '已移除会话';
           const workflowId = run.settings?.workflowId ?? '';
           const workflowName = workflowNames.get(workflowId) ?? fileName(workflowId).replace(/\.json$/i, '');
-          return <TaskRecord key={run.id} run={run} workflowName={workflowName} projectName={projectName} sessionName={sessionName} />;
+          return <TaskRecord key={run.id} run={run} workflowName={workflowName} workflowOptions={workflowNames} projectName={projectName} sessionName={sessionName} />;
         })}
       </div>
     </section>

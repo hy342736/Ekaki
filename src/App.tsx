@@ -17,6 +17,7 @@ import { isTauriRuntime, subscribeComfyEvents } from '@/lib/tauri-ipc';
 import { initializeStudioLibrary } from '@/lib/studioLibrary';
 import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
+import { useUpdateStore } from '@/stores/updateStore';
 
 export function App() {
   const toast = useStudioStore((s) => s.toast);
@@ -25,6 +26,11 @@ export function App() {
   useEffect(() => {
     void initializeStudioLibrary().finally(() => setLibraryReady(true));
   }, []);
+
+  useEffect(() => {
+    if (!libraryReady) return;
+    void useUpdateStore.getState().initUpdater();
+  }, [libraryReady]);
 
   // Poll GPU VRAM & ComfyUI health in desktop runtime
   useEffect(() => {

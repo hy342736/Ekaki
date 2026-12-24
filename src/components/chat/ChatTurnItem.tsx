@@ -1,4 +1,5 @@
 import { CancelGenerationButton } from '@/components/comfy/CancelGenerationButton';
+import { researchPreviews } from '@/lib/webSearch';
 import { SaveTemplate } from '@/components/comfy/SaveTemplate';
 import { ShotLikes } from '@/components/comfy/ShotLikes';
 import { Fragment, memo, useState, type ReactNode } from 'react';
@@ -7,6 +8,7 @@ import {
   Copy,
   CornerUpLeft,
   Expand,
+  ExternalLink,
   Images,
   Loader2,
   RotateCcw,
@@ -454,7 +456,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
 
   if (msg.role === 'user') {
     return (
-      <article className="ml-auto flex w-fit max-w-[90%] min-w-0 flex-col gap-1.5 rounded-card bg-primary-soft px-4 py-2.5 shadow-turn-user">
+      <article className="ekaki-enter ml-auto flex w-fit max-w-[90%] min-w-0 flex-col gap-1.5 rounded-[18px] rounded-tr-[5px] border border-primary/15 bg-primary-soft/90 px-4 py-2.5 shadow-turn-user">
         <div className="text-right font-mono text-[10.5px] text-ink-secondary">
           <span className="tabular-nums">{msg.timestamp}</span>
         </div>
@@ -496,7 +498,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
     .filter((s): s is ShotItem => Boolean(s));
 
   return (
-    <article className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
+    <article className="group/turn ekaki-enter flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
       {/* Turn Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -528,9 +530,30 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
             'border border-danger/35 bg-danger-soft/55 px-3.5 py-2.5',
         )}
       >
-        <RichTextBlock content={msg.content} streaming={msg.toolSteps?.some((step) =>
-          step.id === 'step_agent' && step.status === 'running')} />
+        {msg.webSources && !msg.agentRun
+          ? <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{msg.content}</div>
+          : <RichTextBlock content={msg.content} streaming={msg.toolSteps?.some((step) =>
+            step.id === 'step_agent' && step.status === 'running')} />}
       </div>
+
+      {!!msg.webSources?.length && (
+        <details className="min-w-0 rounded-control border border-border-subtle/75 bg-surface/80 px-2.5 py-1.5 text-[12px] text-ink-secondary">
+          <summary className="w-fit cursor-pointer hover:text-primary-text">网页来源 · {msg.webSources.length}</summary>
+          <ol className="mt-1 divide-y divide-border-subtle">
+            {msg.webSources.map(({ title, url }, index) => (
+              <li key={url}>
+                <a className="flex min-w-0 items-center gap-2 py-1.5 hover:text-primary-text" href={url} target="_blank" rel="noopener noreferrer">
+                  <span className="font-mono text-ink-muted">{index + 1}.</span>
+                  {researchPreviews.has(url) && <img alt="" src={researchPreviews.get(url)} className="size-16 shrink-0 object-contain" />}
+                  <span className="min-w-0 flex-1 truncate" title={title}>{title}</span>
+                  <span className="max-w-[38%] truncate text-ink-muted">{new URL(url).hostname}</span>
+                  <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                </a>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
 
       {task && <div className="flex flex-wrap items-center gap-3 text-xs text-primary-text">
         {task.status === 'running' && <button type="button" onClick={() => useStudioStore.getState().pauseAutoCreation(task.id)}>暂停</button>}
@@ -590,7 +613,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
       ) : null}
 
       {/* Turn Footer Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-[11px] text-ink-muted">
+      <div className={cn('flex flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-[11px] text-ink-muted transition-opacity duration-150', msg.isError ? 'opacity-100' : 'opacity-75 group-hover/turn:opacity-100')}>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"

@@ -12,15 +12,22 @@ def verify(page):
         encodersAndVaes:[], capabilities:['二采'], promptSlots:[{nodeId:'6',role:'positive',title:'提示词',preview:'芙宁娜'}],
         markdownDigest:'Krea\n- 提示词：正向 #6 芙宁娜\n- 能力：二采'};
       window.payloads = [];
+      window.externalSearches = [];
       window.readImages = [];
       window.mode = 'chat';
       __TAURI_INTERNALS__.invoke = async (cmd,args) => {
+        if (cmd==='search_web' || cmd.includes('civitai')) externalSearches.push(cmd);
         if (cmd==='read_shot_reference') {
           readImages.push(args.filename);
           return (await fetch('/atelier-cover.webp')).arrayBuffer();
         }
         if (cmd==='get_llm_settings' && mode==='offline') return null;
         if (cmd==='get_preferences') return store.getState().userPreferences;
+        if (cmd==='compile_model_recipe' && args.request.profile_override==='krea2') {
+          const model=await invoke(cmd,args);
+          return {...model,profile:{...model.profile,id:'krea2',prompt_style:'natural_language',
+            compiler_rules:'fixture-krea',supports_negative:false}};
+        }
         if (cmd==='inspect_workflow_topology') return topology;
         if (cmd==='prepare_custom_workflow') {
           const recipe = await invoke(cmd,{...args,id:'custom:editable'});
@@ -64,7 +71,7 @@ def verify(page):
       await state.sendChatPrompt('你好');
       await store.getState().sendChatPrompt('构图可以怎么选');
       store.setState({activeWorkflowTopology:{...topology,markdownDigest:'Krea 新参数\n- 提示词：旧角色_Furina'}});
-      await store.getState().sendChatPrompt('帮我画一张花火');
+      await store.getState().sendChatPrompt('来一张花火的横屏壁纸');
     }""")
     assert page.evaluate("""() => {
       const [a,b,c]=payloads.map(p=>p.body);
@@ -73,6 +80,7 @@ def verify(page):
         && inspections.slice(0,2).every(t=>t.fields.some(f=>f.field==='steps' && f.current===19))
         && JSON.stringify(a.tools)===JSON.stringify(c.tools)
         && a.messages[0].content===b.messages[0].content && a.messages[0].content===c.messages[0].content
+        && !JSON.stringify([a,b]).includes('## 画面构思') && JSON.stringify(c).split('## 画面构思').length===2
         && JSON.stringify(b.messages.slice(0,-1))===JSON.stringify(c.messages.slice(0,b.messages.length-1))
         && JSON.stringify(c.messages.at(-1)).includes('Krea 新参数') && JSON.stringify(c.messages.at(-1)).includes('## 画面设计')
         && !JSON.stringify(store.getState().messages).includes('缓存读取');
@@ -93,7 +101,24 @@ def verify(page):
     assert page.evaluate("""jobs.length===2 && jobs.every(j=>j.positive==='花火' && j.character_prompt==='' &&
       j.style_prompt==='' && j.negative.includes('noise') && !j.negative.includes('旧负面_Furina')) &&
       !/芙宁娜|旧角色_Furina|旧画风_Furina|旧负面_Furina/.test(JSON.stringify(payloads))""")
-    print("PASS daily and automatic model payloads and bound queue prompts exclude template text")
+    assert page.evaluate("""payloads.slice(-2).every(({body})=>{
+      const input=JSON.parse(body.messages.at(-1).content);
+      return body.messages[0].content.includes('## 画面构思') && !JSON.stringify(body).includes('## Sources')
+        && !body.messages[0].content.includes('rationale') && input.方言==='tag_based'
+        && input.提示词规则==='fixture-dialect' && input.支持负面词;
+    })""")
+    print("PASS imported workflow sends its dialect and art direction to daily and automatic design without template text")
+    page.evaluate("""async () => {
+      store.setState({activeProfileId:'krea2'});
+      await store.getState().sendChatPrompt('每日一抽',{dailyDate:'2026-12-21'});
+      store.setState({activeProfileId:'auto'});
+    }""")
+    assert page.evaluate("""() => {
+      const input=JSON.parse(payloads.at(-1).body.messages.at(-1).content);
+      return input.方言==='natural_language' && input.提示词规则==='fixture-krea'
+        && input.支持负面词===false && jobs.length===3 && jobs.at(-1).negative==='';
+    }""")
+    print("PASS switching profile keeps the imported graph but clears unsupported negative text")
     results = page.evaluate("""async () => {
       mode='diagnostic'; payloads.length=0;
       const {testStudioCache}=await import('/src/lib/studioAgent.ts');
@@ -107,7 +132,9 @@ def verify(page):
       return payloads.length===4 && payloads.every(p=>p.service_id===p.body.model && p.body.stream_options.include_usage)
         && a.role==='planner' && c.role==='compiler' && c.body.model==='model-b'
         && a.body.messages[0].content===b.body.messages[0].content && c.body.messages[0].content===d.body.messages[0].content
-        && a.body.messages[0].content!==c.body.messages[0].content && a.body.messages[1].content!==b.body.messages[1].content;
+        && a.body.messages[0].content!==c.body.messages[0].content && a.body.messages[1].content===b.body.messages[1].content
+        && b.body.messages[2].role==='assistant' && !JSON.stringify(b.body).includes('Focus: table')
+        && a.body.messages.at(-1).content.includes('Focus: table') && b.body.messages.at(-1).content.includes('Focus: curtains');
     }""")
     print("PASS cache diagnostic uses selected service, shared prefix per pair, zero vs missing usage")
 
@@ -116,13 +143,16 @@ def verify(page):
       const {conversationHistory}=await import('/src/lib/conversationHistory.ts');
       const transcript=[
         {role:'toolResult',toolName:'list_compatible_loras',content:[{type:'text',text:'old-ratings'}]},
-        {role:'toolResult',toolName:'list_session_images',content:[{type:'text',text:'[{"artifactId":"old-image","rating":1,"issues":["old-ratings"]}]'}]},
+        {role:'toolResult',toolName:'list_session_images',content:[{type:'text',text:'[{"artifactId":"old-image","attached":true,"imageNumber":1,"selected":true,"nextOffset":12,"rating":1,"issues":["old-ratings"]}]'}]},
       ];
       const replay=conversationHistory([{role:'assistant',id:'past',agentRun:{transcript}}],'model');
       const imageList=replay.history[0].messages[1].content[0].text;
       if(JSON.stringify(replay).includes('old-ratings') || imageList!=='[{"artifactId":"old-image"}]') throw Error('stale feedback in transcript');
       const sample={rating:4,imageRequest:{prompt:'非对称构图，没有逆光，去掉柔光，no_rim_light，非常细腻线条'}};
       const terms=aestheticAdvice([sample]).join(' ');
+      const lighting={rating:5,imageRequest:{prompt:'eye-level, dutch angle, hard lighting, silhouettes'}};
+      const learned=aestheticAdvice([lighting,{...lighting,rating:3},{...lighting,status:'dropped'}]).join(' ');
+      if(!['平视','倾斜构图','硬光','剪影'].every(t=>learned.includes(t+'（1 张）'))) throw Error(learned);
       if(!terms.includes('偏好 非对称构图（1 张）') || !terms.includes('细腻线条') || /光影|、对称构图/.test(terms)) throw Error(terms);
       if(aestheticAdvice([sample,{...sample,rating:2,issues:['构图']},{...sample,rating:4,likedAs:['构图']}]).join(' ').includes('3 张')) throw Error('mixed counts');
       const {creativeMemoryInstructions,BLANK_SLATE_EXCLUDED}=await import('/src/lib/creativeMemory.ts');
@@ -202,11 +232,19 @@ def verify(page):
     page.evaluate("""async () => {
       store.getState().setNavSection('workspace');
       mode='draw'; jobs.length=0; payloads.length=0;
+      const daily=(id,isError)=>({role:'assistant',id,sessionId:id,content:'',isError,toolSteps:[{id:'step_daily',status:'done'}]});
+      store.setState({selectedComfyWorkflow:'内置：Anima',messages:[daily('day-1'),daily('day-2'),daily('failed-day',true)]});
       await store.getState().sendChatPrompt('每日一抽',{dailyDate:'2026-12-22'});
       await store.getState().createAutoCreation('新系列',2);
     }""")
     page.wait_for_function("jobs.length===2")
+    assert page.evaluate("""payloads.every(({body})=>{
+      const input=JSON.parse(body.messages.at(-1).content);
+      return body.messages[0].content.includes('## 画面构思') && input.方言==='tag_based'
+        && input.提示词规则==='fixture-dialect' && input.支持负面词;
+    })""")
     assert page.evaluate("""payloads.length===2 && payloads.every(p=>JSON.stringify(p).includes('轮廓光') && JSON.stringify(p).includes('蓝紫调的散射光'))
+      && JSON.parse(payloads[0].body.messages.at(-1).content).创作方向.startsWith('探索变化')
       && !JSON.stringify(payloads).includes('oldSubject')
       && JSON.parse(payloads.at(-1).body.messages.at(-1).content).同底模高分搭配[0].loras[1].weight===1.2""")
     page.evaluate("store.getState().openSettingsAt('memory')")
@@ -222,6 +260,8 @@ def verify(page):
     assert page.evaluate("""!JSON.stringify(payloads.at(-1)).includes('个人审美建议') &&
       !JSON.parse(payloads.at(-1).body.messages.at(-1).content).同底模高分搭配.length""")
     page.evaluate("store.getState().stopAutoCreation(store.getState().autoCreationRuns.at(-1).id)")
+    assert page.evaluate("!externalSearches.length"), page.evaluate("externalSearches")
+    print("PASS chat, daily and automatic creation do not query Exa or Civitai")
     print("PASS daily and new automatic tasks use long-term preferences, rescoring updates the next plan")
 
 

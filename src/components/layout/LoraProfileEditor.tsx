@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Upload } from 'lucide-react';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import { encodeReferenceImage } from '@/lib/imageEncoding';
+import { LoraCivitaiNameLookup } from '@/components/layout/LoraCivitaiNameLookup';
 import { ratedLoraMixes, retainedLoraRuns } from '@/lib/loraEvidence';
 import { getLlmSettings, lookupLoraCivitai, readLoraReference, readShotReference, saveLoraProfile, storeLoraReference, type LoraEntry, type LoraProfile } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
@@ -42,6 +43,7 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [lookupPending, setLookupPending] = useState(false);
+  const [nameLookupOpen, setNameLookupOpen] = useState(false);
   const [examplesFromAuthor, setExamplesFromAuthor] = useState<string[]>([]);
   const [drafting, setDrafting] = useState(false);
   const [useImage, setUseImage] = useState(true);
@@ -49,6 +51,7 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
   const [localReference, setLocalReference] = useState<{ file: File; url: string }>();
   const [storedReference, setStoredReference] = useState('');
   const referenceInput = useRef<HTMLInputElement>(null);
+  const effectId = useId();
   const installPath = useStudioStore((state) => state.comfyInstallPath);
   const detectedEffect = entry.detected_effect.trim();
   const detectedTriggerWords = entry.detected_trigger_words.trim();
@@ -290,10 +293,10 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
             角色别名
             <input className={field} value={profile.aliases ?? ''} placeholder="中文名、英文名，用逗号分开" onChange={(event) => setProfile({ ...profile, aliases: event.target.value })} />
           </label>
-          <label className={label}>
-            效果
-            <textarea className={field} rows={2} value={profile.effect} placeholder={entry.detected_effect ? '文件元数据 · ' + entry.detected_effect : undefined} onChange={(event) => setProfile({ ...profile, effect: event.target.value })} />
-          </label>
+          <div className={label}>
+            <label htmlFor={effectId}>效果</label>
+            <textarea id={effectId} className={field} rows={2} value={profile.effect} placeholder={entry.detected_effect ? '文件元数据 · ' + entry.detected_effect : undefined} onChange={(event) => setProfile({ ...profile, effect: event.target.value })} />
+          </div>
           <label className={label}>
             触发词
             <input className={field} value={profile.trigger_words} placeholder={entry.detected_trigger_words ? '文件元数据 · ' + entry.detected_trigger_words : undefined} onChange={(event) => setProfile({ ...profile, trigger_words: event.target.value })} />
@@ -348,11 +351,33 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
             <button type="button" disabled={lookupPending || drafting} onClick={() => void lookup()} className="text-[12px] text-primary-text hover:underline disabled:opacity-50">
               {lookupPending ? '正在匹配…' : '仅从 Civitai 补全'}
             </button>
+            <button
+              type="button"
+              aria-expanded={nameLookupOpen}
+              aria-controls="lora-civitai-name-lookup"
+              disabled={lookupPending || drafting}
+              onClick={() => {
+                if (!nameLookupOpen) setError('');
+                setNameLookupOpen((open) => !open);
+              }}
+              className="text-[12px] text-primary-text hover:underline disabled:opacity-50"
+            >
+              按名称查找
+            </button>
           </div>
           <label className="flex items-center gap-2 text-[11.5px] text-ink-secondary">
             <input type="checkbox" checked={useImage} disabled={drafting} onChange={(event) => setUseImage(event.target.checked)} />
             结合参考图（发送给对话模型）
           </label>
+          {nameLookupOpen && (
+            <LoraCivitaiNameLookup
+              id="lora-civitai-name-lookup"
+              filename={entry.filename}
+              profile={profile}
+              readAuthorText={readAuthorText}
+              onApply={(patch) => setProfile((current) => ({ ...current, ...patch }))}
+            />
+          )}
           {draft && (
             <section aria-label="档案建议" className="grid gap-2 border-y border-border-subtle py-2 text-[12px]">
               <h4 className="font-semibold text-ink">档案建议</h4>

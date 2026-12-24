@@ -11,11 +11,30 @@ pub struct SetupState {
     pub skipped: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub auto_check: bool,
+    pub dismissed_version: Option<String>,
+    pub last_checked_at: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            dismissed_version: None,
+            last_checked_at: None,
+        }
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
     pub network: NetworkSettings,
     pub setup: SetupState,
+    pub updates: UpdateSettings,
     pub comfy_output_roots: std::collections::BTreeMap<String, crate::comfy::output::RootBinding>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub lora_profiles: std::collections::BTreeMap<
@@ -78,5 +97,26 @@ mod tests {
         assert!(!corrupt.network.proxy_enabled);
         assert!(corrupt.network.proxy_url.is_none());
         assert!(!corrupt.setup.completed && !corrupt.setup.skipped);
+        assert!(corrupt.updates.auto_check);
+        assert!(corrupt.updates.dismissed_version.is_none());
+        assert!(corrupt.updates.last_checked_at.is_none());
+    }
+
+    #[test]
+    fn legacy_settings_without_updates_use_defaults() {
+        let path =
+            std::env::temp_dir().join(format!("ekaki-settings-legacy-{}.json", uuid::Uuid::new_v4()));
+        fs::write(
+            &path,
+            br#"{"network":{"proxy_enabled":true,"proxy_url":"http://127.0.0.1:7890"},"setup":{"completed":true,"skipped":false}}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(loaded.network.proxy_enabled);
+        assert!(loaded.setup.completed);
+        assert!(loaded.updates.auto_check);
+        assert!(loaded.updates.dismissed_version.is_none());
+        assert!(loaded.updates.last_checked_at.is_none());
     }
 }

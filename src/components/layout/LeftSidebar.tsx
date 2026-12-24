@@ -81,19 +81,34 @@ function SessionThumb({ src, active }: { src?: string; active: boolean }) {
 function AutoCreationTasksButton({ collapsed = false }: { collapsed?: boolean }) {
   const active = useStudioStore((state) => state.navSection === 'auto-tasks');
   const setNavSection = useStudioStore((state) => state.setNavSection);
+  const runs = useStudioStore((state) => state.autoCreationRuns);
+  const activeCount = runs.filter((r) => ['planning', 'awaiting_confirmation', 'running', 'paused', 'stopping'].includes(r.status)).length;
+  const hasRunning = runs.some((r) => r.status === 'running');
   return (
     <button
       type="button"
       onClick={() => setNavSection('auto-tasks')}
       aria-label="创作任务"
       aria-current={active ? 'page' : undefined}
-      title="创作任务"
-      className={cn('flex min-w-0 items-center gap-2 rounded-control transition-colors hover:bg-primary-soft hover:text-primary-text',
-        active ? 'bg-primary-soft text-primary-text' : 'text-ink-secondary',
+      title={activeCount > 0 ? `创作任务（${activeCount} 项进行中）` : '创作任务'}
+      className={cn('relative flex min-w-0 items-center gap-2.5 rounded-control transition-colors hover:bg-primary-soft hover:text-primary-text',
+        active ? 'bg-primary-soft font-semibold text-primary-text' : 'text-ink-secondary',
         collapsed ? 'size-9 justify-center' : 'h-8 w-full px-2.5 text-[13px] font-medium')}
     >
       <ListTodo className="size-4 shrink-0" aria-hidden="true" />
       {!collapsed && <span className="truncate">创作任务</span>}
+      {!collapsed && activeCount > 0 && (
+        <span className={cn(
+          'ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary-text tabular-nums',
+          active ? 'bg-surface shadow-turn-user' : 'bg-primary-soft',
+        )}>
+          {hasRunning && <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-primary" />}
+          {activeCount}
+        </span>
+      )}
+      {collapsed && activeCount > 0 && (
+        <span aria-hidden="true" className={cn('absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-surface', hasRunning ? 'animate-pulse bg-primary' : 'bg-warn')} />
+      )}
     </button>
   );
 }
@@ -289,15 +304,20 @@ export function LeftSidebar() {
         <div onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setNewProjectName(null);
         }}>
-          <div className="mx-3 mb-2 flex h-8 items-center gap-1">
+          <div className="mx-3 mb-2 flex items-center gap-1.5">
             <button
               type="button"
-              aria-expanded={showProjects}
-              onClick={() => { setShowProjects(!showProjects); setNewProjectName(null); }}
-              className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[12px] font-semibold text-ink-muted hover:bg-app hover:text-ink"
+              onClick={() => {
+                setNewProjectName(null);
+                setShowProjects(true);
+                createNewSession();
+              }}
+              aria-label="新建创作会话"
+              title="新建创作会话"
+              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control border border-border-subtle bg-surface px-2.5 text-[12.5px] font-semibold text-ink shadow-turn-user transition-colors hover:border-primary/50 hover:bg-primary-soft/55 hover:text-primary-text"
             >
-              {showProjects ? <ChevronDown className="size-3.5" aria-hidden="true" /> : <ChevronRight className="size-3.5" aria-hidden="true" />}
-              项目
+              <Plus className="size-4 shrink-0 text-primary-text" aria-hidden="true" />
+              <span className="truncate">新建创作会话</span>
             </button>
             <button
               ref={newProjectButton}
@@ -327,22 +347,20 @@ export function LeftSidebar() {
               aria-label="新建工作区项目"
               aria-expanded={newProjectName !== null}
               title="选择或新建项目文件夹"
-              className="grid size-7 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-primary-soft hover:text-primary-text"
+              className="grid size-9 shrink-0 place-items-center rounded-control border border-border-subtle bg-surface text-ink-secondary shadow-turn-user transition-colors hover:border-primary/50 hover:bg-primary-soft/55 hover:text-primary-text"
             >
               <FolderPlus className="size-4" aria-hidden="true" />
             </button>
+          </div>
+          <div className="mx-3 mb-1.5 flex h-7 items-center gap-1">
             <button
               type="button"
-              onClick={() => {
-                setNewProjectName(null);
-                setShowProjects(true);
-                createNewSession();
-              }}
-              aria-label="新建创作会话"
-              title="新建创作会话"
-              className="grid size-7 shrink-0 place-items-center rounded-control bg-primary-soft text-primary-text hover:bg-surface-hover"
+              aria-expanded={showProjects}
+              onClick={() => { setShowProjects(!showProjects); setNewProjectName(null); }}
+              className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[11px] font-semibold tracking-[0.06em] text-ink-muted hover:bg-app hover:text-ink"
             >
-              <Plus className="size-4" aria-hidden="true" />
+              {showProjects ? <ChevronDown className="size-3.5" aria-hidden="true" /> : <ChevronRight className="size-3.5" aria-hidden="true" />}
+              项目
             </button>
           </div>
           {newProjectName !== null && (
@@ -442,6 +460,9 @@ export function LeftSidebar() {
                       const latestThumb = shots.find(
                         (sh) => sh.sessionId === sess.id && sh.imageUrl,
                       )?.imageUrl;
+                      const isGenerating = shots.some(
+                        (sh) => sh.sessionId === sess.id && sh.status === 'generating',
+                      );
 
                       if (editingId === sess.id) return nameInput('会话名称', (name) => renameSession(sess.id, name));
                       if (movingSessionId === sess.id) {
@@ -486,9 +507,9 @@ export function LeftSidebar() {
                         <div
                           key={sess.id}
                           className={cn(
-                            'group/session flex h-8 w-full items-center gap-1 rounded-chip pr-1 transition-colors',
+                            'group/session relative flex h-8.5 w-full items-center gap-1 rounded-control pr-1 transition-colors',
                             active
-                              ? 'bg-primary-soft font-semibold text-primary-text'
+                              ? 'bg-primary-soft/90 font-semibold text-primary-text before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2.5px] before:rounded-full before:bg-primary'
                               : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink',
                           )}
                         >
@@ -497,17 +518,23 @@ export function LeftSidebar() {
                             onClick={() => selectSession(sess.id)}
                             aria-current={active ? 'page' : undefined}
                             title={sess.title}
-                            className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-chip pl-1.5 text-left text-[12.5px]"
+                            className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-control pl-2 text-left text-[12.5px]"
                           >
                             <SessionThumb src={latestThumb} active={active} />
                             <span className="truncate">{sess.title}</span>
-                            {sess.distilledAt && (
+                            {isGenerating ? (
+                              <span
+                                aria-label="生成中"
+                                title="该会话有任务生成中"
+                                className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
+                              />
+                            ) : sess.distilledAt ? (
                               <span
                                 aria-label="已沉淀"
                                 title="该对话已沉淀"
                                 className="ml-auto size-1.5 shrink-0 rounded-full bg-keep"
                               />
-                            )}
+                            ) : null}
                           </button>
 
                           <DropdownMenu>
@@ -564,6 +591,7 @@ export function LeftSidebar() {
       </section>
 
       <nav aria-label="功能与资产库" className="mx-3 flex shrink-0 flex-col gap-0.5 border-t border-border-subtle py-2">
+        <span className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-ink-muted">创作工具</span>
         <AutoCreationTasksButton />
         {MODULE_ITEMS.map(({ id, label, icon: Icon }) => (
           <button
@@ -582,18 +610,23 @@ export function LeftSidebar() {
 
       {/* Bottom Footer: Runtime Health & Settings */}
       <div className="flex flex-none items-center justify-between border-t border-border-subtle bg-app/55 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-ink-secondary">
+        <button
+          type="button"
+          onClick={() => useStudioStore.getState().openSettingsAt('comfy')}
+          title="查看 ComfyUI 连接设置"
+          className="flex min-w-0 items-center gap-2 rounded-control px-1.5 py-1 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-surface hover:text-ink"
+        >
           <span
             className={cn(
               'size-2 shrink-0 rounded-full',
-              comfyConnected ? 'bg-keep' : 'bg-ink-muted/55',
+              comfyConnected ? 'bg-keep ring-2 ring-keep/20' : 'bg-ink-muted/55',
             )}
             aria-hidden="true"
           />
           <span className="truncate">
             ComfyUI · {comfyConnected ? '在线' : '未连接'}
           </span>
-        </div>
+        </button>
 
         <button
           type="button"

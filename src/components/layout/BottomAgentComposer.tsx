@@ -1,8 +1,10 @@
 import { type ClipboardEvent, useEffect, useRef, useState } from 'react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowUp, AtSign, FileUp, ChevronDown, ImagePlus, Layers, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Square, Terminal, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, FileUp, ChevronDown, Globe, ImagePlus, Layers, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Square, Terminal, X } from 'lucide-react';
 import { CompositionMenu } from '@/components/layout/CompositionMenu';
 import { ConversationContext } from '@/components/layout/ConversationContext';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { imageSource } from '@/lib/creativeMemory';
 import { ConversationModelMenu } from '@/components/layout/ConversationModelMenu';
 import { LoraSelectionMenu } from '@/components/layout/LoraSelectionMenu';
@@ -11,6 +13,8 @@ import { BUILTIN_PROFILES } from '@/data/modelProfiles';
 import { isCustomWorkflow, listCustomWorkflows, prepareCustomWorkflow, type SavedWorkflow, type WorkflowBindings } from '@/lib/customWorkflows';
 import { ASPECT_RATIO_PRESETS, readGenerationDraft, type GenerationDraft } from '@/lib/generationOverrides';
 import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
+import { cn } from '@/lib/utils';
+import { setWebSearchMode, useWebSearchMode, WEB_SEARCH_MODE_OPTIONS, webSearchModes } from '@/lib/webSearchMode';
 import type { AutoCreationMode } from '@/types/autoCreation';
 import { useStudioStore } from '@/stores/studioStore';
 
@@ -19,6 +23,7 @@ const SIZE_OPTIONS = [...ASPECT_RATIO_PRESETS.map(({ width, height }) => `${widt
 const SLASH_HINTS = [
   { cmd: '/plan', desc: '只给方案，确认后再生图' },
   { cmd: '/gen', desc: '直接开始，AI 仍会设计提示词与搭配' },
+  { cmd: '/search', desc: '搜索创作资料' },
   { cmd: '/avoid', desc: '记录后续创作要避开的元素' },
   { cmd: '/comfy start', desc: '启动本机 ComfyUI' },
   { cmd: '/open-comfy', desc: '打开 ComfyUI 画布' },
@@ -82,6 +87,8 @@ export function BottomAgentComposer() {
   const [creationOpen, setCreationOpen] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
   const [loraOpen, setLoraOpen] = useState(false);
+  const [webModeOpen, setWebModeOpen] = useState(false);
+  const webSearchMode = useWebSearchMode();
   const [dragOver, setDragOver] = useState(false);
   const mode = useStudioStore((s) => s.sendMode);
   const setMode = useStudioStore((s) => s.setSendMode);
@@ -102,7 +109,7 @@ export function BottomAgentComposer() {
   const count = autoMode === 'checklist' ? 'checklist' : countChoice === 'continuous' ? 'continuous'
     : Number(countChoice === 'custom' ? customCount : countChoice);
   const invalidCount = typeof count === 'number' && (!Number.isInteger(count) || count < 1 || count > 50);
-  const popupOpen = creationOpen || commandsOpen || loraOpen || cardsOpen;
+  const popupOpen = creationOpen || commandsOpen || loraOpen || cardsOpen || webModeOpen;
 
   useEffect(() => {
     if (!popupOpen) return;
@@ -204,6 +211,10 @@ export function BottomAgentComposer() {
     const promptText = imageOnly ? includedImages.map((image, index) =>
       `图 ${index + 1}：${referenceActions[image.role]}`).join('。') : text.trim();
     if (!promptText) return;
+    if (/^\/search(?:\s|$)/i.test(promptText)) {
+      if (sendChatPrompt(promptText) !== false) setDraft('');
+      return;
+    }
     const usesTuning = (automatic || !!intent || direct || !draft.trimStart().startsWith('/') || /^\/(?:gen|plan)(?:\s|$)/i.test(draft.trimStart()));
     if (usesTuning && !canTune) {
       useStudioStore.getState().showToast(activeFields?.error || '正在读取工作流参数，请稍后发送。', 'warn');
@@ -296,7 +307,7 @@ export function BottomAgentComposer() {
             setDragOver(false);
             if (agentMode) addReferences(event.dataTransfer.files);
           }}
-          className={`rounded-float border bg-surface px-3 pt-3 pb-2 shadow-composer focus-within:shadow-composer-focus focus-within:border-primary ${dragOver ? 'border-primary ring-2 ring-primary/25' : 'border-border-subtle'}`}
+          className={`rounded-[16px] border bg-surface px-3.5 pt-3 pb-2.5 shadow-composer transition-all duration-150 focus-within:border-primary/75 focus-within:shadow-composer-focus focus-within:ring-2 focus-within:ring-primary/12 ${dragOver ? 'border-primary ring-2 ring-primary/25' : 'border-border-subtle'}`}
         >
           {agentMode && draftAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -435,9 +446,14 @@ export function BottomAgentComposer() {
                     }} className="z-50 w-[min(19rem,calc(100vw-20px))] rounded-card border border-border-subtle bg-surface p-1.5 shadow-float" aria-label="创作指令">
                       {SLASH_HINTS.map(({ cmd, desc }) => (
                         <button key={cmd} type="button" className="flex w-full items-center justify-between gap-2 rounded-control px-2 py-2 text-left text-[12px] hover:bg-app" onClick={() => {
-                          setDraft(cmd === '/gen' || cmd === '/plan'
-                            ? `${cmd} ${draft.replace(/^\s*\/(?:gen|plan)?(?:\s+|$)/i, '')}`
-                            : `${cmd} `);
+                          if (cmd === '/gen' || cmd === '/plan' || cmd === '/search') {
+                            const body = draft
+                              .replace(/^\s*\/(?:gen|plan|search)(?=\s|$)\s*/i, '')
+                              .replace(/(?:^|\s+)\/$/, '');
+                            setDraft(`${cmd} ${body}`);
+                          } else {
+                            setDraft(`${cmd} `);
+                          }
                           setCommandsOpen(false);
                         }}>
                           <span className="font-mono font-semibold whitespace-nowrap text-primary-text">{cmd}</span>
@@ -549,6 +565,49 @@ export function BottomAgentComposer() {
             </Popover.Root>
 
             <div className="ml-auto flex min-w-0 items-center gap-1">
+              {agentMode && (
+                <DropdownMenu modal={false} open={webModeOpen} onOpenChange={setWebModeOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`联网模式：${WEB_SEARCH_MODE_OPTIONS[webSearchMode].label}`}
+                      title={`联网模式：${WEB_SEARCH_MODE_OPTIONS[webSearchMode].label} · ${WEB_SEARCH_MODE_OPTIONS[webSearchMode].description}`}
+                      className={cn(
+                        'grid size-7 shrink-0 place-items-center rounded-control transition-colors hover:bg-surface-subtle',
+                        webSearchMode === 'off'
+                          ? 'text-ink-muted hover:text-ink-secondary'
+                          : 'text-ink-secondary hover:text-primary-text',
+                      )}
+                    >
+                      <Globe className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="top" align="end" collisionPadding={8} className="w-[min(17.5rem,calc(100vw-1.5rem))]">
+                    <Menu.Label className="px-2.5 py-1 text-[11px] font-semibold text-ink-muted">联网搜索模式</Menu.Label>
+                    <Menu.RadioGroup value={webSearchMode} aria-label="联网搜索模式">
+                      {webSearchModes.map((value) => {
+                        const option = WEB_SEARCH_MODE_OPTIONS[value];
+                        return (
+                          <Menu.RadioItem
+                            key={value}
+                            value={value}
+                            onSelect={() => setWebSearchMode(value)}
+                            className="grid cursor-pointer grid-cols-[minmax(0,1fr)_1rem] items-start gap-2 rounded-chip px-2.5 py-2 text-[12.5px] text-ink outline-none select-none data-[highlighted]:bg-surface-hover data-[state=checked]:bg-surface-subtle data-[state=checked]:text-primary-text"
+                          >
+                            <span>
+                              <span className="block font-semibold">{option.label}</span>
+                              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-ink-secondary">{option.description}</span>
+                            </span>
+                            <Menu.ItemIndicator className="mt-0.5 text-primary-text">
+                              <Check className="size-3.5" aria-hidden="true" />
+                            </Menu.ItemIndicator>
+                          </Menu.RadioItem>
+                        );
+                      })}
+                    </Menu.RadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {agentMode && <ConversationModelMenu />}
               {isAgentRunning && agentMode ? (
                 <button
@@ -567,7 +626,7 @@ export function BottomAgentComposer() {
                   onClick={() => handleSend()}
                   disabled={automatic ? !draft.trim() || invalidCount : !draft.trim() && (!agentMode || !includedImages.length)}
                   aria-label={automatic ? '开始自动创作' : agentMode ? '发送创作需求' : '生成图片'}
-                  className="inline-flex size-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary-soft text-primary-text transition-colors hover:bg-app disabled:cursor-default disabled:bg-surface-subtle disabled:text-ink-secondary @min-[580px]:w-auto @min-[580px]:px-3.5"
+                  className="inline-flex size-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-ink-on-dark shadow-btn-primary transition-all duration-150 hover:bg-primary-hover active:scale-[0.98] disabled:cursor-default disabled:bg-surface-subtle disabled:text-ink-muted disabled:shadow-none @min-[580px]:w-auto @min-[580px]:px-3.5"
                 >
                   <span className="hidden text-xs font-semibold @min-[580px]:inline">{automatic ? '开始创作' : agentMode ? '发送' : '直出'}</span>
                   <ArrowUp className="size-4" aria-hidden="true" />
@@ -575,13 +634,13 @@ export function BottomAgentComposer() {
               )}
             </div>
           </div>
-          <fieldset disabled={agentMode && isAgentRunning} className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1 border-t border-border-subtle/70 pt-2 text-xs text-ink-secondary">
+          <fieldset disabled={agentMode && isAgentRunning} className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 rounded-control bg-app/80 px-2 py-1.5 text-xs text-ink-secondary">
               <select aria-label="本机工作流" title={localSummary} value={selectedComfyWorkflow}
                 onChange={(event) => {
                   const id = event.target.value;
                   setSelectedComfyWorkflow(id, savedWorkflows.find((item) => item.id === id)?.template);
                 }}
-                className="h-7 min-w-28 max-w-42 flex-1 truncate rounded-control bg-app px-1.5 font-medium text-primary-text">
+                className="h-7 min-w-28 max-w-42 flex-1 truncate rounded-control border border-border-subtle/70 bg-surface px-1.5 font-medium text-primary-text transition-colors hover:border-border-strong">
                 <option value="">自动匹配工作流</option>
                 {selectedComfyWorkflow && !selectedSavedWorkflow && !availableWorkflows.includes(selectedComfyWorkflow) && (
                   <option value={selectedComfyWorkflow}>{customWorkflowSelected ? '已选自定义工作流' : selectedComfyWorkflow}</option>
@@ -603,7 +662,7 @@ export function BottomAgentComposer() {
                 )}
               </select>
               <select aria-label="画幅尺寸" title={fixedSize ? '尺寸由工作流决定' : '最终成图尺寸'} disabled={fixedSize}
-                value={displayedSize} className="h-7 max-w-32 rounded-control bg-transparent px-1 font-mono tabular-nums hover:bg-app disabled:text-ink-muted"
+                value={displayedSize} className="h-7 max-w-32 rounded-control border border-transparent bg-transparent px-1 font-mono tabular-nums transition-colors hover:border-border-subtle hover:bg-surface disabled:text-ink-muted"
                 onChange={(event) => {
                   if (event.target.value === 'custom') { setTuningOpen(true); setCreationOpen(true); return; }
                   const [width, height] = event.target.value.split('×');
@@ -631,7 +690,7 @@ export function BottomAgentComposer() {
                 className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2 hover:bg-app aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text">
                 <Sparkles className="size-3.5" aria-hidden="true" />自动创作
               </button>}
-              {automatic && <div className="flex w-full flex-wrap items-center gap-2 pt-1">
+              {automatic && <div className="mt-1.5 flex w-full flex-wrap items-center gap-2 rounded-control border border-primary/25 bg-primary-soft/50 px-2.5 py-1.5">
                 <select aria-label="自动创作方式" className="h-7 rounded-control bg-app px-1 text-ink" value={autoMode}
                   onChange={(event) => {
                     const value = event.target.value;

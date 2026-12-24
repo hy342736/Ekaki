@@ -45,6 +45,9 @@ export interface EkakiDesktopBridge {
   getWindowState?: () => Promise<EkakiWindowState>;
   subscribeWindowState?: (handler: (state: EkakiWindowState) => void) => () => void;
   setAutoCreationActive?: (active: boolean) => Promise<void>;
+  getAppVersion?: () => Promise<string>;
+  openExternalUrl?: (url: string) => Promise<void>;
+  installDownloadedUpdate?: (installerPath: string) => Promise<void>;
 }
 
 declare global {

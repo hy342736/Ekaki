@@ -315,7 +315,11 @@ fn describe_outputs(graph: &Graph) -> Vec<WorkflowOutput> {
         .collect()
 }
 
-fn validate_bindings(graph: &Graph, output_id: &str, bindings: &Bindings) -> Result<(), String> {
+fn validate_bindings(
+    graph: &Graph,
+    output_id: &str,
+    bindings: &Bindings,
+) -> Result<WorkflowOutput, String> {
     let output = describe_outputs(graph)
         .into_iter()
         .find(|output| output.node_id == output_id)
@@ -345,7 +349,7 @@ fn validate_bindings(graph: &Graph, output_id: &str, bindings: &Bindings) -> Res
             ));
         }
     }
-    Ok(())
+    Ok(output)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -883,7 +887,21 @@ fn prepare(mut stored: StoredWorkflow, changes: BTreeMap<Field, Value>) -> Resul
         ..
     } = stored.summary;
     let graph = &mut stored.graph;
-    validate_bindings(api_graph(graph)?, &output_id, &bindings)?;
+    let output = validate_bindings(api_graph(graph)?, &output_id, &bindings)?;
+    // A new prompt replaces the entire conditioning text, including unbound fragments.
+    // Clean the execution snapshot before the bound values are applied at submission.
+    if changes.contains_key(&Field::Positive) {
+        for field in [
+            Field::Positive,
+            Field::Character,
+            Field::Style,
+            Field::Negative,
+        ] {
+            for candidate in &output.fields[&field] {
+                write_field(graph, &candidate.binding, field, json!(""));
+            }
+        }
+    }
     let workflow_json = serde_json::to_string(graph).map_err(|e| e.to_string())?;
     let mut changed_fields = Vec::new();
     let mut changes = changes;
@@ -894,9 +912,6 @@ fn prepare(mut stored: StoredWorkflow, changes: BTreeMap<Field, Value>) -> Resul
     if let Some([width, height]) = target {
         changes.entry(Field::Width).or_insert(json!(width));
         changes.entry(Field::Height).or_insert(json!(height));
-    }
-    if bindings.contains_key(&Field::Character) && changes.contains_key(&Field::Positive) {
-        changes.entry(Field::Character).or_insert_with(|| json!(""));
     }
     for (field, mut value) in changes {
         let binding = bindings
@@ -1649,7 +1664,7 @@ mod tests {
     }
 
     #[test]
-    fn new_subject_clears_named_old_text_and_keeps_style_and_quality() {
+    fn fresh_prompt_replaces_all_prompt_branches_but_inpaint_preserves_style() {
         let mut graph = anima();
         for (id, title, prompt) in [
             ("351", "简单描述提示词", "original scene"),
@@ -1686,22 +1701,38 @@ mod tests {
         assert_eq!(local["352"]["inputs"]["prompt"], "");
         assert_eq!(local["353"]["inputs"]["prompt"], "rim light");
         assert_eq!(local["354"]["inputs"]["prompt"], "quality");
-        let recipe = prepare(
-            StoredWorkflow {
-                summary: SavedWorkflow {
-                    template: None,
-                    id: "test".into(),
-                    name: "test".into(),
-                    output_id: "9".into(),
-                    bindings,
-                },
-                graph,
-                canvas: None,
-                source_canvas: None,
+        graph.get_mut("5").unwrap()["inputs"]["text"] = json!("old negative");
+        graph.insert(
+            "356".into(),
+            json!({"class_type":"CR Prompt Text", "inputs":{"prompt":"unused"}}),
+        );
+        let stored = || StoredWorkflow {
+            summary: SavedWorkflow {
+                template: None,
+                id: "test".into(),
+                name: "test".into(),
+                output_id: "9".into(),
+                bindings: bindings.clone(),
             },
+            graph: graph.clone(),
+            canvas: None,
+            source_canvas: None,
+        };
+        let replay = prepare(stored(), BTreeMap::from([(Field::Steps, json!(12))])).unwrap();
+        assert_eq!(replay["positive"], "original scene");
+        assert_eq!(replay["style"], "rim light");
+        assert_eq!(replay["negative"], "old negative");
+        assert_eq!(
+            parse_workflow_json(replay["workflowJson"].as_str().unwrap()).unwrap(),
+            graph
+        );
+        let recipe = prepare(
+            stored(),
             BTreeMap::from([(Field::Positive, json!("Kazuha"))]),
         )
         .unwrap();
+        assert_eq!(recipe["negative"], "");
+        assert_eq!(recipe["style"], "");
         let snapshot = serde_json::from_value(recipe["customWorkflow"].clone()).unwrap();
         let request: Txt2ImgRequest = serde_json::from_value(json!({
             "endpoint":"http://127.0.0.1:8188","shot_id":"test","project_slug":"test","checkpoint":"anima","positive":"Kazuha","character_prompt":recipe["character"],"style_prompt":recipe["style"],"negative":"","width":512,"height":512,"steps":8,"cfg":1,"sampler":"euler","scheduler":"simple","seed":1,"workflow_json":recipe["workflowJson"]
@@ -1709,8 +1740,24 @@ mod tests {
         let (graph, _) = build_snapshot(&request, &snapshot).unwrap();
         assert_eq!(graph["351"]["inputs"]["prompt"], "Kazuha");
         assert_eq!(graph["352"]["inputs"]["prompt"], "");
-        assert_eq!(graph["353"]["inputs"]["prompt"], "rim light");
-        assert_eq!(graph["354"]["inputs"]["prompt"], "quality");
+        assert_eq!(graph["353"]["inputs"]["prompt"], "");
+        assert_eq!(graph["354"]["inputs"]["prompt"], "");
+        assert_eq!(graph["356"]["inputs"]["prompt"], "unused");
+        assert_eq!(graph["5"]["inputs"]["text"], "");
+        let explicit = prepare(
+            stored(),
+            BTreeMap::from([
+                (Field::Positive, json!("wide shot")),
+                (Field::Character, json!("Raiden Ei")),
+                (Field::Style, json!("morning light")),
+                (Field::Negative, json!("watermark")),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(explicit["positive"], "wide shot");
+        assert_eq!(explicit["character"], "Raiden Ei");
+        assert_eq!(explicit["style"], "morning light");
+        assert_eq!(explicit["negative"], "watermark");
     }
 
     #[test]

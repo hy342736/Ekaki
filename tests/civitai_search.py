@@ -82,6 +82,136 @@ def verify(page):
     assert page.evaluate('savedProfile.trigger_words') == 'tr_rin'
     print('PASS file trigger, manual override, author example and explicit save')
 
+    page.evaluate("""() => {
+      const invoke=__TAURI_INTERNALS__.invoke;
+      window.nameSearchCalls=[];
+      window.nameSaves=[];
+      const nestedEntry={
+        filename:'styles/nested/my.wash_v2.safetensors',
+        category:'style',
+        needs_category_confirmation:false,
+        detected_trigger_words:'',
+        detected_effect:'',
+        declared_base_model:'',
+        profile:{trigger_words:'',effect:'',model_notes:'',aliases:'',source:null,source_detail:'',recommended_weights:{'checkpoint::anima.safetensors':0.8},reference_shot_id:null}
+      };
+      __TAURI_INTERNALS__.invoke=async (cmd,args)=>{
+        if(cmd==='list_comfy_loras') {
+          const inv = await invoke(cmd,args);
+          return {...inv, groups:{...inv.groups, style:[...inv.groups.style, nestedEntry]}};
+        }
+        if(cmd==='lookup_lora_civitai') throw new Error('哈希未命中');
+        if(cmd==='search_civitai_resources') {
+          nameSearchCalls.push(args);
+          return {
+            items:[
+              {
+                id:10, name:'Wash Style', creator:'alice', description:'<p>Model description</p>', tags:[],
+                versions:[
+                  {
+                    id:101, name:'v1.0', base_model:'Anima', description:'<p>Version 1 notes</p>', published_at:null,
+                    trigger_words:['wash_v1'], prompt_examples:['v1 example only'], preview_urls:[],
+                    files:[{id:1001,name:'my.wash_v2.safetensors',size_kb:1024,format:'SafeTensor',precision:'fp16',primary:true}]
+                  },
+                  {
+                    id:102, name:'v2.0', base_model:'Illustrious', description:'<p>Soft watercolor wash</p>', published_at:null,
+                    trigger_words:['wash_v2','watercolor'], prompt_examples:['long author prompt example do not copy'], preview_urls:[],
+                    files:[{id:1002,name:'wash_v2.safetensors',size_kb:2048,format:'SafeTensor',precision:'fp16',primary:true}]
+                  }
+                ]
+              },
+              {
+                id:11, name:'Wash Empty', creator:'bob', description:'', tags:[],
+                versions:[
+                  {
+                    id:111, name:'v1', base_model:'NoobAI', description:'', published_at:null,
+                    trigger_words:[], prompt_examples:['prompt_only_not_trigger'], preview_urls:[],
+                    files:[{id:1101,name:'other.safetensors',size_kb:512,format:'SafeTensor',precision:'fp16',primary:true}]
+                  }
+                ]
+              }
+            ],
+            next_cursor:null
+          };
+        }
+        if(cmd==='save_lora_profile') { nameSaves.push(args); return; }
+        return invoke(cmd,args);
+      };
+    }""")
+    page.get_by_role('button', name='重新读取 LoRA 清单', exact=True).click()
+    page.get_by_text('my.wash_v2.safetensors', exact=True).click()
+    assert page.evaluate('nameSearchCalls.length === 0')
+    button('仅从 Civitai 补全').click()
+    expect(page.get_by_role('alert')).to_contain_text('哈希未命中')
+    assert page.evaluate('nameSearchCalls.length === 0')
+    button('按名称查找').click()
+    expect(page.get_by_role('alert')).to_have_count(0)
+    assert page.evaluate('nameSearchCalls.length === 0')
+    name_query = page.get_by_label('按名称查找关键词', exact=True)
+    expect(name_query).to_have_value('my.wash_v2')
+    lookup_panel = page.get_by_role('region', name='按名称查找')
+    lookup_panel.get_by_role('button', name='搜索', exact=True).click()
+    expect(page.get_by_role('list', name='按名称查找结果')).to_contain_text('Wash Style')
+    assert page.evaluate("""nameSearchCalls.length === 1
+      && nameSearchCalls[0].query === 'my.wash_v2'
+      && nameSearchCalls[0].kind === 'LORA'
+      && nameSearchCalls[0].baseModel === ''
+      && nameSearchCalls[0].sort === 'relevant'
+      && nameSearchCalls[0].cursor === null""")
+    expect(page.get_by_role('region', name='版本预览')).to_have_count(0)
+    assert page.evaluate('nameSaves.length === 0')
+
+    profile_form = page.get_by_role('form', name='LoRA 档案')
+    model_notes = profile_form.get_by_role('textbox', name='适配模型与说明', exact=True)
+    triggers = profile_form.get_by_role('textbox', name='触发词', exact=True)
+    effect = profile_form.get_by_role('textbox', name='效果', exact=True)
+    source_detail = profile_form.get_by_role('textbox', name='来源说明或链接', exact=True)
+    weight_input = profile_form.get_by_role('spinbutton', name='当前底模推荐权重', exact=True)
+    model_notes.fill('手动适配说明')
+
+    lookup_panel.get_by_role('button', name='v2.0').click()
+    preview_panel = page.get_by_role('region', name='版本预览')
+    expect(preview_panel).to_contain_text('Illustrious')
+    expect(preview_panel).to_contain_text('wash_v2, watercolor')
+    expect(preview_panel.get_by_role('link', name='https://civitai.com/models/10?modelVersionId=102')).to_have_attribute(
+        'href', 'https://civitai.com/models/10?modelVersionId=102'
+    )
+    preview_panel.get_by_text('作者提示词示例', exact=True).click()
+    expect(preview_panel).to_contain_text('long author prompt example do not copy')
+    expect(triggers).to_have_value('')
+    expect(source_detail).to_have_value('')
+    assert page.evaluate('nameSaves.length === 0')
+
+    preview_panel.get_by_role('button', name='采用到空白字段', exact=True).click()
+    expect(model_notes).to_have_value('手动适配说明')
+    expect(triggers).to_have_value('wash_v2, watercolor')
+    expect(effect).to_have_value('Soft watercolor wash')
+    expect(source_detail).to_have_value('https://civitai.com/models/10?modelVersionId=102')
+    expect(weight_input).to_have_value('0.8')
+    expect(profile_form.get_by_role('combobox', name='来源', exact=True)).to_have_value('civitai')
+    expect(page.get_by_role('alert')).to_have_count(0)
+    assert page.evaluate('nameSaves.length === 0')
+
+    triggers.fill('')
+    lookup_panel.get_by_role('button', name='NoobAI').click()
+    expect(preview_panel).to_contain_text('https://civitai.com/models/11?modelVersionId=111')
+    expect(preview_panel.get_by_role('button', name='采用到空白字段', exact=True)).to_be_disabled()
+    expect(triggers).to_have_value('')
+    expect(source_detail).to_have_value('https://civitai.com/models/10?modelVersionId=102')
+    assert page.evaluate('nameSaves.length === 0')
+
+    button('保存档案').click()
+    expect(triggers).to_have_count(0)
+    assert page.evaluate("""nameSaves.length === 1
+      && nameSaves[0].filename === 'styles/nested/my.wash_v2.safetensors'
+      && nameSaves[0].profile.model_notes === '手动适配说明'
+      && nameSaves[0].profile.effect === 'Soft watercolor wash'
+      && nameSaves[0].profile.trigger_words === ''
+      && nameSaves[0].profile.source === 'civitai'
+      && nameSaves[0].profile.source_detail === 'https://civitai.com/models/10?modelVersionId=102'
+      && nameSaves[0].profile.recommended_weights['checkpoint::anima.safetensors'] === 0.8""")
+    print('PASS manual name lookup, default stem query, preview before apply, blank-only fill, no author example trigger, no weight guess, explicit save')
+
 
 if __name__ == '__main__':
     with sync_playwright() as pw:

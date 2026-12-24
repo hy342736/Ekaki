@@ -126,8 +126,8 @@ export function WhiteboxRecipeCard({ messageId, recipe }: { messageId: string; r
     : null;
 
   return (
-    <section className="@container border-y border-border-subtle/80">
-      <div className="flex min-h-10 items-center gap-1">
+    <section className="@container overflow-hidden rounded-card border border-border-subtle/85 bg-surface/90 shadow-turn-user">
+      <div className="flex min-h-10 items-center gap-1 px-2.5 py-0.5">
         <button
           type="button"
           aria-expanded={expanded}
@@ -149,7 +149,7 @@ export function WhiteboxRecipeCard({ messageId, recipe }: { messageId: string; r
         )}
       </div>
       {expanded && (
-        <div id={contentId} className="border-t border-border-subtle/70 px-1.5 py-3">
+        <div id={contentId} className="border-t border-border-subtle/70 bg-app/35 px-3 py-3">
           {recipe.replacedFromCheckpoint && (
             <p className="mb-3 rounded-control bg-warn-soft px-2 py-1.5 text-[12px] text-warn-text">
               {recipe.checkpointReplacementReason === 'missing' ? '本机缺少原底模，已换用' : '本次使用'} {checkpoint}（原为 {recipe.replacedFromCheckpoint}）

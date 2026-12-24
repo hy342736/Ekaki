@@ -69,7 +69,7 @@ function ShotCard({
       data-gallery-shot={selectMode ? undefined : shot.id}
       data-gallery-primary={large || undefined}
       className={cn(
-        'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border bg-surface shadow-card',
+        'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border bg-surface shadow-card transition-all duration-150 hover:border-border-strong/80 hover:shadow-float',
         selected ? 'border-primary ring-2 ring-primary/30' : 'border-border-subtle/70',
         !large && 'mx-auto w-full',
         kept && !selected && 'border-b-keep/75',

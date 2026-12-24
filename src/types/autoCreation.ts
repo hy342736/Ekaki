@@ -24,6 +24,7 @@ export interface AutoCreationSettingsSnapshot {
   excludedContext: ContextSource[];
   inheritedCardIds: string[];
   memoryInstructions?: string[];
+  researchBrief?: string;
   recentRequests?: string[];
   cardSnapshot: Omit<CharacterCard, 'avatarUrl'>[];
 }

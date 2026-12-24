@@ -186,7 +186,18 @@ def verify(page):
     assert page.evaluate("""() => {
       const inputs = plans.map(p=>p.messages.at(-1).content);
       const prefix = inputs[0].split('"已完成张数"')[0];
-      return prefix.includes('候选LoRA') && inputs.every((s,i)=>s.startsWith(prefix) && JSON.parse(s).已完成张数===i);
+      const latest = inputs[9];
+      const parsed = JSON.parse(latest);
+      const shots = store.getState().shots;
+      const prompts = lastRun().shotIds.slice(0, 9).map(id => shots.find(s=>s.id===id).recipe.positive.slice(0, 220));
+      return plans.every(p=>p.messages[0].content===plans[0].messages[0].content && JSON.stringify(p.tools)===JSON.stringify(plans[0].tools))
+        && prefix.includes('候选LoRA') && inputs.every((s,i)=>s.startsWith(prefix) && JSON.parse(s).已完成张数===i)
+        && inputs.filter(s=>JSON.parse(s).创作方向.startsWith('延续偏好')).length===7
+        && inputs.flatMap((s,i)=>JSON.parse(s).创作方向.startsWith('探索变化') ? [i+1] : []).join(',')==='3,6,9'
+        && inputs.every(s=>JSON.parse(s).创作方向.includes('系列一致性') && !JSON.parse(s).创作方向.includes('LoRA'))
+        && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===9
+        && prompts.every(prompt => latest.split(prompt).length===2)
+        && parsed.近期反馈.every(item => item.loras?.some(l=>l.filename==='rin.safetensors' && l.weight===0.72));
     }""")
 
     button("自动创作").click()
@@ -198,6 +209,10 @@ def verify(page):
         page.evaluate("finish()")
         page.wait_for_function("i=>lastRun().completedCount===i", arg=index+1)
     assert page.evaluate("lastRun().status==='completed' && jobs[10].width===1920 && jobs[10].height===1080 && jobs[11].width===1080 && jobs[11].height===1920")
+    assert page.evaluate("""plans.slice(-2).every(p=>{
+      const text=p.messages.at(-1).content;
+      return text.indexOf('用户指定可选成图尺寸')>text.indexOf('候选LoRA');
+    })""")
     page.evaluate("window.mixedSizeTask=false")
     print("PASS typed explicit pixels choose from the requested per-image sizes")
 
@@ -211,12 +226,13 @@ def verify(page):
     assert page.evaluate("jobs.length===13")
     button("调整后续创作").click()
     page.get_by_label("后续创作方向").fill("继续设计夜晚城市横屏壁纸，加入雨后霓虹反光")
+    page.get_by_label("后续工作流").select_option("内置：Anima")
     page.get_by_label("后续最终宽度").fill("1920")
     page.get_by_label("后续最终高度").fill("1080")
     button("应用到后续").click()
     button("继续创作任务").click()
     queued()
-    assert page.evaluate("jobs.at(-1).width===1920 && jobs.at(-1).height===1080 && JSON.stringify(plans.at(-1)).includes('雨后霓虹反光')"), page.evaluate("jobs.at(-1)")
+    assert page.evaluate("jobs.at(-1).width===1920 && jobs.at(-1).height===1080 && lastRun().settings.workflowId==='内置：Anima' && JSON.stringify(plans.at(-1)).includes('雨后霓虹反光')"), page.evaluate("jobs.at(-1)")
     button("停止创作任务").click()
     page.wait_for_function("lastRun().status==='stopped'")
     button("创作任务").click()
@@ -277,13 +293,23 @@ def verify(page):
     queued()
     assert page.evaluate("JSON.stringify(plans.at(-1)).includes('统一银色背景') && JSON.stringify(plans.at(-1)).includes('in winter')")
     page.evaluate("fail()")
+    page.wait_for_function("lastRun().status==='paused' && lastRun().plan[0].status==='failed'")
     page.get_by_label("提示词草稿").nth(1).fill("blue coat in winter, rainy window light")
-    assert page.evaluate("lastRun().plan[0].status==='failed' && lastRun().plan[1].promptDraft.includes('rainy window light')")
+    assert page.evaluate("lastRun().plan[0].status==='failed' && lastRun().plan[1].promptDraft.includes('rainy window light')"), page.evaluate("lastRun().plan")
     button("重试").click()
     queued()
     assert page.evaluate("lastRun().currentPlanItemId==='item-1'")
     page.evaluate("finish()")
     page.wait_for_function("lastRun().currentPlanItemId==='item-2' && lastRun().currentShotId")
+    assert page.evaluate("""() => {
+      const content = plans.at(-1).messages.at(-1).content;
+      const parsed = JSON.parse(content);
+      const prompt = store.getState().shots.find(s=>s.id===lastRun().plan[0].shotId).recipe.positive.slice(0, 350);
+      return !parsed.创作方向 && parsed.已完成前置条目.length===1 && parsed.已完成前置条目[0].title==='角色立绘'
+        && parsed.已完成前置条目[0].prompt===prompt && parsed.近期已生成画面.length===0
+        && parsed.近期反馈.length===1 && parsed.近期反馈[0].prompt==='同已完成前置条目#1'
+        && content.split(prompt).length===2;
+    }""")
     page.evaluate("fail()")
     button("跳过").click()
     page.wait_for_function("lastRun().status==='completed'")
@@ -348,6 +374,100 @@ def verify(page):
     assert page.evaluate("lastRun().id==='restored' && lastRun().status==='paused' && !lastRun().currentShotId && lastRun().pausedByRestart")
     assert page.evaluate("jobs.length") == n+2
     print("PASS continuous mode, pause before submit, restart reconciliation and remote rejection")
+
+    page.evaluate("""() => {
+      store.getState().setExcludedContext([]);
+      store.setState({
+        comfyEndpoint: 'http://127.0.0.1:8188',
+        selectedComfyWorkflow: '内置：Anima',
+        selectedLoras: [{filename:'rin.safetensors',weight:0.72,locked:true,enabled:true,category:'character'}],
+        autoLoras: true,
+        visualProfile: undefined,
+      });
+    }""")
+    page.evaluate("store.getState().createAutoCreation('光影层次丰富的街景', 3)")
+    queued()
+    page.evaluate("""() => {
+      const id = lastRun().currentShotId;
+      window.firstAestheticShotId = id;
+      finish();
+      store.getState().rateShot(id, 5);
+      store.getState().toggleShotFeedback(id, '光影');
+      store.setState({ visualProfile: '偏爱清透柔光' });
+    }""")
+    page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
+    assert page.evaluate("""() => {
+      const request = plans.at(-1);
+      const content = request.messages.at(-1).content;
+      const parsed = JSON.parse(content);
+      const prompt1 = store.getState().shots.find(s=>s.id===firstAestheticShotId).recipe.positive.slice(0, 350);
+      const item = parsed.近期反馈?.[0];
+      return request.messages[0].content.includes('偏爱清透柔光')
+        && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===1
+        && item.rating===5 && item.likedAs?.includes('光影') && item.prompt===prompt1
+        && item.loras?.some(l=>l.filename==='rin.safetensors' && l.weight===0.72)
+        && content.split(prompt1).length===2;
+    }""")
+    page.evaluate("""() => {
+      const id = lastRun().currentShotId;
+      window.secondAestheticShotId = id;
+      finish();
+      store.getState().rateShot(id, 1);
+      store.getState().toggleShotFeedback(id, '构图');
+    }""")
+    page.wait_for_function("lastRun().completedCount===2 && lastRun().currentShotId")
+    assert page.evaluate("""() => {
+      const content = plans.at(-1).messages.at(-1).content;
+      const parsed = JSON.parse(content);
+      const shots = store.getState().shots;
+      const prompt1 = shots.find(s=>s.id===firstAestheticShotId).recipe.positive.slice(0, 350);
+      const prompt2 = shots.find(s=>s.id===secondAestheticShotId).recipe.positive.slice(0, 350);
+      const [second, first] = parsed.近期反馈;
+      return parsed.创作方向.includes('未锁定的 LoRA 搭配') && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===2
+        && second.rating===1 && second.issues?.includes('构图') && second.prompt===prompt2
+        && first.rating===5 && first.likedAs?.includes('光影') && first.prompt===prompt1
+        && second.loras?.length>=1 && first.loras?.length>=1
+        && content.split(prompt1).length===2 && content.split(prompt2).length===2;
+    }""")
+    page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
+    page.wait_for_function("lastRun().status==='stopped'")
+
+    page.evaluate("store.getState().setExcludedContext(['preferences'])")
+    page.evaluate("store.getState().createAutoCreation('无偏好去重测试', 2)")
+    queued()
+    page.evaluate("window.noPrefShotId = lastRun().currentShotId; finish()")
+    page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
+    assert page.evaluate("""() => {
+      const request = plans.at(-1);
+      const content = request.messages.at(-1).content;
+      const parsed = JSON.parse(content);
+      const prompt = store.getState().shots.find(s=>s.id===noPrefShotId).recipe.positive.slice(0, 350);
+      return !request.messages[0].content.includes('偏爱清透柔光')
+        && !('近期反馈' in parsed) && !('创作方向' in parsed)
+        && parsed.近期已生成画面.length===1 && parsed.近期已生成画面[0]===prompt
+        && content.split(prompt).length===2;
+    }""")
+    page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
+    page.wait_for_function("lastRun().status==='stopped'")
+
+    page.evaluate("store.getState().createAutoCreation('无偏好素材清单', 'checklist', { mode: 'checklist' })")
+    page.wait_for_function("lastRun().status==='awaiting_confirmation'")
+    page.evaluate("store.getState().confirmAutoCreationPlan(lastRun().id)")
+    queued()
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().currentPlanItemId==='item-2' && lastRun().currentShotId")
+    assert page.evaluate("""() => {
+      const content = plans.at(-1).messages.at(-1).content;
+      const parsed = JSON.parse(content);
+      const prompt = store.getState().shots.find(s=>s.id===lastRun().plan[0].shotId).recipe.positive.slice(0, 350);
+      return !('近期反馈' in parsed)
+        && parsed.已完成前置条目.length===1 && parsed.已完成前置条目[0].prompt===prompt
+        && parsed.近期已生成画面.length===0
+        && content.split(prompt).length===2;
+    }""")
+    page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
+    page.wait_for_function("lastRun().status==='stopped'")
+    print("PASS deduplicated recent context, live aesthetics, ratings/issues/weights, and no-preferences dedup history")
 
 
 if __name__ == "__main__":

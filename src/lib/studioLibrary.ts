@@ -86,6 +86,13 @@ type StudioLibrary = Omit<ReturnType<typeof snapshot>, 'gallery' | 'messages' | 
   autoCreationRuns?: AutoCreationRun[];
 };
 let initialization: Promise<void> | undefined;
+let activeFlush: (() => Promise<void>) | null = null;
+
+export async function flushStudioLibrarySave(): Promise<void> {
+  if (activeFlush) {
+    await activeFlush();
+  }
+}
 
 export function initializeStudioLibrary(): Promise<void> {
   return initialization ??= (async () => {
@@ -294,28 +301,37 @@ export function initializeStudioLibrary(): Promise<void> {
         item.id === b[i].id && item.promptId === b[i].promptId && item.recipe === b[i].recipe));
     let pending: State | undefined;
     let saving = false;
+    let flushPromise: Promise<void> | null = null;
     let timer: number | undefined;
     const flush = async () => {
       window.clearTimeout(timer);
       timer = undefined;
-      if (saving) return;
-      saving = true;
-      try {
-        while (pending && timer === undefined) {
-      const state = pending;
-          pending = undefined;
-          const galleryUnchanged = sameGallery(state.shots, savedShots);
-          const library = snapshot(state, galleryUnchanged);
-          Object.assign(library.preferences, retainedLegacy);
-          await invoke('save_studio_library', { library, galleryUnchanged });
-          savedShots = state.shots;
-        }
-      } catch (error) {
-        useStudioStore.getState().showToast(`保存工作区失败：${String(error)}`, 'warn');
-      } finally {
-        saving = false;
+      if (saving) {
+        if (flushPromise) await flushPromise;
+        if (!pending) return;
       }
+      saving = true;
+      flushPromise = (async () => {
+        try {
+          while (pending && timer === undefined) {
+            const state = pending;
+            pending = undefined;
+            const galleryUnchanged = sameGallery(state.shots, savedShots);
+            const library = snapshot(state, galleryUnchanged);
+            Object.assign(library.preferences, retainedLegacy);
+            await invoke('save_studio_library', { library, galleryUnchanged });
+            savedShots = state.shots;
+          }
+        } catch (error) {
+          useStudioStore.getState().showToast(`保存工作区失败：${String(error)}`, 'warn');
+        } finally {
+          saving = false;
+          flushPromise = null;
+        }
+      })();
+      await flushPromise;
     };
+    activeFlush = flush;
     useStudioStore.subscribe((state, previous) => {
       if (state.networkSettings !== previous.networkSettings) {
         delete retainedLegacy.proxyEnabled;

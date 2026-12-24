@@ -3,7 +3,7 @@
   "extends": "_base_natural",
   "display_name": "Krea 2 Turbo",
   "supports_negative": false,
-  "compiler_rules": "用具体空间关系描述景别。全身远景可先写环境，再写人物与地面的接触点。特写先写焦点与裁切位置。避免标签串。",
+  "compiler_rules": "全身远景可先写环境、人物占幅与脚下支撑，特写先写焦点与裁切。用具体的笔触、边缘或表面反光表现媒介。用希望看见的状态表达规避项。",
   "recommended_params": {
     "sampler": "euler",
     "scheduler": "simple",

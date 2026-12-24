@@ -144,8 +144,16 @@ export function createWorkflowContext(
     install_path: state.comfyInstallPath,
     profile_override: profileOverride,
   });
-  const readModelProfile = (checkpoint: string, modelKind: 'checkpoint' | 'unet') =>
-    compileModelRecipe({ ...modelRequest(checkpoint, modelKind), positive: '', negative: '' });
+  // Inspection, LoRA selection and submission read the same model header in one turn.
+  const profiles = new Map<string, Awaited<ReturnType<typeof compileModelRecipe>>>();
+  const readModelProfile = async (checkpoint: string, modelKind: 'checkpoint' | 'unet') => {
+    const key = `${modelKind}::${checkpoint}`;
+    const cached = profiles.get(key);
+    if (cached) return cached;
+    const result = await compileModelRecipe({ ...modelRequest(checkpoint, modelKind), positive: '', negative: '' });
+    profiles.set(key, result);
+    return result;
+  };
 
   let environment: Promise<ComfyEnvironment> | undefined;
   const getEnvironment = async (signal?: AbortSignal) => {

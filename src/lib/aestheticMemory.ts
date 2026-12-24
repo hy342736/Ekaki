@@ -1,4 +1,4 @@
-import { AESTHETIC_AXES, type ShotItem } from '@/types/studio';
+import { AESTHETIC_AXES, type ChatMessage, type ShotItem } from '@/types/studio';
 
 // Only emit known visual terms. Free-form prompts may also contain names, subjects or instructions.
 const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> = {
@@ -26,6 +26,8 @@ const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> 
     留白: /留白|\bnegative space\b/,
     俯视: /俯视|俯拍|鸟瞰|\b(?:from above|high angle|bird.s eye|overhead view)\b/,
     仰视: /仰视|仰拍|\b(?:from below|low angle|worm.s eye)\b/,
+    平视: /平视机位|平视视角|\beye level\b/,
+    倾斜构图: /倾斜构图|荷兰角|\bdutch (?:angle|tilt)\b/,
     全身: /全身|\bfull body\b/,
     半身: /半身|\b(?:upper body|waist up|medium shot)\b/,
     特写: /特写|\bclose ?up\b/,
@@ -38,6 +40,8 @@ const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> 
     轮廓光: /轮廓光|边缘光|\brim light(?:ing)?\b/,
     柔光: /柔光|柔和的?光|\bsoft (?:diffused )?light(?:ing)?\b/,
     侧光: /侧光|\bside light(?:ing)?\b/,
+    硬光: /硬光|\bhard light(?:ing)?\b/,
+    剪影: /剪影|\bsilhouettes?\b/,
     体积光: /体积光|丁达尔|\b(?:volumetric light(?:ing)?|god rays)\b/,
     电影感光影: /电影(?:感|级)?(?:光影|布光)|\bcinematic light(?:ing)?\b/,
     黄金时刻: /黄金时刻|\bgolden hour\b/,
@@ -107,4 +111,31 @@ export function aestheticInstructions(shots: ShotItem[], visualProfile?: string)
     visualProfile && '用户确认的视觉审美档案（优先于提示词统计）\n' + visualProfile,
     advice.length > 0 && '已评分提示词统计\n' + advice.join('\n'),
   ].filter(Boolean).join('\n')];
+}
+
+export function researchTaste(shots: ShotItem[], messages: ChatMessage[]): string {
+  const messageIds = new Set<string>();
+  const shotIds = new Set<string>();
+  for (const message of messages) {
+    if (!message.webSources?.length) continue;
+    messageIds.add(message.id);
+    for (const id of message.shotIds ?? []) shotIds.add(id);
+  }
+  if (!messageIds.size && !shotIds.size) return '';
+  const researchedShots = shots.filter(
+    (shot) => (shot.messageId ? messageIds.has(shot.messageId) : false) || shotIds.has(shot.id),
+  );
+  const advice = aestheticAdvice(researchedShots);
+  return advice.length ? `曾参考公开资料的成图评分（与整体统计有重叠，不重复加权）：${advice.join('；')}` : '';
+}
+
+// Use completed designs so retries keep the same direction and chat messages don't advance it.
+export function aestheticDirection(completed: number, autoLoras: boolean, series = false) {
+  const slot = completed % 10;
+  const options = series ? '镜头、动作或场景，保持角色和核心画风'
+    : '画风、光影或构图' + (autoLoras ? '，也可探索未锁定的 LoRA 搭配' : '');
+  const direction = slot === 2 || slot === 5 || slot === 8
+    ? `探索变化：有相关偏好时保留一项，尝试近期未用的${options}。`
+    : '延续偏好：参考相关高分特征，变换构图、动作或光线，避免照搬旧图。';
+  return direction + '仅用于自由设计。本轮明确要求、指定风格、角色、系列一致性、清单约束、手选项与雷区优先，只在允许的维度变化。';
 }

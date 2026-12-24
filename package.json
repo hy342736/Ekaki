@@ -1,7 +1,7 @@
 {
   "name": "ekaki",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -11,7 +11,7 @@
     "build:electron": "node electron/build.mjs",
     "build:core": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-core.ps1",
     "dev:desktop": "concurrently -k -n vite,elec \"npm run dev -- --port 5173 --strictPort\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",
-    "dist:win": "npm run build && npm run build:core && npm run build:electron && electron-builder --win"
+    "dist:win": "npm run build && npm run build:core && npm run build:electron && electron-builder --win --publish never"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.1",

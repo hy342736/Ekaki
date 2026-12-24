@@ -143,4 +143,16 @@ contextBridge.exposeInMainWorld('ekaki', {
   setAutoCreationActive(active: boolean): Promise<void> {
     return ipcRenderer.invoke('ekaki:auto-creation-active', active) as Promise<void>;
   },
+
+  getAppVersion(): Promise<string> {
+    return ipcRenderer.invoke('ekaki:app-version') as Promise<string>;
+  },
+
+  openExternalUrl(url: string): Promise<void> {
+    return ipcRenderer.invoke('ekaki:open-external', url) as Promise<void>;
+  },
+
+  installDownloadedUpdate(installerPath: string): Promise<void> {
+    return ipcRenderer.invoke('ekaki:install-update', installerPath) as Promise<void>;
+  },
 });

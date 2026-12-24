@@ -1,6 +1,6 @@
 use crate::{
     cards, comfy, context::CoreContext, hardware, library, llm, logging, models, network,
-    providers, settings, setup,
+    providers, settings, setup, updater, web_search,
 };
 use axum::{
     body::Bytes,
@@ -543,6 +543,51 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
         "generate_image_api" => {
             args!(request: providers::openai_images::ImageApiRequest);
             json(providers::openai_images::generate_image_api(ctx, request).await?)
+        }
+        "search_web" => {
+            args!(query: String);
+            json(web_search::search_web(ctx, query).await?)
+        }
+        "search_prompt_examples" => {
+            args!(query: String, orientation: Option<web_search::Orientation>);
+            json(web_search::search_prompt_examples(ctx, query, orientation).await?)
+        }
+        "search_images" => {
+            args!(query: String);
+            json(web_search::search_images(ctx, query).await?)
+        }
+        "read_webpage" => {
+            args!(url: String);
+            json(web_search::read_webpage(ctx, url).await?)
+        }
+        "get_update_settings" => {
+            args!();
+            json(updater::get_update_settings(ctx)?)
+        }
+        "save_update_settings" => {
+            args!(settings: settings::UpdateSettings);
+            json(updater::save_update_settings(ctx, settings)?)
+        }
+        "dismiss_update_version" => {
+            args!(version: Option<String>);
+            json(updater::dismiss_update_version(ctx, version)?)
+        }
+        "check_for_updates" => {
+            args!(current_version: String);
+            json(updater::check_for_updates(ctx, current_version).await?)
+        }
+        "download_update" => {
+            args!(
+                version: String,
+                asset_url: String,
+                asset_name: Option<String>,
+                expected_sha256: Option<String>,
+            );
+            json(updater::download_update(ctx, version, asset_url, asset_name, expected_sha256).await?)
+        }
+        "cancel_update_download" => {
+            args!();
+            json(updater::cancel_update_download())
         }
         _ => (
             StatusCode::NOT_FOUND,

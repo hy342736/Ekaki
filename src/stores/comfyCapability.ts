@@ -13,13 +13,16 @@ import { canInpaintShot } from '@/stores/gallery';
 import { isCustomWorkflow, listCustomWorkflows, prepareCustomWorkflow, type WorkflowChanges } from '@/lib/customWorkflows';
 import { samplingLimits, type GenerationOverrides } from '@/lib/generationOverrides';
 import { listLocalModels, selectLocalModel } from '@/lib/localModels';
-import { loraFeedback, preferredStyleMixes, ratedLoraMixes, retainedLoraRuns } from '@/lib/loraEvidence';
+import { aestheticDirection } from '@/lib/aestheticMemory';
+import { sessionImagePage } from '@/lib/sessionImagePage';
+import { activeStack, loraFeedback, preferredStyleMixes, ratedLoraMixes, retainedLoraRuns } from '@/lib/loraEvidence';
 import { loraTriggers, syncLoraTriggers } from '@/lib/loraTriggers';
 import { applyRecipeAvoids, loadProjectAvoids } from '@/lib/recipeAvoids';
 import { compilePrompts, defaultCompilerRules, planAutoCreationImage, planDailyDraw } from '@/lib/studioAgent';
 import { compileModelRecipe, getLlmSettings, inspectWorkflowTopology, type LlmSettings, type LoraEntry } from '@/lib/tauri-ipc';
 import { chooseLoras, combineLoras, createWorkflowContext, randomSeed, shortCheckpointName, waitForLocalComfy } from '@/stores/comfyWorkflowResolver';
 import type { QueuedGeneration, StudioState } from '@/stores/types';
+import type { AutoCreationMode } from '@/types/autoCreation';
 import type { ChatMessage, LoraSelection, PipelineMode, RecipeData, RecipeProposalVariant, ToolStep } from '@/types/studio';
 
 interface ComfyTurn {
@@ -157,13 +160,26 @@ export function createComfyCapability({
   const ctx = createWorkflowContext(direct && !dailyDate && !hasCardLoras ? { ...state, selectedLoras: activeLoras, autoLoras: false } : state,
     get, set, mentions, updateMessage, direct);
   const selectedCustomId = isCustomWorkflow(state.selectedComfyWorkflow) ? state.selectedComfyWorkflow : undefined;
-  const readCustom = (id: string, changes: WorkflowChanges = {}) =>
-    prepareCustomWorkflow(id, changes, { endpoint: state.comfyEndpoint });
+  const readCustom = async (id: string) => {
+    const recipe = await prepareCustomWorkflow(id, {}, { endpoint: state.comfyEndpoint });
+    const profile = recipe.checkpoint && (!direct || dailyDate)
+      ? (await ctx.readModelProfile(recipe.checkpoint, recipe.modelKind ?? 'checkpoint')).profile
+      : undefined;
+    return {
+      ...recipe, profile,
+      supportsNegative: Boolean(recipe.customWorkflow?.bindings.negative) && profile?.supports_negative !== false,
+    };
+  };
   const inventoriedModels = new Set<string>();
   const version = reverseStyle && intent !== 'generate' && /(?<!第)([1-4一二两三四])\s*版/.exec(promptBody);
   const styleCount = version ? Number(version[1]) || '一二三四'.indexOf(version[1].replace('两', '二')) + 1 : undefined;
   const redesign = /^(?:.*[。，！!])?\s*(?:请|帮我)?(?:重新设计|换个思路|重做一版)[。！!\s]*$/.test(promptBody)
     || /(?:重新设计|重做|换个思路|设计一版|构思一版).{0,20}(?:画面|配方|生图方案|提示词|构图|画风)|(?:画面|构图|画风|提示词|配方).{0,15}(?:重新设计|重做|换个思路)/.test(promptBody);
+  const submitNow = /(?:直接|马上|立即|现在就)(?:帮我)?(?:生图|出图|生成|画|跑)|(?:并|然后|再)直接(?:生图|出图|生成|跑)/.test(promptBody);
+  const asksForVariants = /(?:给我|提供|构思|设计|写|来).{0,8}(?:[2-4两二三四几多])版.{0,10}(?:提示词|画风|方案|配方)/.test(promptBody);
+  const wantsProposal = !!intent || (!submitNow && (reverseStyle || redesign || asksForVariants));
+  const designing = wantsProposal || submitNow || !!state.draftAttachments.length ||
+    /生图|出图|画一|帮我画|生成图|绘制|画个|设计一张|[横竖]屏壁纸|(?:来|给我|生成|做|设计)[几一两\d]+张.{0,20}(?:图|壁纸|插画|海报|立绘)|提示词|配方|搭配|LoRA/i.test(promptBody);
   const fixed = combineLoras(state, []);
   const mixContext = [
     state.autoLoras ? 'AI 自动搭配。按画面需要补充、替换或调整未固定项，固定项由工作台合并。' : '手动组合，禁止添加或修改 LoRA，传空数组。',
@@ -382,11 +398,11 @@ export function createComfyCapability({
       boundChanges.positive = positive;
       if (bindings?.character) boundChanges.character = changes.character ?? '';
       if (bindings?.style) boundChanges.style = changes.style ?? '';
-      if (bindings?.negative) boundChanges.negative = changes.negative ?? '';
+      if (bindings?.negative) boundChanges.negative = current.supportsNegative ? changes.negative ?? '' : '';
     }
     if (noPeople && bindings?.character) boundChanges.character = '';
     if (current.template && bindings?.seed && changes.seed === undefined) boundChanges.seed = String(randomSeed());
-    if (bindings?.negative && cards.some((card) => card.negativeAvoid.length)) {
+    if (current.supportsNegative && cards.some((card) => card.negativeAvoid.length)) {
       boundChanges.negative = [...cards.flatMap((card) => card.negativeAvoid), boundChanges.negative ?? current.negative].filter(Boolean).join(', ');
     }
     let loras: LoraSelection[] | undefined;
@@ -426,7 +442,10 @@ export function createComfyCapability({
     const composition = id === state.selectedComfyWorkflow && state.composition !== undefined
       ? state.composition ?? undefined : recipe.template?.composition;
     const finalSize = !!recipe.finalSize || boundChanges.width !== undefined || boundChanges.height !== undefined;
-    return queueRecipeBatch({ ...recipe, finalSize, composition, injectedTriggers, id: `rec_${msgId}` }, (changes.positive || recipe.workflowName || '').slice(0, 24), 1, undefined, signal);
+    return queueRecipeBatch({
+      ...recipe, finalSize, composition, injectedTriggers, id: `rec_${msgId}`,
+      dialect: current.profile?.prompt_style ?? recipe.dialect, supportsNegative: current.supportsNegative,
+    }, (changes.positive || recipe.workflowName || '').slice(0, 24), 1, undefined, signal);
   }
 
   function savedImage(artifactId: string) {
@@ -436,8 +455,10 @@ export function createComfyCapability({
   }
 
   return {
+    designing: designing && !workflowAdvice && !styleAnalysisOnly,
     generateDaily: async (date: string, autoContext?: {
       request: string;
+      mode?: AutoCreationMode;
       completedCount: number;
       requestedSizes: { width: number; height: number }[];
       planItem?: { title: string; promptDraft: string; fixedConstraints: string; variableNotes: string };
@@ -448,6 +469,7 @@ export function createComfyCapability({
       onRetry: (detail: string) => void;
       memoryInstructions?: string[];
       recentRequests?: string[];
+      researchBrief?: string;
     }) => {
       const route = await getLlmSettings();
       if (!route) throw new Error('请先在设置的「对话 API」中选择创作模型。');
@@ -458,8 +480,12 @@ export function createComfyCapability({
       const memoryInstructions = autoContext?.memoryInstructions?.map((section) =>
         section.startsWith('[当前工作流白盒透视]') ? withoutWorkflowPrompts(section) : section
       ) ?? creativeMemoryInstructions(state, activeProjectId, state.excludedContext, sessionId);
+      const useTaste = !state.excludedContext.includes('preferences');
       const promptContext = {
+        ...(!autoContext && useTaste && { 创作方向: aestheticDirection(state.messages.filter((message) =>
+          !message.isError && message.toolSteps?.some((step) => step.id === 'step_daily' && step.status === 'done')).length, false) }),
         会话近期要求: autoContext?.recentRequests,
+        公开技法参考: autoContext?.researchBrief,
         角色与画风: description || undefined,
         本地日期: date,
         近期保留图: previous.map((shot) => ({
@@ -476,6 +502,8 @@ export function createComfyCapability({
         用户指定可选成图尺寸: autoContext.requestedSizes.length ? autoContext.requestedSizes : undefined,
         已完成前置条目: autoContext.completedPlanItems,
         已完成张数: autoContext.completedCount,
+        创作方向: useTaste && autoContext.mode !== 'checklist' && !autoContext.planItem
+          ? aestheticDirection(autoContext.completedCount, state.autoLoras, autoContext.mode === 'series') : undefined,
         近期已生成画面: autoContext.recentPrompts.filter(Boolean),
         近期反馈: autoContext.recentFeedback,
       };
@@ -491,20 +519,24 @@ export function createComfyCapability({
           throw new Error('当前工作流未开放宽度和高度，无法按任务要求的像素尺寸生成。请换用可调尺寸工作流，或在工作流中绑定宽高节点。');
         await ctx.getEnvironment(autoContext?.signal);
         const modelId = recipe.checkpoint ? `${recipe.modelKind ?? 'checkpoint'}::${recipe.checkpoint}` : undefined;
+        const workflowContext = {
+          ...promptContext,
+          工作流: recipe.workflowName,
+          底模: recipe.checkpoint,
+          方言: recipe.profile?.prompt_style,
+          提示词规则: recipe.profile?.compiler_rules || defaultCompilerRules,
+          画幅: [generationOverrides?.width ?? recipe.width, generationOverrides?.height ?? recipe.height],
+          支持负面词: recipe.supportsNegative,
+        };
         const inventory = autoContext && state.autoLoras && recipe.canEditLoras && modelId
           ? await ctx.getLoraInventory(modelId)
           : undefined;
         const loraEntries = inventory ? Object.values(inventory.groups).flat().filter((entry) =>
           !state.removedLoras.includes(entry.filename) && !(noPeople && entry.category === 'character')) : [];
         const autoPlan = autoContext ? await planAutoCreationImage(route, state.llmReasoning[route.id], memoryInstructions, {
-          ...promptContext,
-          工作流: recipe.workflowName,
-          底模: recipe.checkpoint,
-          画幅: [generationOverrides?.width ?? recipe.width, generationOverrides?.height ?? recipe.height],
-          用户指定可选成图尺寸: autoContext.requestedSizes,
+          ...workflowContext,
           用户二采选择: generationOverrides?.pipelineMode,
-          支持负面词: Boolean(bindings.negative),
-          开放参数: Object.keys(bindings),
+          开放参数: Object.keys(bindings).filter(key => key !== 'negative' || workflowContext.支持负面词),
           锁定LoRA: fixed,
           同底模高分搭配: inventory && styleMixes(inventory.model_id, loraEntries),
           候选LoRA: loraEntries.map((entry) => ({
@@ -516,14 +548,8 @@ export function createComfyCapability({
           })),
           ...progress,
         }, msgId, autoContext.signal, autoContext.onRetry) : undefined;
-        const prompt = autoPlan ?? await planDailyDraw(route, state.llmReasoning[route.id], memoryInstructions, {
-          ...promptContext,
-          工作流: recipe.workflowName,
-          底模: recipe.checkpoint,
-          画幅: [recipe.width, recipe.height],
-          支持负面词: Boolean(bindings.negative),
-        });
-        const avoid = bindings.negative ? (await loadProjectAvoids(activeProjectId)).map((rule) => rule.text) : [];
+        const prompt = autoPlan ?? await planDailyDraw(route, state.llmReasoning[route.id], memoryInstructions, workflowContext);
+        const avoid = workflowContext.支持负面词 ? (await loadProjectAvoids(activeProjectId)).map((rule) => rule.text) : [];
         const loraPicks = autoPlan && state.autoLoras && inventory
           ? autoPlan.loras.filter((item) => loraEntries.some((entry) => entry.filename === item.filename))
           : undefined;
@@ -532,7 +558,7 @@ export function createComfyCapability({
         if (inventory) inventoriedModels.add(inventory.model_id);
         return generateCustom(selectedCustomId, {
           positive: prompt.positive,
-          ...(bindings.negative ? { negative: [prompt.negative, ...avoid].filter(Boolean).join(', ') } : {}),
+          ...(workflowContext.支持负面词 ? { negative: [prompt.negative, ...avoid].filter(Boolean).join(', ') } : {}),
           width: plannedSize?.width ?? generationOverrides?.width,
           height: plannedSize?.height ?? generationOverrides?.height,
           steps: generationOverrides?.steps ?? autoPlan?.steps,
@@ -542,6 +568,15 @@ export function createComfyCapability({
       }
       const initialTarget = await ctx.resolveTarget({}, autoContext?.signal);
       const model = await ctx.readModelProfile(initialTarget.checkpoint, initialTarget.modelKind);
+      const workflowContext = {
+        ...promptContext,
+        工作流: initialTarget.workflowId,
+        底模: initialTarget.checkpoint,
+        方言: model.profile.prompt_style,
+        提示词规则: model.profile.compiler_rules || defaultCompilerRules,
+        画幅: [generationOverrides?.width ?? initialTarget.workflow.width, generationOverrides?.height ?? initialTarget.workflow.height],
+        支持负面词: initialTarget.workflow.supports_negative && model.profile.supports_negative,
+      };
       const modelId = `${initialTarget.modelKind}::${initialTarget.checkpoint}`;
       const inventory = autoContext && state.autoLoras
         ? await ctx.getLoraInventory(modelId)
@@ -549,15 +584,9 @@ export function createComfyCapability({
       const loraEntries = inventory ? Object.values(inventory.groups).flat().filter((entry) =>
         !state.removedLoras.includes(entry.filename) && !(noPeople && entry.category === 'character')) : [];
       const autoPlan = autoContext ? await planAutoCreationImage(route, state.llmReasoning[route.id], memoryInstructions, {
-        ...promptContext,
-        工作流: initialTarget.workflowId,
-        底模: initialTarget.checkpoint,
-        方言: model.profile.prompt_style,
-        提示词规则: model.profile.compiler_rules || defaultCompilerRules,
-        画幅: [generationOverrides?.width ?? initialTarget.workflow.width, generationOverrides?.height ?? initialTarget.workflow.height],
-        用户指定可选成图尺寸: autoContext.requestedSizes,
+        ...workflowContext,
         用户二采选择: generationOverrides?.pipelineMode,
-        开放参数: ['positive', 'negative', 'steps', 'cfg'],
+        开放参数: workflowContext.支持负面词 ? ['positive', 'negative', 'steps', 'cfg'] : ['positive', 'steps', 'cfg'],
         锁定LoRA: fixed,
         同底模高分搭配: inventory && styleMixes(inventory.model_id, loraEntries),
         候选LoRA: loraEntries.map((entry) => ({
@@ -567,18 +596,11 @@ export function createComfyCapability({
           triggerWords: entry.profile.trigger_words || entry.detected_trigger_words,
           recommendedWeight: inventory?.model_id && entry.profile.recommended_weights[inventory.model_id],
         })),
-        支持负面词: initialTarget.workflow.supports_negative && model.profile.supports_negative,
         ...progress,
       }, msgId, autoContext.signal, autoContext.onRetry) : undefined;
       const prompt = autoPlan ?? await planDailyDraw(route, state.llmReasoning[route.id], memoryInstructions, {
-        ...promptContext,
-        工作流: initialTarget.workflowId,
-        底模: initialTarget.checkpoint,
-        方言: model.profile.prompt_style,
-        提示词规则: model.profile.compiler_rules || defaultCompilerRules,
-        画幅: [initialTarget.workflow.width, initialTarget.workflow.height],
+        ...workflowContext,
         LoRA: [...(initialTarget.filename ? [initialTarget.filename] : []), ...(initialTarget.loras ?? []).filter((lora) => lora.enabled).map((lora) => lora.filename)],
-        支持负面词: initialTarget.workflow.supports_negative && model.profile.supports_negative,
       });
       const loraPicks = autoPlan && state.autoLoras && inventory
         ? autoPlan.loras.filter((item) => loraEntries.some((entry) => entry.filename === item.filename))
@@ -636,7 +658,7 @@ export function createComfyCapability({
       const listLoras: AgentTool<typeof loraParameters> = {
         name: 'list_compatible_loras',
         label: '读取当前底模兼容的 LoRA',
-        description: '用底模 ID 查询兼容 LoRA 的效果、触发词、档案推荐权重及同底模保留图的实跑权重与叠加组合。',
+        description: '用底模 ID 查询兼容 LoRA 的效果、触发词、档案推荐权重，以及同底模保留图实跑权重、组合评分与画风偏好。证据区用 groups 内的 id 引用，提交参数时须还原为完整 filename。',
         parameters: loraParameters,
         execute: async (_id, { modelId }, signal) => {
           let model;
@@ -647,7 +669,8 @@ export function createComfyCapability({
             model = { name: workflow.checkpoint, kind: workflow.modelKind ?? 'checkpoint' };
             workflowSettings = {
               steps: workflow.steps, cfg: workflow.cfg, supportsNegative: workflow.supportsNegative,
-              editable: Object.keys(workflow.customWorkflow?.bindings ?? {}), canEditLoras: workflow.canEditLoras,
+              editable: Object.keys(workflow.customWorkflow?.bindings ?? {}).filter(key => key !== 'negative' || workflow.supportsNegative),
+              canEditLoras: workflow.canEditLoras,
             };
           } else if (modelId && !state.selectedComfyWorkflow) {
             model = selectLocalModel(await ctx.getEnvironment(signal), modelId);
@@ -661,35 +684,52 @@ export function createComfyCapability({
           const sampling = {
             ...workflowSettings, dialect: profile.prompt_style, profile: profile.id,
             recommended: profile.recommended_params, rules: profile.compiler_rules,
-            supportsNegative: selectedCustomId ? workflowSettings?.supportsNegative
-              : profile.supports_negative && workflowSettings?.supportsNegative !== false,
+            supportsNegative: profile.supports_negative && workflowSettings?.supportsNegative !== false,
           };
           const inventory = await ctx.getLoraInventory(modelId);
           inventoriedModels.add(inventory.model_id);
           const feedback = loraFeedback(state);
           const runs = retainedLoraRuns(feedback, state.comfyEndpoint, inventory.model_id);
-          const available = new Set(Object.values(inventory.groups).flat()
-            .filter((entry) => !noPeople || entry.category !== 'character')
-            .map((entry) => entry.filename)
-            .filter((name) => !state.removedLoras.includes(name)));
+          const availableEntries = Object.values(inventory.groups).flat()
+            .filter((entry) => (!noPeople || entry.category !== 'character') && !state.removedLoras.includes(entry.filename));
+          const ids = new Map(availableEntries.map(({ filename }, i) => [filename, `L${i + 1}`]));
           const groups = Object.fromEntries(Object.entries(inventory.groups).map(([category, entries]) => [
             category,
-            entries.filter((item) => available.has(item.filename)).map(({ filename, profile, detected_effect, detected_trigger_words }) => ({
-              filename,
+            entries.filter(({ filename }) => ids.has(filename)).map(({ filename, profile, detected_effect, detected_trigger_words }) => ({
+              id: ids.get(filename), filename,
               aliases: profile.aliases || undefined,
               effect: profile.effect || detected_effect || undefined,
               trigger_words: profile.trigger_words || detected_trigger_words || undefined,
               model_notes: profile.model_notes || undefined,
               recommended_weight: profile.recommended_weights[inventory.model_id],
-              kept_runs: runs.get(filename)?.filter((run) => run.paired_with.every((name) => available.has(name))),
             })),
           ]));
+          // A kept shot can appear in several LoRA histories. Send its exact stack only once.
+          const keptIds = new Set<string>();
+          for (const [filename, history] of runs) {
+            if (!ids.has(filename)) continue;
+            for (const run of history) {
+              if (run.paired_with.every((name) => ids.has(name))) keptIds.add(run.shot_id);
+            }
+          }
+          const byId = ({ filename, weight, clipWeight }: Pick<LoraSelection, 'filename' | 'weight' | 'clipWeight'>) =>
+            ({ id: ids.get(filename), weight, clip_weight: clipWeight });
+          const kept_runs = feedback.flatMap((shot) => keptIds.has(shot.id) && shot.recipe ? [{
+            shot_id: shot.id, rating: shot.rating, liked_as: shot.likedAs, loras: activeStack(shot.recipe).map(byId),
+          }] : []);
           const rated_mixes = ratedLoraMixes(feedback, state.comfyEndpoint, inventory.model_id)
-            .filter((mix) => !mix.second && mix.filenames.every((name) => available.has(name)))
-            .slice(0, 12).map(({ filenames, count, average, high_rated_example }) => ({ filenames, count, average, high_rated_example }));
-          const preferred_style_mixes = preferredStyleMixes(feedback, state.comfyEndpoint, inventory.model_id,
-            Object.values(inventory.groups).flat().filter((item) => available.has(item.filename)));
-          return { content: [{ type: 'text', text: JSON.stringify({ model_id: inventory.model_id, sampling, groups, rated_mixes, preferred_style_mixes }) }], details: undefined };
+            .filter((mix) => !mix.second && mix.filenames.every((name) => ids.has(name)))
+            .slice(0, 12).map(({ filenames, count, average, high_rated_example: example }) => ({
+              lora_ids: filenames.map((name) => ids.get(name)), count, average,
+              high_rated_example: example && (keptIds.has(example.shot_id)
+                ? { shot_id: example.shot_id }
+                : { rating: example.rating, liked_as: example.liked_as, loras: example.loras.map(byId) }),
+            }));
+          const preferred_style_mixes = preferredStyleMixes(feedback, state.comfyEndpoint, inventory.model_id, availableEntries)
+            .map(({ count, average, loras }) => ({ count, average, loras: loras.map(byId) }));
+          return { content: [{ type: 'text', text: JSON.stringify({
+            model_id: inventory.model_id, sampling, groups, kept_runs, rated_mixes, preferred_style_mixes,
+          }) }], details: undefined };
         },
       };
       const inspect: AgentTool<typeof workflowParameters> = {
@@ -706,12 +746,12 @@ export function createComfyCapability({
           return { content: [{ type: 'text', text: JSON.stringify({
             workflowId,
             modelId,
-            profile: model.detected_profile_id,
+            profile: model.profile.id,
             installed: listLocalModels(env).some((entry) => entry.id === modelId),
             loraName: workflow.lora_name,
             loraWeight: workflow.lora_weight,
             loras: workflow.loras,
-            supportsNegative: workflow.supports_negative,
+            supportsNegative: workflow.supports_negative && model.profile.supports_negative,
           }) }], details: undefined };
         },
       };
@@ -741,7 +781,7 @@ export function createComfyCapability({
               ? state.composition : recipe.template?.composition,
             pipelineMode: recipe.pipelineMode, canChangePipeline: recipe.canChangePipeline,
             hiresScale: recipe.hiresScale, hiresDenoise: recipe.hiresDenoise,
-            supportsNegative: recipe.supportsNegative,
+            profile: recipe.profile?.id, dialect: recipe.profile?.prompt_style, supportsNegative: recipe.supportsNegative,
             fields: Object.entries(customWorkflow?.bindings ?? {}).map(([field, binding]) => ({
               field, ...binding, current: ['width', 'height', 'steps', 'cfg', 'seed'].includes(field)
                 ? recipe[field as keyof WorkflowChanges] : undefined,
@@ -857,7 +897,6 @@ export function createComfyCapability({
           if (intent === 'generate' && variants.length !== 1) throw new Error('生图只需一份完整配方。');
 
           const custom = selectedCustomId ? await readCustom(selectedCustomId) : undefined;
-          let dialect = custom?.dialect ?? 'tag_based';
           let supportsNegative = custom?.supportsNegative ?? true;
           if (custom) {
             if (!custom.customWorkflow?.bindings.positive)
@@ -875,7 +914,6 @@ export function createComfyCapability({
             resolvedWorkflow = target.workflowId;
             modelRequest = ctx.modelRequest(target.checkpoint, target.modelKind);
             const { profile } = await ctx.readModelProfile(target.checkpoint, target.modelKind);
-            dialect = profile.prompt_style;
             modelId = `${target.modelKind}::${target.checkpoint}`;
             defaultWidth = target.workflow.width;
             defaultHeight = target.workflow.height;
@@ -938,6 +976,7 @@ export function createComfyCapability({
             const negative = [...cards.flatMap((card) => card.negativeAvoid), generationOverrides?.negative ?? variant.negative].filter(Boolean).join(', ');
             const compiled = compileRequest && await compileModelRecipe({ ...compileRequest, positive: triggered.positive, negative });
             const final = compiled && applyRecipeAvoids(compiled.prompt, avoids);
+            const profile = compiled?.profile ?? custom?.profile;
             const fixedSize = custom && !(bindings?.width && bindings.height);
             const vWidth = fixedSize
               ? defaultWidth
@@ -956,7 +995,7 @@ export function createComfyCapability({
               rationale: [loraConstraint || inventoryError, ...changes, variant.rationale].filter(Boolean).join(' '),
               positive: final?.positive ?? triggered.positive,
               injectedTriggers: triggered.injectedTriggers,
-              compiled: compiled && { profileLabel: compiled.profile.display_name, dialect, injectedAvoidTerms: final?.injectedAvoidTerms },
+              compiled: profile && { profileLabel: profile.display_name, dialect: profile.prompt_style, injectedAvoidTerms: final?.injectedAvoidTerms },
               ...(bindings?.character ? { character: noPeople ? '' : variant.character ?? '' } : {}),
               ...(bindings?.style ? { style: variant.style ?? '' } : {}),
               ...(supportsNegative ? { negative: final?.negative ?? negative } : {}),
@@ -1029,25 +1068,16 @@ export function createComfyCapability({
           return { content: [{ type: 'text', text: summary }], details: undefined };
         },
       };
-      const listImages: AgentTool = {
+      const imagePage = Type.Object({ offset: Type.Optional(Type.Integer({ minimum: 0 })) }, { additionalProperties: false });
+      const listImages: AgentTool<typeof imagePage> = {
         name: 'list_session_images',
         label: '查找会话成图',
-        description: '列出当前会话已完成且有配方的本机图片，按最近生成优先。',
-        parameters: Type.Object({}, { additionalProperties: false }),
-        execute: async () => ({ content: [{ type: 'text', text: JSON.stringify(get().shots
-          .filter((shot) => shot.sessionId === sessionId && shot.output && shot.recipe)
-          .map((shot) => {
-            const index = state.draftAttachments.findIndex((item) => item.shotId === shot.id);
-            return {
-              artifactId: shot.id, title: shot.title, model: shot.modelShort,
-              ...(!state.excludedContext.includes('preferences') && { rating: shot.rating, liked_as: shot.likedAs, issues: shot.issues }),
-              sourceArtifactId: shot.sourceShotId, round: shot.round,
-              selected: shot.id === state.heroShotId, canInpaint: canInpaintShot(shot),
-              attached: index >= 0,
-              ...(index >= 0 && { imageNumber: index + 1, revision: state.draftAttachments[index].revision }),
-            };
-          })),
-        }], details: undefined }),
+        description: '每页至多 12 张会话成图，附件和选中图优先。需要更多时将末项 nextOffset 传入 offset。',
+        parameters: imagePage,
+        execute: async (_id, { offset }) => ({
+          content: [{ type: 'text', text: JSON.stringify(sessionImagePage(get().shots, state, sessionId, offset)) }],
+          details: undefined,
+        }),
       };
       const inpaint: AgentTool<typeof inpaintParameters> = {
         name: 'open_local_inpaint',
@@ -1213,11 +1243,6 @@ export function createComfyCapability({
         };
       }
       const noGeneration = asksNotToGenerate(promptBody);
-      const submitNow = /(?:直接|马上|立即|现在就)(?:帮我)?(?:生图|出图|生成|画|跑)|(?:并|然后|再)直接(?:生图|出图|生成|跑)/.test(promptBody);
-      const asksForVariants = /(?:给我|提供|构思|设计|写|来).{0,8}(?:[2-4两二三四几多])版.{0,10}(?:提示词|画风|方案|配方)/.test(promptBody);
-      const wantsProposal = !!intent || (!submitNow && (reverseStyle || redesign || asksForVariants));
-      const designing = wantsProposal || submitNow || !!state.draftAttachments.length ||
-        /生图|出图|画一|帮我画|生成图|绘制|画个|设计一张|提示词|配方|搭配|LoRA/i.test(promptBody);
       const canOpenInpaint = local && useHistory && !wantsProposal;
       if (canOpenInpaint) tools.push({ tool: inpaint, requiresApproval: false, previewOnly: true, scope: '打开局部重绘窗口，等待涂抹确认。' });
       const canAdjustWeights = !wantsProposal && state.autoLoras && state.selectedLoras.some((item) => item.enabled && (item.locked || useHistory));
@@ -1230,7 +1255,11 @@ export function createComfyCapability({
           && (!noGeneration || tool !== inpaint)) : tools,
         requiredTool: wantsProposal ? proposeVariants.name : undefined,
         turnContext: [
+          designing && skill('art'),
           designing && skill('image'),
+          designing && !reverseStyle && (wantsProposal || !noGeneration) && !state.excludedContext.includes('preferences') &&
+            aestheticDirection(state.messages.filter((message) => message.sessionId === sessionId && !message.isError &&
+              (message.proposals?.length || message.shotIds?.length)).length, state.autoLoras),
           designing && state.autoLoras && skill('lora'),
           state.draftAttachments.length > 0 && skill('references'),
           reverseStyle && skill('reverse'),

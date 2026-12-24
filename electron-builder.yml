@@ -23,7 +23,15 @@ win:
     - target: nsis
       arch:
         - x64
+publish:
+  - provider: github
+    owner: hy342736
+    repo: Ekaki
 nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
+  artifactName: Ekaki-Setup-${version}.${ext}

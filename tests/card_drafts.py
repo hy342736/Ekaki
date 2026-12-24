@@ -28,7 +28,7 @@ with sync_playwright() as pw:
           const {request,channel}=args;
           window.aiRequest=request.body;
           if(window.hold)await new Promise(resolve=>window.release=resolve);
-          const result=window.bad ? {} : {name:'暮色绢光',prompt:'iridescent glazing, diffuse edges',
+          const result=window.bad ? {} : {name:'暮色绢光',medium:['iridescent glazing'],linework:[],color:[],lighting:[],rendering:['diffuse edges'],texture:[],
             exclude:['other.safetensors','invented.safetensors','hero.safetensors']};
           const delta={role:'assistant',tool_calls:[{index:0,id:'call',type:'function',
             function:{name:'extract_style_card',arguments:JSON.stringify(result)}}]};

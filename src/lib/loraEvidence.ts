@@ -2,7 +2,7 @@ import { normalizeEndpointKey } from '@/lib/comfyOutput';
 import type { LoraSelection, RecipeData, ShotItem } from '@/types/studio';
 import type { StudioState } from '@/stores/types';
 
-function activeStack(recipe: RecipeData) {
+export function activeStack(recipe: RecipeData) {
   const stack = (recipe.loras ?? []).filter((item) => item.enabled && item.weight !== 0);
   if (recipe.loraName && recipe.loraName !== '无' && recipe.loraWeight &&
       !recipe.loras?.some((item) => item.filename === recipe.loraName)) {
@@ -66,6 +66,7 @@ type RatedMix = ReturnType<typeof mixKey> & {
   count: number;
   total: number;
   high_rated_example?: {
+    shot_id: string;
     rating: number;
     liked_as?: ShotItem['likedAs'];
     loras: { filename: string; weight: number }[];
@@ -86,6 +87,7 @@ export function ratedLoraMixes(shots: ShotItem[], endpoint: string, modelId: str
     mix.total += shot.rating;
     if (!group.second && group.filenames.length && shot.rating >= 4 && shot.rating > (mix.high_rated_example?.rating ?? 0)) {
       mix.high_rated_example = {
+        shot_id: shot.id,
         rating: shot.rating,
         liked_as: shot.likedAs,
         loras: stack.map(({ filename, weight }) => ({ filename, weight })),
