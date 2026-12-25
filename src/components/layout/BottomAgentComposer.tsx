@@ -98,7 +98,7 @@ export function BottomAgentComposer() {
   const [workflowsEndpoint, setWorkflowsEndpoint] = useState('');
   const [workflowRefresh, setWorkflowRefresh] = useState(0);
   const [savedWorkflows, setSavedWorkflows] = useState<SavedWorkflow[]>([]);
-  const [workflowFields, setWorkflowFields] = useState<{ id: string; bindings: WorkflowBindings; pipeline?: string; editable?: boolean; editableLoras?: boolean; error?: string }>();
+  const [workflowFields, setWorkflowFields] = useState<{ id: string; bindings: WorkflowBindings; pipeline?: string; editable?: boolean; editableLoras?: boolean; width?: number; height?: number; error?: string }>();
   const direct = mode === 'comfy';
   const agentMode = mode === 'agent';
   const automatic = useStudioStore((s) => s.autoCreationOpen);
@@ -160,7 +160,8 @@ export function BottomAgentComposer() {
     let active = true;
     void prepareCustomWorkflow(selectedComfyWorkflow, {}, { endpoint: comfyEndpoint }).then((recipe) => {
       if (active) setWorkflowFields({ id: selectedComfyWorkflow, bindings: recipe.customWorkflow?.bindings ?? {},
-        pipeline: recipe.pipelineMode, editable: recipe.canChangePipeline, editableLoras: recipe.canEditLoras });
+        pipeline: recipe.pipelineMode, editable: recipe.canChangePipeline, editableLoras: recipe.canEditLoras,
+        width: recipe.width || undefined, height: recipe.height || undefined });
     }, (error: unknown) => {
       if (active) setWorkflowFields({ id: selectedComfyWorkflow, bindings: {}, error: String(error) });
     });
@@ -176,6 +177,9 @@ export function BottomAgentComposer() {
   const pipelineEditable = !customWorkflowSelected || !!activeFields?.editable;
   const twoStage = (pipelineEditable ? pipelineMode ?? activeFields?.pipeline : activeFields?.pipeline) === 'two_stage_hires';
   const fixedSize = customWorkflowSelected && !(activeFields?.bindings.width && activeFields.bindings.height);
+  const fixedSizeLabel = activeFields?.width && activeFields.height
+    ? `固定 ${activeFields.width}×${activeFields.height}`
+    : '固定尺寸';
   const editableDraft = { ...dimensions, ...generationDraft };
   if (fixedSize) {
     delete editableDraft.width;
@@ -201,6 +205,11 @@ export function BottomAgentComposer() {
   ].filter(Boolean).join('·');
 
   const displayedSize = tuning.values.width && tuning.values.height ? `${tuning.values.width}×${tuning.values.height}` : '';
+  const sizeTitle = fixedSize
+    ? '当前工作流未开放宽高字段，请前往「底模方言与工作流」开放 width/height 绑定'
+    : selectedComfyWorkflow && !displayedSize
+      ? '当前使用工作流默认尺寸；可直接选择预设尺寸覆盖，或前往「底模方言与工作流」一键导入并开放参数'
+      : '最终成图尺寸';
   const handleSend = (intent?: 'plan' | 'generate', text = draft) => {
     if (isAgentRunning && agentMode) {
       abortAgentTurn();
@@ -661,8 +670,8 @@ export function BottomAgentComposer() {
                   </optgroup>
                 )}
               </select>
-              <select aria-label="画幅尺寸" title={fixedSize ? '尺寸由工作流决定' : '最终成图尺寸'} disabled={fixedSize}
-                value={displayedSize} className="h-7 max-w-32 rounded-control border border-transparent bg-transparent px-1 font-mono tabular-nums transition-colors hover:border-border-subtle hover:bg-surface disabled:text-ink-muted"
+              <select aria-label="画幅尺寸" title={sizeTitle} disabled={fixedSize}
+                value={displayedSize} className="h-7 max-w-36 rounded-control border border-transparent bg-transparent px-1 font-mono tabular-nums transition-colors hover:border-border-subtle hover:bg-surface disabled:text-ink-muted"
                 onChange={(event) => {
                   if (event.target.value === 'custom') { setTuningOpen(true); setCreationOpen(true); return; }
                   const [width, height] = event.target.value.split('×');
@@ -670,7 +679,7 @@ export function BottomAgentComposer() {
                   const { width: _width, height: _height, ...rest } = generationDraft;
                   setGenerationDraft(rest);
                 }}>
-                <option value="">工作流尺寸</option>
+                <option value="">{fixedSize ? fixedSizeLabel : '工作流尺寸'}</option>
                 {SIZE_OPTIONS.map((pixels) => <option key={pixels} value={pixels}>{pixels}</option>)}
                 {displayedSize && !SIZE_OPTIONS.includes(displayedSize) && <option value={displayedSize}>{displayedSize}</option>}
                 <option value="custom">自定义尺寸…</option>

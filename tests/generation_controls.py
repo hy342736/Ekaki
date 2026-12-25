@@ -141,6 +141,8 @@ def verify(page):
     workflow.select_option('partial.json')
     expect(stage).to_be_enabled()
     expect(size).to_be_disabled()
+    expect(size.locator('option:checked')).to_have_text('固定 768×1024')
+    assert '开放 width/height 绑定' in (size.get_attribute('title') or '')
     plan = send('/gen 使用工作流尺寸')
     assert (plan['width'],plan['height'],plan['finalSize']) == (768,1024,False)
     assert page.evaluate('jobs.at(-1).width===768 && jobs.at(-1).height===1024 && !jobs.at(-1).final_size')

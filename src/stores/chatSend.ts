@@ -451,9 +451,10 @@ export function runSendChatPrompt(
         return `${source}${label}图 ${index + 1}（${item.revision && !inheritedImages.length ? '续改原图 · ' : ''}${item.name} · ${ROLE_DESC[item.role]}）`;
       }).join('、') || undefined;
 
-      const [{ runAgentTurn }, { createComfyCapability }] = await Promise.all([
+      const [{ runAgentTurn }, { createComfyCapability }, { isCustomWorkflow, prepareCustomWorkflow }] = await Promise.all([
         import('@/lib/agentPlatform'),
         import('@/stores/comfyCapability'),
+        import('@/lib/customWorkflows'),
       ]);
       // Keep earlier recipes and LoRA run evidence out of tool results when history is off.
       const contextState = {
@@ -461,7 +462,19 @@ export function runSendChatPrompt(
         draftAttachments: inheritedImages.length ? inheritedImages.map(({ revision, ...image }) => image) : attachmentsSnapshot,
         ...(state.excludedContext.includes('history') && { messages: [], shots: [] }),
       };
-      const creative = createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides });
+      let lockedCustomSize: { width: number; height: number } | null | undefined;
+      if (isCustomWorkflow(state.selectedComfyWorkflow) && !workflowAdvice && !styleAnalysisOnly) {
+        try {
+          const custom = await prepareCustomWorkflow(state.selectedComfyWorkflow, {}, { endpoint: state.comfyEndpoint });
+          const bindings = custom.customWorkflow?.bindings;
+          if (!(bindings?.width && bindings?.height)) {
+            lockedCustomSize = custom.width && custom.height ? { width: custom.width, height: custom.height } : null;
+          }
+        } catch {
+          // Defer unimportable/offline workflow errors to tool execution so existing chat flows stay intact.
+        }
+      }
+      const creative = createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides, lockedCustomSize });
       // Keep the same tool prefix across ordinary chat and design turns. Only load research guidance when relevant.
       const search = webSearchDecision(promptBody, !workflowAdvice && !styleAnalysisOnly);
       await runAgentTurn({

@@ -423,6 +423,56 @@ pub async fn read_comfy_workflow(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyWorkflowPayload {
+    pub workflow_json: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_canvas_json: Option<String>,
+}
+
+pub async fn read_comfy_workflow_json(
+    endpoint: String,
+    workflow_id: String,
+) -> Result<ComfyWorkflowPayload, String> {
+    if let Some(raw) = builtin_workflow(&workflow_id) {
+        return Ok(ComfyWorkflowPayload {
+            workflow_json: raw.to_owned(),
+            source_canvas_json: None,
+        });
+    }
+    let endpoint = normalize_endpoint(&endpoint);
+    let raw = read_userdata_workflow(&endpoint, &workflow_id).await?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let doc = parse_workflow_json(trimmed)?;
+    if doc.get("nodes").is_some_and(Value::is_array) {
+        match super::canvas_prompt::convert(&doc, None) {
+            Ok(graph) => Ok(ComfyWorkflowPayload {
+                workflow_json: serde_json::to_string(&graph).map_err(|e| e.to_string())?,
+                source_canvas_json: Some(trimmed.to_owned()),
+            }),
+            Err(convert_error) => {
+                if let Ok(history) = read_workflow_history(&endpoint, 50).await {
+                    if let Some(graph) = matching_history_graph(&history, &doc) {
+                        return Ok(ComfyWorkflowPayload {
+                            workflow_json: serde_json::to_string(graph)
+                                .map_err(|e| e.to_string())?,
+                            source_canvas_json: Some(trimmed.to_owned()),
+                        });
+                    }
+                }
+                Err(format!("{workflow_id}：{convert_error}"))
+            }
+        }
+    } else {
+        api_graph(&doc)?;
+        Ok(ComfyWorkflowPayload {
+            workflow_json: trimmed.to_owned(),
+            source_canvas_json: None,
+        })
+    }
+}
+
 pub(super) fn builtin_workflow(workflow_id: &str) -> Option<&'static str> {
     BUILTIN_WORKFLOWS
         .iter()
@@ -804,5 +854,25 @@ mod tests {
         let mut expected_revision = edited;
         expected_revision["2"]["inputs"]["text"] = json!("warmer sunset");
         assert_eq!(actual_revision, expected_revision);
+    }
+
+    #[tokio::test]
+    async fn reads_builtin_workflow_json_and_rejects_invalid_userdata_paths() {
+        let builtin = read_comfy_workflow_json(
+            "http://127.0.0.1:8188".into(),
+            "内置：Anima 文生图".into(),
+        )
+        .await
+        .unwrap();
+        assert!(builtin.source_canvas_json.is_none());
+        let graph = parse_workflow_json(&builtin.workflow_json).unwrap();
+        api_graph(&graph).unwrap();
+
+        for invalid in ["../secret.json", "sub\\file.json", "C:/file.json", "file.txt"] {
+            let err = read_comfy_workflow_json("http://127.0.0.1:8188".into(), invalid.into())
+                .await
+                .unwrap_err();
+            assert!(err.contains("无效"), "unexpected error for {invalid}: {err}");
+        }
     }
 }

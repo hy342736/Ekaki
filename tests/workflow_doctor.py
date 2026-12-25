@@ -29,6 +29,8 @@ def verify(page):
             if (!window.snapshot) throw '没有待接收的画布';
             return window.snapshot;
           }
+          if (cmd === 'list_comfy_workflows') return window.localWorkflows ?? [];
+          if (cmd === 'read_comfy_workflow_json') return window.localPayload;
           if (cmd === 'list_custom_workflows') return window.savedCopy
             ? [{id:'custom:demo',name:'bind',outputId:'149',bindings:{}}] : [];
           if (cmd === 'search_civitai_resources' && !args.cursor) return {items:[],next_cursor:'more'};
@@ -436,6 +438,24 @@ def verify(page):
     assert bridge['sourceCanvasJson'] == raw and not bridge.get('id')
     assert json.loads(bridge['workflowJson'])['values']['7.steps'] == '17'
     print("PASS Bridge empty inbox, scoped health check, adjustment, canvas export and independent save")
+
+    page.evaluate("""async sourceCanvasJson => {
+      window.localWorkflows = ['krea工作流.json', '内置：Anima 文生图'];
+      window.localPayload = {workflowJson: JSON.stringify({model:'local.safetensors'}), sourceCanvasJson};
+      const url = performance.getEntriesByType('resource').find(e => e.name.includes('/src/stores/studioStore.ts')).name;
+      (await import(url)).useStudioStore.setState({navSection:'profiles', comfyConnected:true});
+    }""", raw)
+    expect(panel.get_by_text('krea工作流.json')).to_be_visible()
+    expect(panel.get_by_text('内置：Anima 文生图')).to_have_count(0)
+    button('一键导入并开放参数').click()
+    expect(panel).to_contain_text('已自动识别输出 #149')
+    expect(panel).to_contain_text('另有 2 项存在多个候选节点')
+    button('暂不开放待选项').click()
+    button('保存并选用').click()
+    quick = requests('save_custom_workflow')[-1]['input']
+    assert quick['name'] == 'krea工作流' and quick['sourceCanvasJson'] == raw and quick['outputId'] == '149'
+    assert quick['bindings']['width']['nodeId'] == '6' and quick['bindings']['height']['nodeId'] == '6'
+    print("PASS local ComfyUI workflow list and one-click import with auto-opened bindings")
 
 
 with sync_playwright() as playwright:

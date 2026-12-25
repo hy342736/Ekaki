@@ -74,6 +74,15 @@ export interface BridgeWorkflow {
   outputs: WorkflowOutput[];
 }
 
+export interface ComfyWorkflowPayload {
+  workflowJson: string;
+  sourceCanvasJson?: string | null;
+}
+
+export function readComfyWorkflowJson(endpoint: string, workflowId: string): Promise<ComfyWorkflowPayload> {
+  return invoke('read_comfy_workflow_json', { endpoint, workflowId });
+}
+
 export function receiveBridgeWorkflow(endpoint: string): Promise<BridgeWorkflow> {
   return invoke('receive_bridge_workflow', { endpoint });
 }

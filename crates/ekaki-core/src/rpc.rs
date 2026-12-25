@@ -288,6 +288,10 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
                     .await?,
             )
         }
+        "read_comfy_workflow_json" => {
+            args!(endpoint: String, workflow_id: String);
+            json(comfy::recipe_sync::read_comfy_workflow_json(endpoint, workflow_id).await?)
+        }
         "inspect_workflow_topology" => {
             args!(request: comfy::topology::InspectTopologyRequest);
             json(comfy::topology::inspect_workflow_topology(ctx, request).await?)

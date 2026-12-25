@@ -41,6 +41,7 @@ interface ComfyTurn {
   direct: boolean;
   dailyDate?: string;
   generationOverrides?: GenerationOverrides;
+  lockedCustomSize?: { width: number; height: number } | null;
   compileStep: ToolStep;
   updateMessage: (update: (message: ChatMessage) => ChatMessage) => void;
 }
@@ -139,7 +140,7 @@ function withLoraTriggers(loras: LoraSelection[], entries: LoraEntry[]) {
 }
 
 export function createComfyCapability({
-  intent, workflowAdvice, reverseStyle, styleAnalysisOnly, state, get, set, sessionId, activeProjectId, promptBody, mentions, msgId, direct, dailyDate, compileStep, updateMessage, generationOverrides,
+  intent, workflowAdvice, reverseStyle, styleAnalysisOnly, state, get, set, sessionId, activeProjectId, promptBody, mentions, msgId, direct, dailyDate, compileStep, updateMessage, generationOverrides, lockedCustomSize,
 }: ComfyTurn) {
   const { cards, barePrompt, references, noPeople } = mentions;
   const activeLoras = noPeople && state.autoLoras
@@ -1026,10 +1027,13 @@ export function createComfyCapability({
           }));
 
           updateMessage((message) => ({ ...message, proposals: built }));
+          const lockedNote = custom && !(custom.customWorkflow?.bindings.width && custom.customWorkflow?.bindings.height)
+            ? ` 注意：当前自定义工作流未开放宽高字段，实际固定输出 ${defaultWidth}×${defaultHeight}；回复中请如实说明实际尺寸与方向，不要声称其他尺寸，并提示用户可前往「底模方言与工作流」开放 width/height 绑定。`
+            : '';
           return {
             content: [{
               type: 'text',
-              text: `已显示 ${built.length} 版方案。${loraConstraint || inventoryError}用户可展开编辑并点击「一键生图」。多版时也可全部试跑。回复正文只需简洁说明实际方案。`,
+              text: `已显示 ${built.length} 版方案。${loraConstraint || inventoryError}用户可展开编辑并点击「一键生图」。多版时也可全部试跑。回复正文只需简洁说明实际方案。${lockedNote}`,
             }],
             details: undefined,
           };
@@ -1299,7 +1303,9 @@ export function createComfyCapability({
           !selectedCustomId && !generationOverrides?.width && !generationOverrides?.height &&
             '画幅尺寸未锁定，按用户指定的像素或构图设置最终成图宽高。二采和放大倍率由工作流处理，不要自行换算。',
           selectedCustomId
-            ? `输入舱已选自定义工作流 ${selectedCustomId}，画新图时使用这份工作流。`
+            ? lockedCustomSize !== undefined
+              ? `输入舱已选自定义工作流 ${selectedCustomId}，画新图时使用这份工作流。该工作流未开放宽高字段，实际固定输出 ${lockedCustomSize ? `${lockedCustomSize.width}×${lockedCustomSize.height}` : '原工作流尺寸'}，严禁在方案标题、描述或回复中声称其他尺寸或横竖方向；若用户需要不同尺寸，请明确提示前往「底模方言与工作流」开放 width/height 绑定或切换工作流。`
+              : `输入舱已选自定义工作流 ${selectedCustomId}，画新图时使用这份工作流。`
             : state.selectedComfyWorkflow && `输入舱已选工作流「${state.selectedComfyWorkflow}」。若用户指定的底模或工作流与它冲突，请提示切换。`,
           noGeneration && !wantsProposal && '本轮只回答用户问题。不要主动提供方案卡、调用生成/重绘/启动工具或生成图片。',
           wantsProposal && '本轮请生成可编辑的一键生图方案卡（propose_recipe_variants），不要调用直接生成、重绘或启动工具。未指定数量时，普通设计给一版；反推要求对比时按要求给多版。',
