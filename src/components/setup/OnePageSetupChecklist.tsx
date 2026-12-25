@@ -43,6 +43,8 @@ const FIX_LABEL: Record<SetupFixAction, string> = {
 export function OnePageSetupChecklist() {
   const open = useStudioStore((s) => s.setupOverlayOpen);
   const setSetupOverlayOpen = useStudioStore((s) => s.setSetupOverlayOpen);
+  const setComfyInstallerOpen = useStudioStore((s) => s.setComfyInstallerOpen);
+  const openModelHub = useStudioStore((s) => s.openModelHub);
   const setSetupStateLocal = useStudioStore((s) => s.setSetupStateLocal);
   const openSettingsAt = useStudioStore((s) => s.openSettingsAt);
   const comfyEndpoint = useStudioStore((s) => s.comfyEndpoint);
@@ -210,6 +212,28 @@ export function OnePageSetupChecklist() {
                   <h2 className="text-[15px] font-bold text-ink">
                     {group.title}
                   </h2>
+
+                  {group.id === 'comfy' ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="soft"
+                        size="sm"
+                        onClick={() => {
+                          setSetupOverlayOpen(false);
+                          setComfyInstallerOpen(true);
+                        }}
+                      >
+                        我没有 ComfyUI，一键安装
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openModelHub({ tab: 'kits' })}
+                      >
+                        下载新手底模套装
+                      </Button>
+                    </div>
+                  ) : null}
 
                   {group.id === 'llm' ? (
                     <Button

@@ -5,6 +5,8 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) mod civitai;
+pub(crate) mod download_manager;
+pub(crate) mod hub;
 pub(crate) mod lora_library;
 
 const TAGS: &str = include_str!("../../../../profiles/_base_tags.json");

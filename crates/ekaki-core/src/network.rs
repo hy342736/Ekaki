@@ -5,9 +5,19 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct NetworkSettings {
     pub proxy_enabled: bool,
     pub proxy_url: Option<String>,
+    pub hf_mirror_enabled: bool,
+}
+
+pub fn hf_base_url(settings: &NetworkSettings) -> &'static str {
+    if settings.hf_mirror_enabled {
+        "https://hf-mirror.com"
+    } else {
+        "https://huggingface.co"
+    }
 }
 
 pub struct HttpClientFactory;
@@ -102,8 +112,12 @@ pub async fn probe(app: &CoreContext, target: NetworkTarget) -> NetworkTestResul
             NetworkTarget::Civitai => {
                 Url::parse("https://civitai.com/api/v1/models?limit=1").expect("fixed Civitai URL")
             }
-            NetworkTarget::Huggingface => Url::parse("https://huggingface.co/api/models?limit=1")
-                .expect("fixed Hugging Face URL"),
+            NetworkTarget::Huggingface => {
+                let net = Settings::read(app)?.network;
+                let base = hf_base_url(&net);
+                Url::parse(&format!("{base}/api/models?limit=1"))
+                    .expect("fixed Hugging Face URL")
+            }
         };
         let response = HttpClientFactory::from_settings(app, &endpoint)?
             .get(endpoint)
@@ -197,6 +211,7 @@ mod tests {
         let settings = NetworkSettings {
             proxy_enabled: true,
             proxy_url: Some("invalid proxy".into()),
+            hf_mirror_enabled: false,
         };
         for endpoint in [
             "http://localhost:8188",

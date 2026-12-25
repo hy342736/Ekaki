@@ -6,6 +6,7 @@ import { CivitaiResourcesView } from './CivitaiResourcesView';
 import { listLocalModels } from '@/lib/localModels';
 import { isTauriRuntime, listComfyLoras, type LoraEntry, type LoraInventory, type LoraProfile } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
+import type { ModelHubTab } from '@/stores/types';
 import { LORA_CATEGORIES, type LoraCategory } from '@/types/studio';
 
 const CATEGORY_LABEL: Record<LoraCategory, string> = { character: '角色', style: '画风', lighting: '光影', other: '其他' };
@@ -36,9 +37,21 @@ export function LoraLibraryView() {
   const checkpoint = useStudioStore((state) => state.selectedCheckpoint);
   const kind = useStudioStore((state) => state.selectedModelKind);
   const showToast = useStudioStore((state) => state.showToast);
+  const modelHubLaunch = useStudioStore((state) => state.modelHubLaunch);
+  const consumeModelHubLaunch = useStudioStore((state) => state.consumeModelHubLaunch);
 
   const [pickedModelId, setPickedModelId] = useState('');
-  const [showResources, setShowResources] = useState(false);
+  const [showResources, setShowResources] = useState<ModelHubTab | null>(null);
+  const [hubQuery, setHubQuery] = useState('');
+  const [hubKind, setHubKind] = useState<'LORA' | 'Checkpoint' | 'VAE' | 'Upscaler' | 'Controlnet' | 'TextualInversion'>('LORA');
+
+  useEffect(() => {
+    if (!modelHubLaunch) return;
+    setShowResources(modelHubLaunch.tab ?? 'kits');
+    setHubQuery(modelHubLaunch.query ?? '');
+    setHubKind(modelHubLaunch.kind ?? 'LORA');
+    consumeModelHubLaunch();
+  }, [modelHubLaunch, consumeModelHubLaunch]);
   const [query, setQuery] = useState('');
   const [reloads, setReloads] = useState(0);
   const [result, setResult] = useState<{ request: string; value: LoraInventory | string }>();
@@ -139,8 +152,11 @@ export function LoraLibraryView() {
 
   if (showResources) return (
     <CivitaiResourcesView
+      initialTab={showResources}
+      initialQuery={hubQuery}
+      initialKind={hubKind}
       onBack={(refresh) => {
-        setShowResources(false);
+        setShowResources(null);
         if (refresh) setReloads((count) => count + 1);
       }}
     />
@@ -155,9 +171,14 @@ export function LoraLibraryView() {
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
             <h1 className="font-serif text-[22px] font-bold text-ink">LoRA 信息管理</h1>
-            <button type="button" onClick={() => setShowResources(true)} className="rounded-control border border-border-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-primary-text hover:border-primary">
-              浏览 Civitai 资源
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => { setHubQuery(''); setShowResources('kits'); }} className="rounded-control border border-primary bg-primary-soft px-3 py-1.5 text-[12px] font-semibold text-primary-text hover:bg-surface-hover">
+                模型中心（套装 / HF）
+              </button>
+              <button type="button" onClick={() => { setHubQuery(''); setHubKind('LORA'); setShowResources('civitai'); }} className="rounded-control border border-border-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-primary-text hover:border-primary">
+                浏览 Civitai 资源
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-end gap-3">

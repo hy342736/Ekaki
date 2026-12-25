@@ -4,6 +4,7 @@ mod canvas_prompt;
 pub mod composition;
 pub mod error_dict;
 pub mod inpaint_tools;
+pub mod installer;
 pub mod manager;
 pub mod output;
 pub mod recipe_sync;

@@ -6,6 +6,7 @@ import { CenterStage } from '@/components/layout/CenterStage';
 import { LeftSidebar } from '@/components/layout/LeftSidebar';
 import { RightComfyDrawer } from '@/components/layout/RightComfyDrawer';
 import { OnePageSetupChecklist } from '@/components/setup/OnePageSetupChecklist';
+import { ComfyInstallerModal } from '@/components/setup/ComfyInstallerModal';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAgentApprovals } from '@/lib/agentPermissions';
 import {
@@ -161,6 +162,7 @@ export function App() {
         <LightweightMaskModal />
         <ShotLightboxModal />
         <OnePageSetupChecklist />
+        <ComfyInstallerModal />
         <AgentApprovalDialog />
 
         {toast ? (

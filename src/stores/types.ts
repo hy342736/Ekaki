@@ -6,6 +6,7 @@ import type { GenerationDraft, GenerationOverrides } from '@/lib/generationOverr
 import type { PlannerReasoning } from '@/lib/llmReasoning';
 import type {
   AvoidRule,
+  CivitaiResourceKind,
   ComfyCompletedEvent,
   ComfyEnvironment,
   ComfyErrorEvent,
@@ -64,6 +65,14 @@ export type SettingsAnchor =
   | 'memory'
   | 'about';
 
+export type ModelHubTab = 'kits' | 'civitai' | 'hf' | 'url';
+
+export interface ModelHubLaunchRequest {
+  tab?: ModelHubTab;
+  query?: string;
+  kind?: CivitaiResourceKind;
+}
+
 export interface UiSlice {
   leftSidebarCollapsed: boolean;
   navSection: NavSection;
@@ -73,6 +82,8 @@ export interface UiSlice {
   toast: ToastNotice | null;
   overlayCount: number;
   setupOverlayOpen: boolean;
+  comfyInstallerOpen: boolean;
+  modelHubLaunch: ModelHubLaunchRequest | null;
   settingsAnchor: SettingsAnchor | null;
   settingsOutputEndpoint: string | null;
 
@@ -90,6 +101,9 @@ export interface UiSlice {
   pushOverlay: () => void;
   popOverlay: () => void;
   setSetupOverlayOpen: (open: boolean) => void;
+  setComfyInstallerOpen: (open: boolean) => void;
+  openModelHub: (req?: ModelHubLaunchRequest) => void;
+  consumeModelHubLaunch: () => void;
   setSettingsAnchor: (anchor: SettingsAnchor | null) => void;
   openSettingsAt: (anchor: SettingsAnchor, outputEndpoint?: string) => void;
 }

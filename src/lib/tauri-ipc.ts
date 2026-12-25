@@ -132,7 +132,7 @@ export function lookupLoraCivitai(installPath: string, filename: string, researc
   return invoke('lookup_lora_civitai', { installPath, filename, research, includeSample });
 }
 
-export type CivitaiResourceKind = 'LORA' | 'Checkpoint';
+export type CivitaiResourceKind = 'LORA' | 'Checkpoint' | 'VAE' | 'Upscaler' | 'Controlnet' | 'TextualInversion';
 export type CivitaiResourceSort = 'relevant' | 'most_downloaded' | 'highest_rated' | 'newest';
 export interface CivitaiResourceFile {
   id: number;
@@ -730,7 +730,7 @@ export async function freeComfyVram(endpoint: string): Promise<void> {
 // Network, setup & memory IPC contracts
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface NetworkSettings { proxy_enabled: boolean; proxy_url: string | null }
+export interface NetworkSettings { proxy_enabled: boolean; proxy_url: string | null; hf_mirror_enabled?: boolean }
 export type NetworkTarget = 'llm' | 'civitai' | 'huggingface';
 export interface NetworkTestResult { target: NetworkTarget; ok: boolean; latency_ms: number | null; message: string }
 

@@ -10,6 +10,8 @@ export const createUiSlice: StudioSliceCreator<UiSlice> = (set) => ({
   toast: null,
   overlayCount: 0,
   setupOverlayOpen: false,
+  comfyInstallerOpen: false,
+  modelHubLaunch: null,
   settingsAnchor: null,
   settingsOutputEndpoint: null,
 
@@ -38,6 +40,15 @@ export const createUiSlice: StudioSliceCreator<UiSlice> = (set) => ({
   popOverlay: () =>
     set((s) => ({ overlayCount: Math.max(0, s.overlayCount - 1) })),
   setSetupOverlayOpen: (setupOverlayOpen) => set({ setupOverlayOpen }),
+  setComfyInstallerOpen: (comfyInstallerOpen) => set({ comfyInstallerOpen }),
+  openModelHub: (req) => set({
+    setupOverlayOpen: false,
+    comfyInstallerOpen: false,
+    navSection: 'loras',
+    galleryRunId: undefined,
+    modelHubLaunch: req ?? { tab: 'kits' },
+  }),
+  consumeModelHubLaunch: () => set({ modelHubLaunch: null }),
   setSettingsAnchor: (settingsAnchor) => set({ settingsAnchor, settingsOutputEndpoint: null }),
   openSettingsAt: (anchor, outputEndpoint) =>
     set({

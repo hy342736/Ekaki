@@ -29,6 +29,8 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
   const freeComfyMemory = useStudioStore((s) => s.freeComfyMemory);
   const scanComfyPaths = useStudioStore((s) => s.scanComfyPaths);
   const launchLocalComfy = useStudioStore((s) => s.launchLocalComfy);
+  const setComfyInstallerOpen = useStudioStore((s) => s.setComfyInstallerOpen);
+  const openModelHub = useStudioStore((s) => s.openModelHub);
 
   const stats = comfyEnv
     ? [
@@ -71,6 +73,12 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="soft" size="md" onClick={() => setComfyInstallerOpen(true)}>
+              <span>一键安装便携版</span>
+            </Button>
+            <Button variant="secondary" size="md" onClick={() => openModelHub({ tab: 'kits' })}>
+              <span>模型中心</span>
+            </Button>
             <Button variant="secondary" size="md" onClick={() => void scanComfyPaths()}>
               <FolderSearch className="size-3.5" aria-hidden="true" />
               <span>自动扫描本机安装</span>

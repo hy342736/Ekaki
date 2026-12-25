@@ -53,6 +53,7 @@ export function NetworkSettingsSection() {
 
   const [enabled, setEnabled] = useState(networkSettings.proxy_enabled);
   const [urlInput, setUrlInput] = useState(networkSettings.proxy_url ?? '');
+  const [hfMirror, setHfMirror] = useState(Boolean(networkSettings.hf_mirror_enabled));
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<NetworkTarget | 'all' | null>(null);
@@ -67,6 +68,7 @@ export function NetworkSettingsSection() {
         if (!mounted) return;
         setEnabled(loaded.proxy_enabled);
         setUrlInput(loaded.proxy_url ?? '');
+        setHfMirror(Boolean(loaded.hf_mirror_enabled));
       })
       .catch((error) => {
         if (mounted) setValidationError(String(error));
@@ -76,7 +78,7 @@ export function NetworkSettingsSection() {
     };
   }, []);
 
-  const handleSave = async (nextEnabled = enabled, nextUrl = urlInput) => {
+  const handleSave = async (nextEnabled = enabled, nextUrl = urlInput, nextMirror = hfMirror) => {
     const err = validateProxyUrl(nextUrl, nextEnabled);
     setValidationError(err);
     if (err) return;
@@ -85,10 +87,12 @@ export function NetworkSettingsSection() {
       const saved = await saveNetworkSettings({
         proxy_enabled: nextEnabled,
         proxy_url: nextUrl.trim() || null,
+        hf_mirror_enabled: nextMirror,
       });
       setNetworkSettings(saved);
       setEnabled(saved.proxy_enabled);
       setUrlInput(saved.proxy_url ?? '');
+      setHfMirror(Boolean(saved.hf_mirror_enabled));
       showToast(
         saved.proxy_enabled ? '网络代理设置已保存并启用' : '已保存并切回直连模式',
         'keep',
@@ -242,6 +246,23 @@ export function NetworkSettingsSection() {
             {validationError}
           </p>
         ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3">
+          <div>
+            <div className="text-[13px] font-semibold text-ink">Hugging Face 国内镜像（hf-mirror.com）</div>
+            <p className="text-[11.5px] text-ink-muted">
+              开启后，模型中心的新手底模套装、HF 搜索和直链解析默认使用国内镜像地址，无代理环境也能高速下载。
+            </p>
+          </div>
+          <Switch
+            checked={hfMirror}
+            onCheckedChange={(checked) => {
+              setHfMirror(checked);
+              void handleSave(enabled, urlInput, checked);
+            }}
+            aria-label="开启 Hugging Face 国内镜像"
+          />
+        </div>
       </div>
 
       {/* Panel 2: Connectivity & Latency Diagnostics */}

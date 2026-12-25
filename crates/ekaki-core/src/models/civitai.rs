@@ -153,6 +153,14 @@ pub(crate) enum ResourceKind {
     Lora,
     #[serde(rename = "Checkpoint")]
     Checkpoint,
+    #[serde(rename = "VAE")]
+    Vae,
+    #[serde(rename = "Upscaler")]
+    Upscaler,
+    #[serde(rename = "Controlnet")]
+    ControlNet,
+    #[serde(rename = "TextualInversion")]
+    Embedding,
 }
 
 #[derive(Deserialize, Default)]
@@ -245,6 +253,10 @@ fn catalog_url(
                 match kind {
                     ResourceKind::Lora => "LORA",
                     ResourceKind::Checkpoint => "Checkpoint",
+                    ResourceKind::Vae => "VAE",
+                    ResourceKind::Upscaler => "Upscaler",
+                    ResourceKind::ControlNet => "Controlnet",
+                    ResourceKind::Embedding => "TextualInversion",
                 },
             )
             .append_pair("limit", &limit.clamp(1, 24).to_string())
@@ -598,7 +610,7 @@ fn civitai_token_entry() -> Result<keyring::Entry, String> {
         .map_err(|e| format!("无法访问 Windows 凭据管理器：{e}"))
 }
 
-fn read_civitai_token() -> Result<Option<String>, String> {
+pub(super) fn read_civitai_token() -> Result<Option<String>, String> {
     #[cfg(windows)]
     return match civitai_token_entry()?.get_password() {
         Ok(token) => {
@@ -838,7 +850,7 @@ fn default_category_folder(category: Category) -> &'static str {
     }
 }
 
-fn resolve_lora_subdir(loras_root: &Path, base_model: &str, category: Category) -> PathBuf {
+pub(super) fn resolve_lora_subdir(loras_root: &Path, base_model: &str, category: Category) -> PathBuf {
     let target_key = normalize_dir_key(base_model);
     let existing_base = std::fs::read_dir(loras_root).ok().and_then(|entries| {
         entries.flatten().find_map(|entry| {
@@ -868,7 +880,7 @@ fn resolve_lora_subdir(loras_root: &Path, base_model: &str, category: Category) 
     existing_category.unwrap_or_else(|| base_dir.join(default_category_folder(category)))
 }
 
-fn sanitize_model_filename(raw: &str, version_id: u64) -> String {
+pub(super) fn sanitize_model_filename(raw: &str, version_id: u64) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
     let cleaned: String = base
         .chars()
@@ -889,7 +901,7 @@ fn sanitize_model_filename(raw: &str, version_id: u64) -> String {
     }
 }
 
-fn strip_html_to_text(html: &str) -> String {
+pub(super) fn strip_html_to_text(html: &str) -> String {
     let mut text = html.to_owned();
     for tag in ["</p>", "</h1>", "</h2>", "</h3>", "</h4>"] {
         text = text.replace(tag, "\n\n");
@@ -934,7 +946,7 @@ fn strip_html_to_text(html: &str) -> String {
     lines.join("\n").trim().chars().take(1200).collect()
 }
 
-async fn resolve_model_root(
+pub(super) async fn resolve_model_root(
     endpoint: &str,
     install_path: &str,
     folders: &[&str],
@@ -999,6 +1011,10 @@ pub(crate) async fn download_civitai_resource(
     let folders: &[&str] = match request.kind {
         ResourceKind::Lora => &["loras"],
         ResourceKind::Checkpoint => &["checkpoints", "diffusion_models"],
+        ResourceKind::Vae => &["vae"],
+        ResourceKind::Upscaler => &["upscale_models"],
+        ResourceKind::ControlNet => &["controlnet"],
+        ResourceKind::Embedding => &["embeddings"],
     };
     let model_root = resolve_model_root(&request.endpoint, &request.install_path, folders).await?;
     let token = read_civitai_token()?;
@@ -1026,7 +1042,7 @@ async fn download_civitai_resource_from(
         ResourceKind::Lora => Some(request.category.unwrap_or_else(|| {
             infer_lora_category(&request.tags, &request.model_name, &request.description)
         })),
-        ResourceKind::Checkpoint => None,
+        _ => None,
     };
     let target_dir = match category {
         Some(cat) => resolve_lora_subdir(model_root, &request.base_model, cat),

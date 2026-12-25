@@ -355,8 +355,28 @@ export function WorkflowHealthPanel({
                 ) : (
                   <p className="text-[11.5px] text-warn-text">{!item.replaceable ? '请在 ComfyUI 画布中手动修改此项。' : '本机没有同类模型，请放入对应目录后重新体检。'}</p>
                 ))}
-                {item.status === 'missing' && (item.modelType === 'checkpoint' || item.modelType === 'lora') && (
-                  <MissingModelSearch filename={filename} kind={item.modelType === 'lora' ? 'LORA' : 'Checkpoint'} />
+                {item.status === 'missing' && filename && (
+                  <MissingModelSearch
+                    filename={filename}
+                    kind={
+                      item.modelType === 'lora'
+                        ? 'LORA'
+                        : item.modelType === 'vae'
+                          ? 'VAE'
+                          : item.modelType === 'upscale'
+                            ? 'Upscaler'
+                            : item.modelType === 'controlnet'
+                              ? 'Controlnet'
+                              : 'Checkpoint'
+                    }
+                    allowCivitai={
+                      item.modelType === 'checkpoint' ||
+                      item.modelType === 'lora' ||
+                      item.modelType === 'vae' ||
+                      item.modelType === 'upscale' ||
+                      item.modelType === 'controlnet'
+                    }
+                  />
                 )}
               </div>
             );

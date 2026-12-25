@@ -605,6 +605,78 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
             args!();
             json(updater::cancel_update_download())
         }
+        "list_downloads" => {
+            args!();
+            json(ctx.downloads.list())
+        }
+        "pause_download" => {
+            args!(id: String);
+            json(ctx.downloads.pause(&ctx, &id)?)
+        }
+        "resume_download" => {
+            args!(id: String);
+            json(ctx.downloads.resume(&ctx, &id)?)
+        }
+        "cancel_download" => {
+            args!(id: String, delete_part: Option<bool>);
+            json(ctx.downloads.cancel(&ctx, &id, delete_part.unwrap_or(false))?)
+        }
+        "remove_download" => {
+            args!(id: String, delete_part: Option<bool>);
+            json(ctx.downloads.remove(&id, delete_part.unwrap_or(false))?)
+        }
+        "clear_finished_downloads" => {
+            args!();
+            json(ctx.downloads.clear_finished()?)
+        }
+        "check_disk_space" => {
+            args!(path: String);
+            json(models::download_manager::check_disk_space(&path))
+        }
+        "get_hf_token_status" => {
+            args!();
+            json(models::hub::get_hf_token_status()?)
+        }
+        "save_hf_token" => {
+            args!(token: Option<String>);
+            json(models::hub::save_hf_token(token)?)
+        }
+        "search_hf_models" => {
+            args!(query: String, limit: Option<u32>);
+            json(models::hub::search_hf_models(ctx, query, limit).await?)
+        }
+        "list_hf_repo_files" => {
+            args!(repo_id: String, revision: Option<String>);
+            json(models::hub::list_hf_repo_files(ctx, repo_id, revision).await?)
+        }
+        "parse_model_url" => {
+            args!(url: String);
+            json(models::hub::parse_model_url(ctx, url)?)
+        }
+        "get_starter_kits" => {
+            args!(install_path: String, vram_total_mb: Option<u64>);
+            json(models::hub::get_starter_kits(ctx, install_path, vram_total_mb)?)
+        }
+        "resolve_known_missing_model" => {
+            args!(file_name: String);
+            json(models::hub::resolve_known_missing_model(ctx, file_name)?)
+        }
+        "enqueue_model_download" => {
+            args!(request: models::hub::EnqueueModelFileRequest);
+            json(models::hub::enqueue_model_download(ctx, request).await?)
+        }
+        "inspect_comfy_install_environment" => {
+            args!(target_dir: Option<String>);
+            json(comfy::installer::inspect_comfy_install_environment(ctx, target_dir).await?)
+        }
+        "install_comfy_portable" => {
+            args!(request: comfy::installer::InstallComfyRequest);
+            json(comfy::installer::install_comfy_portable(ctx, request).await?)
+        }
+        "cancel_comfy_install" => {
+            args!();
+            json(comfy::installer::cancel_comfy_install())
+        }
         _ => (
             StatusCode::NOT_FOUND,
             Json(json!({"error":format!("未知核心命令：{command}")})),
