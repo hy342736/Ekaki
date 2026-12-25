@@ -912,6 +912,8 @@ pub struct LlmFetchRequest {
     service_id: Option<String>,
     session_id: Option<String>,
     relay_session_id: Option<String>,
+    #[serde(default)]
+    session_affinity: Option<String>,
     thread_id: Option<String>,
     client_request_id: Option<String>,
     turn_state: Option<String>,
@@ -957,17 +959,22 @@ pub async fn fetch_llm_completion(
         &endpoint,
         api_key,
     )?;
-    if config.api == LlmApi::OpenaiResponses {
+    if matches!(config.api, LlmApi::OpenaiResponses | LlmApi::OpenaiCompletions) {
         for (name, value) in [
             ("session-id", request.session_id),
             ("x-session-id", request.relay_session_id),
+            ("x-session-affinity", request.session_affinity),
             ("thread-id", request.thread_id),
             ("x-client-request-id", request.client_request_id),
-            ("x-codex-turn-state", request.turn_state),
         ] {
             if let Some(value) = value {
                 outgoing = outgoing.header(name, value);
             }
+        }
+    }
+    if config.api == LlmApi::OpenaiResponses {
+        if let Some(value) = request.turn_state {
+            outgoing = outgoing.header("x-codex-turn-state", value);
         }
     }
     let response = outgoing.send().await.map_err(|e| {
@@ -1023,6 +1030,28 @@ mod tests {
         });
         let parsed: LlmConfig = serde_json::from_value(config.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), config);
+    }
+
+    #[test]
+    fn fetch_request_accepts_optional_session_affinity() {
+        let req: LlmFetchRequest = serde_json::from_value(json!({
+            "url": "https://relay.example/v1/chat/completions",
+            "body": { "model": "deepseek-flash" },
+            "session_id": "sess-1",
+            "relay_session_id": "sess-1",
+            "session_affinity": "sess-1",
+            "thread_id": "sess-1",
+            "client_request_id": "sess-1"
+        }))
+        .unwrap();
+        assert_eq!(req.session_affinity.as_deref(), Some("sess-1"));
+        assert_eq!(req.relay_session_id.as_deref(), Some("sess-1"));
+        let legacy: LlmFetchRequest = serde_json::from_value(json!({
+            "url": "https://relay.example/v1/chat/completions",
+            "body": { "model": "deepseek-flash" }
+        }))
+        .unwrap();
+        assert!(legacy.session_affinity.is_none());
     }
 
     #[test]

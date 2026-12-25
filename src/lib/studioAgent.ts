@@ -101,7 +101,22 @@ function llmRuntime(
   };
   const streamFn: StreamFn = async (_model, context, options) => {
     const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-completions');
-    return streamSimple(model, context, { ...options, reasoning: thinkingLevel === 'off' ? undefined : thinkingLevel, ...transport });
+    const sessionId = options?.sessionId;
+    return streamSimple(model, context, {
+      ...options,
+      reasoning: thinkingLevel === 'off' ? undefined : thinkingLevel,
+      ...transport,
+      headers: {
+        ...options?.headers,
+        ...(sessionId ? {
+          'session-id': sessionId,
+          'x-session-id': sessionId,
+          'x-session-affinity': sessionId,
+          'thread-id': sessionId,
+          'x-client-request-id': sessionId,
+        } : {}),
+      },
+    });
   };
   return { model, streamFn };
 }

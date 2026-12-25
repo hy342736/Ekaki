@@ -11,7 +11,14 @@ export interface AgentCapability {
   instructions: string;
   turnContext?: string;
   requiredTool?: string;
-  tools: { tool: AgentTool; scope: string; requiresApproval: boolean; previewOnly?: boolean; generationApproval?: (args: unknown) => AgentAction['generation'] }[];
+  tools: {
+    tool: AgentTool;
+    scope: string;
+    requiresApproval: boolean;
+    previewOnly?: boolean;
+    disabledReason?: string;
+    generationApproval?: (args: unknown) => AgentAction['generation'];
+  }[];
 }
 
 interface AgentTurn {
@@ -47,6 +54,7 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
   let denied = false;
   let researchCalls = 0;
   let blockedDesigns = 0;
+  let blockedDisabled = 0;
   const sessionMessages = turn.messages.filter((message) => message.sessionId === turn.sessionId);
   const { history, contextSummary, taskUpdate } = conversationHistory(sessionMessages, route.config.model);
   // Keep variable project data and live workflow state after the replayable conversation.
@@ -79,6 +87,8 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
     requiredTool: modules.find((capability) => capability.requiredTool)?.requiredTool,
     beforeToolCall: async ({ toolCall, args, assistantMessage }, signal) => {
       const entry = toolsByName.get(toolCall.name);
+      if (entry?.disabledReason)
+        return { block: true, reason: entry.disabledReason, terminate: ++blockedDisabled > 1 };
       if (['search_web', 'search_images', 'read_webpage'].includes(toolCall.name) && ++researchCalls > 4)
         return { block: true, reason: '本轮检索已达上限。', terminate: true };
       if (['generate_image', 'generate_custom_workflow', 'revise_image_prompt', 'propose_recipe_variants'].includes(toolCall.name)

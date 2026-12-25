@@ -479,6 +479,7 @@ export function createLlmFetch(proxy: string | null, role: LlmRole, serviceId?: 
       service_id: serviceId,
       session_id: request.headers.get('session-id'),
       relay_session_id: request.headers.get('x-session-id'),
+      session_affinity: request.headers.get('x-session-affinity'),
       thread_id: request.headers.get('thread-id'),
       client_request_id: request.headers.get('x-client-request-id'),
       turn_state: request.headers.get('x-codex-turn-state'),

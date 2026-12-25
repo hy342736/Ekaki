@@ -485,6 +485,7 @@ export function runSendChatPrompt(
             updateMessage((message) => ({ ...message, webSources })), state.characters, generationOverrides);
           if (search === 'required' || creative.designing || asksForWebResearch(promptBody)) {
             research.turnContext = [
+              search === 'required' && '本轮用户明确要求联网检索，请先单独调用检索工具，读到结果再设计或提交。',
               skill('research'),
               !state.excludedContext.includes('preferences') && researchTaste(state.shots, state.messages),
             ].filter(Boolean).join('\n');

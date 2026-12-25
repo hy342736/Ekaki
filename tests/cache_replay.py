@@ -85,9 +85,78 @@ def verify(page, model):
     print('PASS', model, 'four turns, tool append, cache boundary, current settings and image isolation')
 
 
+def verify_completions_intent_switch(page):
+    """Ensure system prompt, tool schema, and session affinity headers stay frozen across intent switches on openai-completions."""
+    install_fixture(page)
+    result = page.evaluate(r"""async () => {
+      const orig = __TAURI_INTERNALS__.invoke, captured = [];
+      let callSeq = 0;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'get_llm_settings' && args.role === 'planner') {
+          const r = await orig(cmd, args);
+          return {...r, config: {...r.config, api: 'openai-completions', model: 'deepseek-flash', context_window: 128000}};
+        }
+        if (cmd === 'search_web') return [{title: 'Guide', url: 'https://example.org/g', snippet: 'ok'}];
+        if (cmd !== 'fetch_llm_completion') return orig(cmd, args);
+        const {request: q, channel: c} = args;
+        captured.push(q);
+        const seq = callSeq++;
+        // On turn 2 (/plan), attempt forbidden generate_image first to confirm beforeToolCall blocks it.
+        const tryForbidden = seq === 1;
+        const delta = tryForbidden
+          ? {role: 'assistant', tool_calls: [{index: 0, id: 'blk_' + seq, type: 'function', function: {name: 'generate_image', arguments: JSON.stringify({positive:'x',negative:'',cfg:5,steps:20,width:1024,height:1024})}}]}
+          : {role: 'assistant', content: 'OK'};
+        const chunk = {id: 'c_' + seq, object: 'chat.completion.chunk', created: 1, model: 'deepseek-flash',
+          usage: {prompt_tokens: 1200, completion_tokens: 8, total_tokens: 1208},
+          choices: [{index: 0, delta, finish_reason: tryForbidden ? 'tool_calls' : 'stop'}]};
+        c.onmessage({type: 'headers', status: 200, content_type: 'text/event-stream'});
+        c.onmessage({type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n')});
+        c.onmessage({type: 'done'});
+      };
+      const sid = store.getState().activeSessionId;
+      store.setState({
+        messages: [], shots: [], selectedLoras: [], excludedContext: [], freshMix: undefined,
+        autoLoras: true, selectedComfyWorkflow: '内置：Anima', comfyEndpoint: 'http://127.0.0.1:8188',
+        agentPermissionMode: 'full',
+      });
+      await store.getState().sendChatPrompt('你好，先聊聊构图');
+      // Add a finished shot + selected LoRA before turn 2 (/plan).
+      store.setState({
+        shots: [{id: 'shot_1', sessionId: sid, title: '第一张', round: 1, width: 1024, height: 1024,
+          durationSec: 1, modelShort: 'Anima', status: 'neutral', comfyEndpoint: 'http://127.0.0.1:8188',
+          imageUrl: '/atelier-cover.webp', output: {filename: '1.png', subfolder: ''},
+          recipe: {id: 'r1', positive: 'sky', negative: '', checkpoint: 'a.safetensors', steps: 20, cfg: 5, width: 1024, height: 1024, seed: 1, loras: []}}],
+        selectedLoras: [{filename: 'style.safetensors', category: 'style', weight: 0.7, enabled: true, locked: false}],
+      });
+      await store.getState().sendChatPrompt('/plan 给一版方案');
+      await store.getState().sendChatPrompt('请联网搜一下二次元逆光技法');
+      await store.getState().sendChatPrompt('先别生图，回答光影问题');
+      return {
+        captured,
+        blockedTool: store.getState().messages.flatMap(m => m.toolSteps ?? []).some(s => s.name === 'generate_image' && s.status === 'error' && (s.detail ?? '').includes('方案卡')),
+      };
+    }""")
+    reqs = result['captured']
+    assert len(reqs) >= 4, len(reqs)
+    sess = reqs[0]['session_id']
+    assert sess
+    sys0 = reqs[0]['body']['messages'][0]['content']
+    tools0 = reqs[0]['body']['tools']
+    names = [t['function']['name'] for t in tools0]
+    for required in ('adjust_lora_weights', 'view_session_image', 'open_local_inpaint', 'generate_image', 'propose_recipe_variants', 'search_web'):
+        assert required in names, names
+    for req in reqs:
+        assert req['session_id'] == req['relay_session_id'] == req['session_affinity'] == req['thread_id'] == req['client_request_id'] == sess
+        assert req['body']['messages'][0]['content'] == sys0
+        assert req['body']['tools'] == tools0
+    assert result['blockedTool'], 'expected forbidden generate_image to be blocked on /plan turn'
+    print('PASS openai-completions frozen systemPrompt/tools across intent switches, session affinity headers, and beforeToolCall guard')
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for model in ('fixture', 'gpt-6.3-astra'):
             verify(browser.new_page(), model)
+        verify_completions_intent_switch(browser.new_page())
         browser.close()
