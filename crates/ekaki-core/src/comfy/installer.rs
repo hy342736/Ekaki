@@ -184,6 +184,7 @@ fn gpu_recommends_cu128(gpu_name: Option<&str>) -> bool {
 fn vram_tier_label(vram_mb: Option<u64>) -> String {
     match vram_mb.unwrap_or(0) {
         0 => "未检测到 NVIDIA 显存，推荐先安装便携包后按需选配轻量底模".into(),
+        n if n < 6_500 => format!("{:.1} GB 显存 · 首推 Anima 轻量套装（可开启低显存卸载）", n as f64 / 1024.0),
         n if n < 10_000 => format!("{:.1} GB 显存 · 推荐 Anima、NoobAI-XL；Krea 2 Turbo FP8 可自动卸载运行", n as f64 / 1024.0),
         n if n < 15_000 => format!("{:.1} GB 显存 · 推荐 Anima、NoobAI-XL 与 Krea 2 Turbo FP8（自动卸载）", n as f64 / 1024.0),
         n => format!("{:.1} GB 显存 · 全部套装均可流畅运行（含 Krea 2 Turbo FP8）", n as f64 / 1024.0),

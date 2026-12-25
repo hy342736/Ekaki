@@ -618,8 +618,8 @@ const STARTER_KITS: &[KitSpec] = &[
     KitSpec {
         id: "anima_starter",
         name: "Anima 二次元全能套装",
-        summary: "官方推荐轻量分体套装，兼顾自然语言与标签语法，8 GB 显存即可轻松跑图。",
-        min_vram_gb: 8,
+        summary: "官方推荐轻量 2B 分体套装，兼顾自然语言与标签语法，6 GB 显存即可顺畅跑图，4 GB 也可借由 ComfyUI 低显存卸载运行。",
+        min_vram_gb: 4,
         profile_id: "anima",
         files: ANIMA_KIT_FILES,
     },
