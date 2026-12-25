@@ -76,7 +76,7 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
   inpaintShotId: null,
   shotRetryNonces: {},
 
-  generateFromRecipe: async (recipe, title, messageId, sourceShotId, singleImage, refinement, signal) => {
+  generateFromRecipe: async (recipe, title, messageId, sourceShotId, singleImage, refinement, signal, proposalId) => {
     if (!isTauriRuntime()) {
       const error = '提交本地 ComfyUI 生图需在 Tauri 桌面端运行';
       get().showToast(error, 'warn');
@@ -196,6 +196,7 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
       id: shotId,
       sessionId,
       messageId,
+      proposalId,
       sourceShotId,
       round: state.shots.length + 1,
       title: title?.trim() || recipe.positive.slice(0, 24) || 'ComfyUI 生成',

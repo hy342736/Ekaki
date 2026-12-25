@@ -137,7 +137,14 @@ export function LoraLibraryView() {
     setExpanded((current) => current === filename ? null : current);
   }
 
-  if (showResources) return <CivitaiResourcesView onBack={() => setShowResources(false)} />;
+  if (showResources) return (
+    <CivitaiResourcesView
+      onBack={(refresh) => {
+        setShowResources(false);
+        if (refresh) setReloads((count) => count + 1);
+      }}
+    />
+  );
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-app">

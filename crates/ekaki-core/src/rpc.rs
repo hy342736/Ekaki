@@ -464,6 +464,22 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
                 model_id, version_id, file_id,
             )?)
         }
+        "get_civitai_token_status" => {
+            args!();
+            json(models::civitai::get_civitai_token_status()?)
+        }
+        "save_civitai_token" => {
+            args!(token: Option<String>);
+            json(models::civitai::save_civitai_token(token)?)
+        }
+        "download_civitai_resource" => {
+            args!(request: models::civitai::DownloadCivitaiRequest);
+            json(models::civitai::download_civitai_resource(ctx, request).await?)
+        }
+        "cancel_civitai_download" => {
+            args!();
+            json(models::civitai::cancel_civitai_download())
+        }
         "store_lora_reference" => {
             args!(png_bytes: Vec<u8>);
             json(models::lora_library::store_lora_reference(ctx, png_bytes).await?)

@@ -213,7 +213,7 @@ impl LoraInventory {
     }
 }
 
-fn purpose(text: &str) -> Option<Category> {
+pub(super) fn purpose(text: &str) -> Option<Category> {
     let text = text.to_ascii_lowercase();
     if text.contains("光影") || text.contains("lighting") {
         Some(Category::Lighting)
@@ -541,6 +541,64 @@ pub(crate) async fn list_comfy_loras(
         }
     }
     Ok(inventory)
+}
+
+pub(super) fn extract_safetensors_hints(path: &std::path::Path) -> Result<(String, String), String> {
+    let header = read_safetensors_metadata(path)?;
+    let metadata = header.metadata().as_ref();
+    let text = |key: &str| -> String {
+        metadata
+            .and_then(|meta| meta.get(key))
+            .map_or_else(String::new, |value| {
+                value.trim().chars().take(600).collect()
+            })
+    };
+    let mut trigger = text("modelspec.trigger_phrase");
+    if trigger.is_empty() {
+        if let Some(found) = metadata.and_then(training_trigger) {
+            trigger = found.chars().take(600).collect();
+        }
+    }
+    Ok((trigger, text("modelspec.description")))
+}
+
+pub(super) fn upsert_civitai_lora_profile(
+    app: &CoreContext,
+    endpoint: &str,
+    relative_filename: &str,
+    trigger_words: &str,
+    effect: &str,
+    model_notes: &str,
+    source_url: &str,
+) -> Result<LoraProfile, String> {
+    let endpoint = comfy::normalize_endpoint(endpoint);
+    let key = relative_filename.replace('\\', "/");
+    let mut saved = LoraProfile::default();
+    crate::settings::Settings::update(app, |settings| {
+        let entry = settings
+            .lora_profiles
+            .entry(endpoint)
+            .or_default()
+            .entry(key)
+            .or_default();
+        if entry.trigger_words.trim().is_empty() && !trigger_words.trim().is_empty() {
+            entry.trigger_words = trigger_words.trim().to_owned();
+        }
+        if entry.effect.trim().is_empty() && !effect.trim().is_empty() {
+            entry.effect = effect.trim().to_owned();
+        }
+        if entry.model_notes.trim().is_empty() && !model_notes.trim().is_empty() {
+            entry.model_notes = model_notes.trim().to_owned();
+        }
+        if entry.source.is_none() {
+            entry.source = Some(LoraSource::Civitai);
+        }
+        if entry.source_detail.trim().is_empty() && !source_url.trim().is_empty() {
+            entry.source_detail = source_url.trim().to_owned();
+        }
+        saved = entry.clone();
+    })?;
+    Ok(saved)
 }
 
 pub(crate) fn save_lora_profile(

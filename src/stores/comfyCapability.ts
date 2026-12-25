@@ -1249,6 +1249,7 @@ export function createComfyCapability({
       if (canAdjustWeights) {
         tools.push({ tool: adjustWeights, requiresApproval: false, scope: '调整输入框当前组合的权重。' });
       }
+      const hasCompositionRef = state.draftAttachments.some((item) => item.role === 'composition');
       return {
         tools: wantsProposal || noGeneration ? tools.filter(({ tool }) =>
           tool !== generateImage && tool !== generateCustomImage && tool !== revise && (intent === 'generate' || tool !== start)
@@ -1262,6 +1263,7 @@ export function createComfyCapability({
               (message.proposals?.length || message.shotIds?.length)).length, state.autoLoras),
           designing && state.autoLoras && skill('lora'),
           state.draftAttachments.length > 0 && skill('references'),
+          hasCompositionRef && '本轮包含「构图参考」图：请先逐项解析其机位高度、相对朝向、前景透视（如近大远小的腿足/手部）、画框裁切边界、躯干弯曲与四肢支撑几何，并将这些具体的英文空间/机位/姿势描写放在 positive 最开头。若目标画幅（如横屏 16:9）与参考图比例不同，只沿两侧延展同环境留白，严禁退化为平拍侧躺/全身远景。请在 rationale 或回复正文用一行简要写出你识别到的机位、景别与四肢姿势，便于用户核对。',
           reverseStyle && skill('reverse'),
           compiler && !wantsProposal
             ? '已配置提示词编译模型，给 generate_image 填完整画面描述。'

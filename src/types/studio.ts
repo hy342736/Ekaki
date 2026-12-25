@@ -332,6 +332,7 @@ export interface ShotItem {
   id: string;
   sessionId: string;
   messageId?: string;
+  proposalId?: string;
   sourceShotId?: string;
   promptId?: string;
   cancelRequested?: boolean;

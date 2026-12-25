@@ -183,6 +183,67 @@ export function openCivitaiResource(modelId: number, versionId: number, fileId?:
   return invoke('open_civitai_resource', { modelId, versionId, fileId });
 }
 
+export interface DownloadCivitaiRequest {
+  endpoint: string;
+  install_path: string;
+  kind: CivitaiResourceKind;
+  model_id: number;
+  version_id: number;
+  file_id: number;
+  file_name: string;
+  base_model: string;
+  model_name: string;
+  version_name: string;
+  description: string;
+  version_description: string;
+  trigger_words: string[];
+  tags: string[];
+  category?: LoraCategory;
+}
+
+export interface CivitaiDownloadProgressEvent {
+  file_id: number;
+  file_name: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+}
+
+export interface DownloadedCivitaiResource {
+  saved_path: string;
+  relative_filename: string;
+  target_dir: string;
+  category: LoraCategory | null;
+  profile_saved: boolean;
+  profile: LoraProfile | null;
+}
+
+export function getCivitaiTokenStatus(): Promise<boolean> {
+  return invoke('get_civitai_token_status');
+}
+
+export function saveCivitaiToken(token: string | null): Promise<boolean> {
+  return invoke('save_civitai_token', { token });
+}
+
+export function downloadCivitaiResource(request: DownloadCivitaiRequest): Promise<DownloadedCivitaiResource> {
+  return invoke('download_civitai_resource', { request });
+}
+
+export function cancelCivitaiDownload(): Promise<boolean> {
+  return invoke('cancel_civitai_download');
+}
+
+export function subscribeCivitaiDownloadProgress(
+  handler: (ev: CivitaiDownloadProgressEvent) => void,
+): () => void {
+  return subscribeDesktopEvents((event, payload) => {
+    if (event === 'civitai:download-progress') {
+      handler(payload as CivitaiDownloadProgressEvent);
+    }
+  });
+}
+
 export function storeLoraReference(pngBytes: number[]): Promise<string> {
   return invoke('store_lora_reference', { pngBytes });
 }

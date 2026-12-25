@@ -17,6 +17,18 @@ def verify(page):
       }]});
       __TAURI_INTERNALS__.invoke=async (cmd,args)=>{
         if(cmd==='open_civitai_resource') { downloads.push(args); return; }
+        if(cmd==='get_civitai_token_status') return false;
+        if(cmd==='download_civitai_resource') {
+          window.directDownloads=(window.directDownloads||[]).concat([args.request]);
+          return {
+            saved_path:'D:\\\\ComfyUI\\\\models\\\\loras\\\\anima\\\\角色\\\\fox.safetensors',
+            relative_filename:'anima/角色/fox.safetensors',
+            target_dir:'D:\\\\ComfyUI\\\\models\\\\loras\\\\anima\\\\角色',
+            category:'character',
+            profile_saved:true,
+            profile:{trigger_words:'fox_girl',effect:'Fox character',model_notes:'Anima · v1',aliases:'',source:'civitai',source_detail:'https://civitai.com/models/1?modelVersionId=101',recommended_weights:{},reference_shot_id:null}
+          };
+        }
         if(cmd!=='search_civitai_resources') return invoke(cmd,args);
         searchCalls.push(args);
         if(args.baseModel) return {items:[],next_cursor:null};
@@ -42,7 +54,12 @@ def verify(page):
     expect(button('复制触发词')).to_have_count(0)
     button('在浏览器下载所选文件').click()
     assert page.evaluate('downloads') == [dict(modelId=1,versionId=101,fileId=201)]
-    page.keyboard.press('Escape')
+    button('下载并整理到本机').click()
+    expect(page.get_by_text('anima/角色/fox.safetensors', exact=True)).to_be_visible()
+    expect(page.get_by_text('已自动填入 LoRA 触发词、简介、底模与来源链接。', exact=True)).to_be_visible()
+    assert page.evaluate('directDownloads.length===1 && directDownloads[0].file_id===201 && directDownloads[0].category==="character"')
+    button('关闭弹窗').click()
+    expect(page.get_by_role('dialog')).to_have_count(0)
     n = rows.count()
     query.fill('新搜索')
     button('加载更多').click()

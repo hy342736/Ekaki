@@ -1,9 +1,19 @@
+use crate::comfy;
+use crate::comfy::workflow::LoraCategory as Category;
 use crate::context::CoreContext;
-use crate::network::HttpClientFactory;
+use crate::network::{is_loopback, HttpClientFactory};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::StreamExt;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, LOCATION, USER_AGENT};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::time::Duration;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
 use url::Url;
 
 pub(super) async fn fetch_json(app: &CoreContext, url: Url) -> Result<Value, String> {
@@ -137,7 +147,7 @@ pub(crate) async fn read_civitai_preview(
     fetch_image(&app, url).await
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 pub(crate) enum ResourceKind {
     #[serde(rename = "LORA")]
     Lora,
@@ -538,4 +548,865 @@ pub(crate) fn open_civitai_resource(
             .map_err(|error| format!("无法打开系统默认浏览器：{error}"))?;
     }
     Ok(())
+}
+
+const CIVITAI_TOKEN_SERVICE: &str = "Ekaki Civitai";
+const CIVITAI_TOKEN_ACCOUNT: &str = "api_token";
+const MAX_CIVITAI_REDIRECTS: usize = 5;
+const MAX_CIVITAI_FILE_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+const CIVITAI_PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
+const TOKEN_REQUIRED_MSG: &str = "该资源需要 Civitai API Token 授权下载。请点击上方「Civitai Token」填写后重试，或点击「在浏览器下载所选文件」。";
+
+static ACTIVE_CIVITAI_DOWNLOAD: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+struct CivitaiDownloadGuard(Arc<AtomicBool>);
+
+impl CivitaiDownloadGuard {
+    fn acquire() -> Result<Self, String> {
+        let mut slot = ACTIVE_CIVITAI_DOWNLOAD
+            .lock()
+            .map_err(|_| "无法获取 Civitai 下载锁")?;
+        if slot.is_some() {
+            return Err("已有 Civitai 模型正在下载中，请稍候或先取消".into());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        *slot = Some(flag.clone());
+        Ok(Self(flag))
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for CivitaiDownloadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = ACTIVE_CIVITAI_DOWNLOAD.lock() {
+            if slot
+                .as_ref()
+                .is_some_and(|existing| Arc::ptr_eq(existing, &self.0))
+            {
+                *slot = None;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn civitai_token_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(CIVITAI_TOKEN_SERVICE, CIVITAI_TOKEN_ACCOUNT)
+        .map_err(|e| format!("无法访问 Windows 凭据管理器：{e}"))
+}
+
+fn read_civitai_token() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    return match civitai_token_entry()?.get_password() {
+        Ok(token) => {
+            let trimmed = token.trim().to_owned();
+            Ok((!trimmed.is_empty()).then_some(trimmed))
+        }
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format!("无法读取 Civitai Token：{e}")),
+    };
+    #[cfg(not(windows))]
+    Ok(None)
+}
+
+pub(crate) fn get_civitai_token_status() -> Result<bool, String> {
+    Ok(read_civitai_token()?.is_some())
+}
+
+pub(crate) fn save_civitai_token(token: Option<String>) -> Result<bool, String> {
+    let trimmed = token.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    #[cfg(windows)]
+    {
+        let entry = civitai_token_entry()?;
+        match trimmed {
+            Some(value) => {
+                entry
+                    .set_password(value)
+                    .map_err(|e| format!("无法保存 Civitai Token：{e}"))?;
+                Ok(true)
+            }
+            None => {
+                match entry.delete_credential() {
+                    Ok(()) | Err(keyring::Error::NoEntry) => Ok(false),
+                    Err(e) => Err(format!("无法清除 Civitai Token：{e}")),
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = trimmed;
+        Err("当前平台暂未接入系统凭据存储".into())
+    }
+}
+
+pub(crate) fn cancel_civitai_download() -> bool {
+    let Ok(slot) = ACTIVE_CIVITAI_DOWNLOAD.lock() else {
+        return false;
+    };
+    if let Some(flag) = slot.as_ref() {
+        flag.store(true, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DownloadCivitaiRequest {
+    pub endpoint: String,
+    pub install_path: String,
+    pub kind: ResourceKind,
+    pub model_id: u64,
+    pub version_id: u64,
+    pub file_id: u64,
+    pub file_name: String,
+    pub base_model: String,
+    #[serde(default)]
+    pub model_name: String,
+    #[serde(default)]
+    pub version_name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub version_description: String,
+    #[serde(default)]
+    pub trigger_words: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub category: Option<Category>,
+}
+
+#[derive(Clone, Serialize)]
+struct CivitaiDownloadProgressEvent {
+    file_id: u64,
+    file_name: String,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    percent: Option<u8>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DownloadedCivitaiResource {
+    pub saved_path: String,
+    pub relative_filename: String,
+    pub target_dir: String,
+    pub category: Option<Category>,
+    pub profile_saved: bool,
+    pub profile: Option<super::lora_library::LoraProfile>,
+}
+
+fn emit_civitai_progress(app: &CoreContext, event: &CivitaiDownloadProgressEvent) {
+    let _ = app
+        .events
+        .send(json!({ "event": "civitai:download-progress", "payload": event }).to_string());
+}
+
+fn is_civitai_token_host(url: &Url) -> bool {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    url.host_str()
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|host| host == "civitai.com" || host.ends_with(".civitai.com"))
+}
+
+fn is_allowed_civitai_download_url(url: &Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    #[cfg(test)]
+    if url.scheme() == "http" && is_loopback(url) {
+        return true;
+    }
+    url.scheme() == "https" && !is_loopback(url) && url.host().is_some()
+}
+
+pub(crate) fn infer_lora_category(tags: &[String], name: &str, description: &str) -> Category {
+    let lower_tags: Vec<String> = tags.iter().map(|t| t.trim().to_ascii_lowercase()).collect();
+    let has_exact_tag = |words: &[&str]| {
+        lower_tags
+            .iter()
+            .any(|tag| words.iter().any(|word| tag == word))
+    };
+    if has_exact_tag(&["lighting", "light", "光影", "打光", "逆光"]) {
+        return Category::Lighting;
+    }
+    if has_exact_tag(&["character", "characters", "角色", "人物", "outfit", "costume", "cosplay", "vtuber"]) {
+        return Category::Character;
+    }
+    if has_exact_tag(&["style", "artstyle", "art style", "styles", "画风", "风格"]) {
+        return Category::Style;
+    }
+
+    let combined = format!(
+        "{}\n{}\n{}",
+        lower_tags.join(" "),
+        name.to_ascii_lowercase(),
+        strip_html_to_text(description).to_ascii_lowercase()
+    );
+    if ["lighting", "backlight", "rim light", "光影", "逆光", "打光"]
+        .iter()
+        .any(|kw| combined.contains(kw))
+    {
+        Category::Lighting
+    } else if [
+        "character",
+        "角色",
+        "人物",
+        "cosplay",
+        "vtuber",
+        "outfit",
+        "costume",
+        "皮肤",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw))
+    {
+        Category::Character
+    } else if [
+        "style",
+        "artstyle",
+        "watercolor",
+        "lineart",
+        "sketch",
+        "2.5d",
+        "画风",
+        "风格",
+        "厚涂",
+        "水彩",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw))
+    {
+        Category::Style
+    } else {
+        Category::Other
+    }
+}
+
+fn normalize_dir_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn base_model_folder_name(base_model: &str) -> String {
+    let key = normalize_dir_key(base_model);
+    let mapped = match key.as_str() {
+        "krea2" | "krea2turbo" | "krea2raw" => "krea2",
+        "anima" => "anima",
+        "illustrious" | "illustriousxl" => "illustrious",
+        "noobai" | "noobaixl" => "noobai",
+        "sdxl10" | "sdxl" => "sdxl",
+        "pony" | "ponyxl" => "pony",
+        "flux1d" | "flux1s" | "flux" => "flux",
+        _ => "",
+    };
+    if !mapped.is_empty() {
+        return mapped.to_owned();
+    }
+    let cleaned: String = base_model
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "other".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn default_category_folder(category: Category) -> &'static str {
+    match category {
+        Category::Character => "角色",
+        Category::Style => "画风",
+        Category::Lighting => "光影",
+        Category::Other => "其他",
+    }
+}
+
+fn resolve_lora_subdir(loras_root: &Path, base_model: &str, category: Category) -> PathBuf {
+    let target_key = normalize_dir_key(base_model);
+    let existing_base = std::fs::read_dir(loras_root).ok().and_then(|entries| {
+        entries.flatten().find_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let dir_key = normalize_dir_key(&name);
+            (!target_key.is_empty() && (dir_key == target_key || target_key.starts_with(&dir_key) && dir_key.len() >= 4))
+                .then_some(path)
+        })
+    });
+    let base_dir = existing_base.unwrap_or_else(|| loras_root.join(base_model_folder_name(base_model)));
+
+    let existing_category = std::fs::read_dir(&base_dir).ok().and_then(|entries| {
+        entries.flatten().find_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
+            (super::lora_library::purpose(&name) == Some(category)).then_some(path)
+        })
+    });
+    existing_category.unwrap_or_else(|| base_dir.join(default_category_folder(category)))
+}
+
+fn sanitize_model_filename(raw: &str, version_id: u64) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        return format!("civitai_{version_id}.safetensors");
+    }
+    if Path::new(trimmed).extension().is_none() {
+        format!("{trimmed}.safetensors")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn strip_html_to_text(html: &str) -> String {
+    let mut text = html.to_owned();
+    for tag in ["</p>", "</h1>", "</h2>", "</h3>", "</h4>"] {
+        text = text.replace(tag, "\n\n");
+        text = text.replace(&tag.to_ascii_uppercase(), "\n\n");
+    }
+    for tag in ["<br>", "<br/>", "<br />", "</li>", "</div>"] {
+        text = text.replace(tag, "\n");
+        text = text.replace(&tag.to_ascii_uppercase(), "\n");
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = out
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ");
+    let mut lines = Vec::new();
+    let mut empty_run = 0usize;
+    for line in decoded.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            empty_run += 1;
+            if empty_run <= 1 && !lines.is_empty() {
+                lines.push(String::new());
+            }
+        } else {
+            empty_run = 0;
+            lines.push(trimmed.to_owned());
+        }
+    }
+    lines.join("\n").trim().chars().take(1200).collect()
+}
+
+async fn resolve_model_root(
+    endpoint: &str,
+    install_path: &str,
+    folders: &[&str],
+) -> Result<PathBuf, String> {
+    let normalized = comfy::normalize_endpoint(endpoint);
+    if let Ok(url) = Url::parse(&normalized) {
+        if is_loopback(&url) {
+            if let Ok(client) = HttpClientFactory::local(4) {
+                if let Ok(resp) = client
+                    .get(format!("{normalized}/internal/folder_paths"))
+                    .send()
+                    .await
+                {
+                    if resp.status().is_success() {
+                        if let Ok(dirs) = resp.json::<HashMap<String, Vec<PathBuf>>>().await {
+                            for key in folders {
+                                if let Some(paths) = dirs.get(*key) {
+                                    if let Some(found) = paths
+                                        .iter()
+                                        .find(|p| p.is_dir())
+                                        .or_else(|| paths.first())
+                                    {
+                                        return Ok(found.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let trimmed = install_path.trim();
+    if !trimmed.is_empty() {
+        let install = Path::new(trimmed);
+        let root = if install.is_dir() {
+            install
+        } else {
+            install.parent().unwrap_or(install)
+        };
+        for models_dir in [root.join("ComfyUI").join("models"), root.join("models")] {
+            for key in folders {
+                let candidate = models_dir.join(key);
+                if candidate.is_dir() {
+                    return Ok(candidate);
+                }
+            }
+            if models_dir.is_dir() {
+                return Ok(models_dir.join(folders[0]));
+            }
+        }
+    }
+
+    Err("未找到本机 ComfyUI 模型目录。请先连接本地 ComfyUI 或在「设置 → ComfyUI」中配置安装路径。".into())
+}
+
+pub(crate) async fn download_civitai_resource(
+    app: CoreContext,
+    request: DownloadCivitaiRequest,
+) -> Result<DownloadedCivitaiResource, String> {
+    let folders: &[&str] = match request.kind {
+        ResourceKind::Lora => &["loras"],
+        ResourceKind::Checkpoint => &["checkpoints", "diffusion_models"],
+    };
+    let model_root = resolve_model_root(&request.endpoint, &request.install_path, folders).await?;
+    let token = read_civitai_token()?;
+    let download_url = Url::parse(&format!(
+        "https://civitai.com/api/download/models/{}?type=Model&fileId={}",
+        request.version_id, request.file_id
+    ))
+    .map_err(|e| e.to_string())?;
+    download_civitai_resource_from(&app, &request, download_url, &model_root, token.as_deref()).await
+}
+
+async fn download_civitai_resource_from(
+    app: &CoreContext,
+    request: &DownloadCivitaiRequest,
+    initial_url: Url,
+    model_root: &Path,
+    token: Option<&str>,
+) -> Result<DownloadedCivitaiResource, String> {
+    if !is_allowed_civitai_download_url(&initial_url) {
+        return Err("拒绝从不受信任的下载地址获取模型文件".into());
+    }
+    let guard = CivitaiDownloadGuard::acquire()?;
+
+    let category = match request.kind {
+        ResourceKind::Lora => Some(request.category.unwrap_or_else(|| {
+            infer_lora_category(&request.tags, &request.model_name, &request.description)
+        })),
+        ResourceKind::Checkpoint => None,
+    };
+    let target_dir = match category {
+        Some(cat) => resolve_lora_subdir(model_root, &request.base_model, cat),
+        None => model_root.to_path_buf(),
+    };
+    tokio::fs::create_dir_all(&target_dir)
+        .await
+        .map_err(|e| format!("创建模型目录失败：{e}"))?;
+
+    let safe_name = sanitize_model_filename(&request.file_name, request.version_id);
+    let dest_path = target_dir.join(&safe_name);
+    let part_path = target_dir.join(format!("{safe_name}.part"));
+
+    let mut current_url = initial_url;
+    let response = {
+        let mut hops = 0usize;
+        loop {
+            if guard.is_cancelled() {
+                return Err("已取消下载".into());
+            }
+            let client = HttpClientFactory::from_settings(app, &current_url)?;
+            let mut req = client
+                .get(current_url.clone())
+                .header(USER_AGENT, "Ekaki/0.1.1");
+            let send_auth = is_civitai_token_host(&current_url)
+                || (cfg!(test) && hops == 0 && is_loopback(&current_url));
+            if send_auth {
+                if let Some(tok) = token {
+                    req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
+                }
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|_| "下载失败，请检查网络或「设置 → 网络」代理配置".to_owned())?;
+
+            let status = resp.status();
+            if matches!(
+                status,
+                StatusCode::MOVED_PERMANENTLY
+                    | StatusCode::FOUND
+                    | StatusCode::SEE_OTHER
+                    | StatusCode::TEMPORARY_REDIRECT
+                    | StatusCode::PERMANENT_REDIRECT
+            ) {
+                if hops >= MAX_CIVITAI_REDIRECTS {
+                    return Err("下载跳转次数过多".into());
+                }
+                let loc = resp
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| "下载跳转缺少目标地址".to_owned())?;
+                let lower_loc = loc.to_ascii_lowercase();
+                if lower_loc.contains("/login") || lower_loc.contains("/sign-in") {
+                    return Err(TOKEN_REQUIRED_MSG.into());
+                }
+                let next_url = current_url
+                    .join(loc)
+                    .map_err(|_| "下载跳转地址无效".to_owned())?;
+                if !is_allowed_civitai_download_url(&next_url) {
+                    return Err("拒绝跳转到不受信任的下载地址".into());
+                }
+                current_url = next_url;
+                hops += 1;
+                continue;
+            }
+            if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                return Err(TOKEN_REQUIRED_MSG.into());
+            }
+            if !status.is_success() {
+                return Err(format!("下载失败（HTTP {}）", status.as_u16()));
+            }
+            let content_type = resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if content_type.contains("text/html") {
+                return Err(TOKEN_REQUIRED_MSG.into());
+            }
+            break resp;
+        }
+    };
+
+    let total_bytes = response.content_length();
+    if total_bytes.is_some_and(|n| n > MAX_CIVITAI_FILE_BYTES) {
+        return Err("模型文件体积超出安全限制".into());
+    }
+
+    let mut file = tokio::fs::File::create(&part_path)
+        .await
+        .map_err(|e| format!("无法创建临时下载文件：{e}"))?;
+    let mut stream = response.bytes_stream();
+    let mut downloaded = 0u64;
+    let mut last_emit = Instant::now();
+    let mut last_percent: Option<u8> = None;
+
+    let download_result: Result<(), String> = async {
+        while let Some(item) = stream.next().await {
+            if guard.is_cancelled() {
+                return Err("已取消下载".into());
+            }
+            let chunk = item.map_err(|_| "下载连接中断，请检查网络后重试".to_owned())?;
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > MAX_CIVITAI_FILE_BYTES {
+                return Err("模型文件体积超出安全限制".into());
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("写入模型文件失败：{e}"))?;
+            let percent = total_bytes
+                .filter(|&total| total > 0)
+                .map(|total| ((downloaded.saturating_mul(100)) / total).min(100) as u8);
+            let jumped = percent.is_some_and(|p| last_percent.is_none_or(|prev| p > prev));
+            if jumped || last_emit.elapsed() >= CIVITAI_PROGRESS_INTERVAL {
+                emit_civitai_progress(
+                    app,
+                    &CivitaiDownloadProgressEvent {
+                        file_id: request.file_id,
+                        file_name: safe_name.clone(),
+                        downloaded_bytes: downloaded,
+                        total_bytes,
+                        percent,
+                    },
+                );
+                last_emit = Instant::now();
+                last_percent = percent;
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("刷新模型文件失败：{e}"))?;
+        Ok(())
+    }
+    .await;
+
+    drop(file);
+    if let Err(err) = download_result {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(err);
+    }
+
+    let is_safetensors = dest_path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"));
+    let (file_trigger, file_effect) = if is_safetensors {
+        match super::lora_library::extract_safetensors_hints(&part_path) {
+            Ok(hints) => hints,
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(format!("下载的文件不是有效的 SafeTensors 模型：{err}"));
+            }
+        }
+    } else {
+        (String::new(), String::new())
+    };
+
+    if dest_path.exists() {
+        tokio::fs::remove_file(&dest_path)
+            .await
+            .map_err(|e| format!("无法覆盖旧文件：{e}"))?;
+    }
+    tokio::fs::rename(&part_path, &dest_path)
+        .await
+        .map_err(|e| format!("无法移动模型文件到目标目录：{e}"))?;
+
+    emit_civitai_progress(
+        app,
+        &CivitaiDownloadProgressEvent {
+            file_id: request.file_id,
+            file_name: safe_name.clone(),
+            downloaded_bytes: downloaded,
+            total_bytes: total_bytes.or(Some(downloaded)),
+            percent: Some(100),
+        },
+    );
+
+    let relative_filename = dest_path
+        .strip_prefix(model_root)
+        .unwrap_or(&dest_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let (profile_saved, profile) = if matches!(request.kind, ResourceKind::Lora) {
+        let trigger_words = if !request.trigger_words.is_empty() {
+            request.trigger_words.join(", ")
+        } else {
+            file_trigger
+        };
+        let clean_effect = {
+            let ver = strip_html_to_text(&request.version_description);
+            let desc = strip_html_to_text(&request.description);
+            if !desc.is_empty() {
+                desc
+            } else if !ver.is_empty() {
+                ver
+            } else {
+                file_effect
+            }
+        };
+        let model_notes = if request.version_name.trim().is_empty() {
+            request.base_model.trim().to_owned()
+        } else {
+            format!("{} · {}", request.base_model.trim(), request.version_name.trim())
+        };
+        let source_url = version_page(request.model_id, request.version_id);
+        match super::lora_library::upsert_civitai_lora_profile(
+            app,
+            &request.endpoint,
+            &relative_filename,
+            &trigger_words,
+            &clean_effect,
+            &model_notes,
+            &source_url,
+        ) {
+            Ok(saved) => (true, Some(saved)),
+            Err(_) => (false, None),
+        }
+    } else {
+        (false, None)
+    };
+
+    Ok(DownloadedCivitaiResource {
+        saved_path: dest_path.to_string_lossy().into_owned(),
+        relative_filename,
+        target_dir: target_dir.to_string_lossy().into_owned(),
+        category,
+        profile_saved,
+        profile,
+    })
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    fn minimal_safetensors_bytes() -> Vec<u8> {
+        let header = serde_json::json!({
+            "__metadata__": {
+                "modelspec.trigger_phrase": "meta_trigger",
+                "modelspec.description": "meta desc"
+            },
+            "w": {
+                "dtype": "F16",
+                "shape": [1],
+                "data_offsets": [0, 2]
+            }
+        })
+        .to_string();
+        let header_bytes = header.as_bytes();
+        let mut out = Vec::with_capacity(8 + header_bytes.len() + 2);
+        out.extend_from_slice(&(header_bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(header_bytes);
+        out.extend_from_slice(&[0u8, 0u8]);
+        out
+    }
+
+    #[test]
+    fn infers_lora_category_from_tags_and_title() {
+        assert!(matches!(
+            infer_lora_category(&["character".into(), "anime".into()], "Aria", "style notes"),
+            Category::Character
+        ));
+        assert!(matches!(
+            infer_lora_category(&["style".into()], "Soft Wash", "watercolor"),
+            Category::Style
+        ));
+        assert!(matches!(
+            infer_lora_category(&["lighting".into()], "Rim Glow", ""),
+            Category::Lighting
+        ));
+        assert!(matches!(
+            infer_lora_category(&[], "Misc Helper", ""),
+            Category::Other
+        ));
+    }
+
+    #[test]
+    fn reuses_existing_user_base_and_category_subdirs_or_creates_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let krea = root.path().join("krea2");
+        let existing_style = krea.join("二次元画风");
+        std::fs::create_dir_all(&existing_style).unwrap();
+
+        assert_eq!(
+            resolve_lora_subdir(root.path(), "Krea 2", Category::Style),
+            existing_style
+        );
+        assert_eq!(
+            resolve_lora_subdir(root.path(), "Krea 2", Category::Character),
+            krea.join("角色")
+        );
+        assert_eq!(
+            resolve_lora_subdir(root.path(), "Anima", Category::Lighting),
+            root.path().join("anima").join("光影")
+        );
+    }
+
+    #[test]
+    fn strips_html_author_notes_cleanly() {
+        let html = "<p>Hello &amp; <b>World</b><br/>Line 2</p><p>Line 3</p>";
+        assert_eq!(strip_html_to_text(html), "Hello & World\nLine 2\n\nLine 3");
+    }
+
+    #[tokio::test]
+    async fn download_civitai_resource_follows_redirect_without_leaking_token_validates_safetensors_and_autofills_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let app = CoreContext::new(
+            root.path().join("data"),
+            root.path().join("config"),
+            root.path().join("logs"),
+        );
+        let loras_root = root.path().join("loras");
+        std::fs::create_dir_all(loras_root.join("krea2").join("角色")).unwrap();
+        let model_bytes = minimal_safetensors_bytes();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen_auth = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let seen_auth_task = seen_auth.clone();
+        let server_bytes = model_bytes.clone();
+        let server = tokio::spawn(async move {
+            let responses = vec![
+                ("HTTP/1.1 302 Found\r\nLocation: /cdn/angels.safetensors".to_owned(), Vec::new()),
+                ("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream".to_owned(), server_bytes),
+                ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8".to_owned(), b"<html>Login</html>".to_vec()),
+            ];
+            for (head, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                seen_auth_task.lock().unwrap().push(req.contains("authorization: bearer test-secret"));
+                let header = format!("{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                socket.write_all(header.as_bytes()).await.unwrap();
+                socket.write_all(&body).await.unwrap();
+            }
+        });
+
+        let request = DownloadCivitaiRequest {
+            endpoint: "http://127.0.0.1:8188".into(),
+            install_path: String::new(),
+            kind: ResourceKind::Lora,
+            model_id: 123,
+            version_id: 456,
+            file_id: 789,
+            file_name: "Angels.safetensors".into(),
+            base_model: "Krea 2".into(),
+            model_name: "Angels Trio".into(),
+            version_name: "v1".into(),
+            description: "<p>Three character pack</p>".into(),
+            version_description: String::new(),
+            trigger_words: vec!["aria".into(), "sunna".into()],
+            tags: vec!["character".into()],
+            category: None,
+        };
+        let url = Url::parse(&format!("http://{addr}/api/download/models/456?fileId=789")).unwrap();
+        let done = download_civitai_resource_from(&app, &request, url.clone(), &loras_root, Some("test-secret"))
+            .await
+            .unwrap();
+        assert_eq!(done.relative_filename, "krea2/角色/Angels.safetensors");
+        assert!(done.profile_saved);
+        let profile = serde_json::to_value(done.profile.unwrap()).unwrap();
+        assert_eq!(profile["trigger_words"], "aria, sunna");
+        assert_eq!(profile["effect"], "Three character pack");
+        assert_eq!(profile["source"], "civitai");
+        assert_eq!(profile["source_detail"], "https://civitai.com/models/123?modelVersionId=456");
+        assert_eq!(*seen_auth.lock().unwrap(), vec![true, false]);
+
+        let err = download_civitai_resource_from(&app, &request, url, &loras_root, None)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("Civitai API Token"));
+        assert!(!loras_root.join("krea2").join("角色").join("Angels.safetensors.part").exists());
+
+        server.await.unwrap();
+    }
 }

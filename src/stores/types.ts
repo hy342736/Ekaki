@@ -179,6 +179,7 @@ export interface GallerySlice {
     singleImage?: boolean,
     refinement?: import('@/lib/tauri-ipc').RefinementOperation,
     signal?: AbortSignal,
+    proposalId?: string,
   ) => Promise<GenerationResult>;
   interruptGeneration: (shotId: string) => Promise<void>;
   recoverQueuedComfyJobs: () => Promise<void>;

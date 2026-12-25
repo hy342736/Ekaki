@@ -31,6 +31,7 @@ import type {
   ChatMessage,
   ProjectPinnedContext,
   RecipeData,
+  RecipeProposalVariant,
   ReferenceAttachment,
   ShotItem,
   StudioSession,
@@ -134,6 +135,20 @@ function switchComposerDraft(state: StudioState, sessionId: string, defaults: Se
     inheritedCardIds: draft?.inheritedCardIds ?? [],
     inactiveComposerDrafts,
   };
+}
+
+const inFlightProposalKeys = new Set<string>();
+
+export function isProposalVariantGenerated(
+  shots: ShotItem[],
+  messageId: string,
+  variant: Pick<RecipeProposalVariant, 'id' | 'title'>,
+): boolean {
+  return shots.some(
+    (shot) =>
+      shot.messageId === messageId &&
+      (shot.proposalId === variant.id || (!shot.proposalId && shot.title === variant.title)),
+  );
 }
 
 function releaseSessionImages(state: ChatSlice, ids: Set<string>) {
@@ -830,6 +845,9 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
           messageId,
           undefined,
           true,
+          undefined,
+          undefined,
+          variant.id,
         );
         if ('promptId' in queued) {
           get().showToast(`已提交提案「${variant.title}」`, 'keep');
@@ -887,13 +905,13 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
       };
 
       signal?.throwIfAborted();
-      const queued = await get().generateFromRecipe(recipe, variant.title, messageId, undefined, true);
+      const queued = await get().generateFromRecipe(recipe, variant.title, messageId, undefined, true, undefined, undefined, variant.id);
       if ('error' in queued) return queued;
       for (let i = 1; i < (variant.batchCount ?? 1); i++) {
         signal?.throwIfAborted();
         const result = await get().generateFromRecipe({
           ...recipe, id: `rec_${crypto.randomUUID()}`, seed: randomSeed(),
-        }, variant.title, messageId, undefined, true);
+        }, variant.title, messageId, undefined, true, undefined, undefined, variant.id);
         if ('error' in result) throw new Error(`已提交 ${i} 张，后续提交失败：${result.error}`);
       }
       get().showToast(`已提交提案「${variant.title}」`, 'keep');
@@ -906,13 +924,30 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
   },
 
   runAllProposalVariants: async (messageId, variants) => {
-    let submitted = 0;
-    for (const variant of variants) {
-      const result = await get().runProposalVariant(messageId, variant);
-      if ('error' in result) break;
-      submitted += 1;
+    const pending = variants.filter((variant) => {
+      const key = `${messageId}:${variant.id}`;
+      return !inFlightProposalKeys.has(key) && !isProposalVariantGenerated(get().shots, messageId, variant);
+    });
+    const skipped = variants.length - pending.length;
+    if (pending.length === 0) {
+      get().showToast('这组方案均已生成，无需重复试跑', 'info');
+      return;
     }
-    if (submitted > 1) {
+    let submitted = 0;
+    for (const variant of pending) {
+      const key = `${messageId}:${variant.id}`;
+      inFlightProposalKeys.add(key);
+      try {
+        const result = await get().runProposalVariant(messageId, variant);
+        if ('error' in result) break;
+        submitted += 1;
+      } finally {
+        inFlightProposalKeys.delete(key);
+      }
+    }
+    if (skipped > 0 && submitted > 0) {
+      get().showToast(`已提交其余 ${submitted} 版方案（已跳过 ${skipped} 版已生成方案）`, 'keep');
+    } else if (submitted > 1) {
       get().showToast(`已将 ${submitted} 版方案全部提交队列，生成完成后可点大图「对比」并排查看`, 'keep');
     }
   },

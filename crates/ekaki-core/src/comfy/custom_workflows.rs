@@ -124,8 +124,8 @@ pub(super) fn upstream<'a>(
             } else {
                 pending.extend(inputs.iter().filter_map(|(input, value)| {
                     if condition_branch
-                        && class.starts_with("CLIPTextEncode")
-                        && !is_text_input(input)
+                        && ((class.starts_with("CLIPTextEncode") && !is_text_input(input))
+                            || is_protected_input(class, input.as_str()))
                     {
                         return None;
                     }
@@ -147,6 +147,25 @@ fn link(value: &Value) -> Option<(&str, u64)> {
 
 fn is_text_input(input: &str) -> bool {
     input == "text" || input.starts_with("text_")
+}
+
+fn is_protected_input(class: &str, input: &str) -> bool {
+    matches!(
+        input,
+        "ckpt_name"
+            | "unet_name"
+            | "clip_name"
+            | "clip_name1"
+            | "clip_name2"
+            | "vae_name"
+            | "lora_name"
+            | "control_net_name"
+            | "lllite_name"
+            | "model_name"
+            | "upscale_model"
+            | "filename_prefix"
+            | "delimiter"
+    ) || (class == "JoinStringMulti" && matches!(input, "inputcount" | "return_list"))
 }
 
 fn parse_api_workflow(raw: &str) -> Result<Graph, String> {
@@ -197,6 +216,20 @@ fn candidate(node_id: &str, node: &Value, input: &str) -> Candidate {
 }
 
 fn describe_outputs(graph: &Graph) -> Vec<WorkflowOutput> {
+    let protected_nodes: HashSet<&str> = graph
+        .values()
+        .filter_map(|node| {
+            let class = node["class_type"].as_str()?;
+            let inputs = node["inputs"].as_object()?;
+            Some((class, inputs))
+        })
+        .flat_map(|(class, inputs)| {
+            inputs
+                .iter()
+                .filter(move |(input, _)| is_protected_input(class, input.as_str()))
+                .filter_map(|(_, value)| link(value).map(|(source, _)| source))
+        })
+        .collect();
     graph
         .iter()
         .filter(|(_, node)| {
@@ -259,6 +292,9 @@ fn describe_outputs(graph: &Graph) -> Vec<WorkflowOutput> {
                             add(field, node_id, node, role);
                             if let Some(connection) = link(source) {
                                 for (text_id, text_node) in upstream(graph, connection, true) {
+                                    if protected_nodes.contains(text_id) {
+                                        continue;
+                                    }
                                     let text_class = text_node["class_type"].as_str().unwrap();
                                     for input in text_node["inputs"].as_object().unwrap().keys() {
                                         if (text_class.starts_with("CLIPTextEncode")
@@ -1758,6 +1794,205 @@ mod tests {
         assert_eq!(explicit["character"], "Raiden Ei");
         assert_eq!(explicit["style"], "morning light");
         assert_eq!(explicit["negative"], "watermark");
+    }
+
+    #[test]
+    fn fresh_prompt_preserves_separators_paths_loras_and_unselected_outputs() {
+        let mut graph = anima();
+        graph.insert(
+            "351".into(),
+            json!({"class_type":"CR Prompt Text", "_meta":{"title":"简单描述提示词"}, "inputs":{"prompt":"old scene"}}),
+        );
+        graph.insert(
+            "352".into(),
+            json!({"class_type":"CR Prompt Text", "_meta":{"title":"质量词"}, "inputs":{"prompt":"masterpiece"}}),
+        );
+        graph.insert(
+            "sep".into(),
+            json!({"class_type":"PrimitiveString", "inputs":{"value":", "}}),
+        );
+        graph.insert(
+            "sep2".into(),
+            json!({"class_type":"CR Prompt Text", "inputs":{"prompt":" | "}}),
+        );
+        graph.insert(
+            "count".into(),
+            json!({"class_type":"PrimitiveString", "inputs":{"value":"3"}}),
+        );
+        graph.insert(
+            "model_path".into(),
+            json!({"class_type":"PrimitiveString", "inputs":{"value":"custom/anima.safetensors"}}),
+        );
+        graph.insert(
+            "prefix".into(),
+            json!({"class_type":"PrimitiveString", "inputs":{"value":"keep/prefix"}}),
+        );
+        graph.insert(
+            "neg".into(),
+            json!({"class_type":"CR Prompt Text", "inputs":{"prompt":"old negative"}}),
+        );
+        graph.insert(
+            "lora".into(),
+            json!({"class_type":"LoraLoaderModelOnly", "inputs":{"model":["1",0],"lora_name":"style.safetensors","strength_model":0.7}}),
+        );
+        graph.insert(
+            "355".into(),
+            json!({"class_type":"JoinStringMulti", "inputs":{
+                "inputcount":["count",0],
+                "delimiter":["sep",0],
+                "string_1":["351",0],
+                "string_2":["352",0],
+                "string_3":["model_path",0]
+            }}),
+        );
+        graph.insert(
+            "356".into(),
+            json!({"class_type":"StringConcatenate", "inputs":{
+                "string_a":["355",0],
+                "string_b":"tail",
+                "delimiter":["sep2",0]
+            }}),
+        );
+        graph.get_mut("1").unwrap()["inputs"]["unet_name"] = json!(["model_path", 0]);
+        graph.get_mut("7").unwrap()["inputs"]["model"] = json!(["lora", 0]);
+        graph.get_mut("4").unwrap()["inputs"]["text"] = json!(["356", 0]);
+        graph.get_mut("5").unwrap()["inputs"]["text"] = json!(["neg", 0]);
+        graph.insert(
+            "other_pos".into(),
+            json!({"class_type":"CLIPTextEncode", "inputs":{"text":"unselected branch","clip":["2",0]}}),
+        );
+        let mut other_sampler = graph["7"].clone();
+        other_sampler["inputs"]["positive"] = json!(["other_pos", 0]);
+        graph.insert("other_sampler".into(), other_sampler);
+        let mut other_decode = graph["8"].clone();
+        other_decode["inputs"]["samples"] = json!(["other_sampler", 0]);
+        graph.insert("other_decode".into(), other_decode);
+        let mut other_save = graph["9"].clone();
+        other_save["inputs"]["images"] = json!(["other_decode", 0]);
+        other_save["inputs"]["filename_prefix"] = json!("other/shot");
+        graph.insert("other_save".into(), other_save);
+        let mut protected_save = graph["9"].clone();
+        protected_save["inputs"]["filename_prefix"] = json!(["prefix", 0]);
+        graph.insert("protected_save".into(), protected_save);
+
+        let outputs = describe_outputs(&graph);
+        let selected = outputs.iter().find(|output| output.node_id == "9").unwrap();
+        let positive_ids: HashSet<&str> = selected.fields[&Field::Positive]
+            .iter()
+            .map(|candidate| candidate.binding.node_id.as_str())
+            .collect();
+        let negative_ids: HashSet<&str> = selected.fields[&Field::Negative]
+            .iter()
+            .map(|candidate| candidate.binding.node_id.as_str())
+            .collect();
+        assert_eq!(positive_ids, HashSet::from(["351", "352"]));
+        assert_eq!(negative_ids, HashSet::from(["neg"]));
+
+        let mut bad_bindings = Bindings::new();
+        bad_bindings.insert(
+            Field::Positive,
+            Binding {
+                node_id: "sep".into(),
+                input: "value".into(),
+                class_type: "PrimitiveString".into(),
+            },
+        );
+        assert!(validate_bindings(&graph, "9", &bad_bindings)
+            .err()
+            .unwrap()
+            .contains("#sep"));
+
+        let mut bindings = default_bindings(&graph);
+        bindings.insert(
+            Field::Positive,
+            Binding {
+                node_id: "351".into(),
+                input: "prompt".into(),
+                class_type: "CR Prompt Text".into(),
+            },
+        );
+        bindings.insert(
+            Field::Negative,
+            Binding {
+                node_id: "neg".into(),
+                input: "prompt".into(),
+                class_type: "CR Prompt Text".into(),
+            },
+        );
+        bindings.insert(
+            Field::Steps,
+            Binding {
+                node_id: "7".into(),
+                input: "steps".into(),
+                class_type: "KSampler".into(),
+            },
+        );
+        bindings.insert(
+            Field::Seed,
+            Binding {
+                node_id: "7".into(),
+                input: "seed".into(),
+                class_type: "KSampler".into(),
+            },
+        );
+        bindings.insert(
+            Field::Cfg,
+            Binding {
+                node_id: "7".into(),
+                input: "cfg".into(),
+                class_type: "KSampler".into(),
+            },
+        );
+        let stored = || StoredWorkflow {
+            summary: SavedWorkflow {
+                template: None,
+                id: "test".into(),
+                name: "test".into(),
+                output_id: "9".into(),
+                bindings: bindings.clone(),
+            },
+            graph: graph.clone(),
+            canvas: None,
+            source_canvas: None,
+        };
+
+        let replay = prepare(stored(), BTreeMap::from([(Field::Steps, json!(12))])).unwrap();
+        assert_eq!(
+            parse_workflow_json(replay["workflowJson"].as_str().unwrap()).unwrap(),
+            graph
+        );
+
+        let recipe = prepare(
+            stored(),
+            BTreeMap::from([(Field::Positive, json!("new chat scene"))]),
+        )
+        .unwrap();
+        let cleared = parse_workflow_json(recipe["workflowJson"].as_str().unwrap()).unwrap();
+        assert_eq!(cleared["prefix"]["inputs"]["value"], "keep/prefix");
+        let snapshot: WorkflowSnapshot =
+            serde_json::from_value(recipe["customWorkflow"].clone()).unwrap();
+        let request: Txt2ImgRequest = serde_json::from_value(json!({
+            "endpoint":"http://127.0.0.1:8188","shot_id":"test","project_slug":"test","checkpoint":"anima","positive":"new chat scene","character_prompt":recipe["character"],"style_prompt":recipe["style"],"negative":"","width":512,"height":512,"steps":8,"cfg":1,"sampler":"euler","scheduler":"simple","seed":1,"workflow_json":recipe["workflowJson"]
+        })).unwrap();
+        let (rebuilt, _) = build_snapshot(&request, &snapshot).unwrap();
+        assert_eq!(rebuilt["351"]["inputs"]["prompt"], "new chat scene");
+        assert_eq!(rebuilt["352"]["inputs"]["prompt"], "");
+        assert_eq!(rebuilt["neg"]["inputs"]["prompt"], "");
+        assert_eq!(rebuilt["sep"]["inputs"]["value"], ", ");
+        assert_eq!(rebuilt["sep2"]["inputs"]["prompt"], " | ");
+        assert_eq!(rebuilt["count"]["inputs"]["value"], "3");
+        assert_eq!(
+            rebuilt["model_path"]["inputs"]["value"],
+            "custom/anima.safetensors"
+        );
+        assert_eq!(rebuilt["prefix"]["inputs"]["value"], "keep/prefix");
+        assert_eq!(
+            rebuilt["protected_save"]["inputs"]["filename_prefix"],
+            json!(["prefix", 0])
+        );
+        assert_eq!(rebuilt["other_pos"]["inputs"]["text"], "unselected branch");
+        assert_eq!(rebuilt["lora"]["inputs"]["lora_name"], "style.safetensors");
+        assert_eq!(rebuilt["lora"]["inputs"]["strength_model"], 0.7);
     }
 
     #[test]

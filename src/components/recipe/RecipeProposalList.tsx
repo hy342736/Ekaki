@@ -12,6 +12,8 @@ import type { LoraCategory, LoraSelection, PipelineMode, PortableCard, RecipePro
 
 interface RecipeProposalListProps {
   proposals: RecipeProposalVariant[];
+  generatedVariantIds?: ReadonlySet<string>;
+  generatingVariantIds?: ReadonlySet<string>;
   disabled?: boolean;
   workflowId: string;
   onRunOne: (variant: RecipeProposalVariant) => void;
@@ -194,6 +196,8 @@ function NumberField({ label, value, error, inputMode = 'numeric', placeholder, 
 
 export function RecipeProposalList({
   proposals,
+  generatedVariantIds,
+  generatingVariantIds,
   disabled = false,
   workflowId,
   onRunOne,
@@ -250,10 +254,16 @@ export function RecipeProposalList({
     const result = resolveVariant(source, draft);
     return { source, draft, ...result, cardVariant: result.variant, variant: stale ? null : result.variant, stale };
   });
-  const runnable = resolved.flatMap((entry) => (entry.variant ? [entry.variant] : []));
-  const allValid = runnable.length === proposals.length;
+  const pendingEntries = resolved.filter((entry) => !generatedVariantIds?.has(entry.source.id));
+  const pendingRunnable = pendingEntries.flatMap((entry) => (entry.variant ? [entry.variant] : []));
+  const pendingAllValid = pendingEntries.length > 0 && pendingRunnable.length === pendingEntries.length;
   const multiple = proposals.length > 1;
   const title = multiple ? '多版创作提案' : '创作方案';
+  const runAllLabel = pendingEntries.length === 0
+    ? '已全部试跑'
+    : pendingEntries.length < proposals.length
+      ? `试跑其余 ${pendingEntries.length} 版`
+      : '全部试跑对比';
 
   return (
     <section
@@ -271,17 +281,19 @@ export function RecipeProposalList({
         {multiple && <Button
           variant="soft"
           size="sm"
-          disabled={disabled || !allValid}
+          disabled={disabled || !pendingAllValid}
           onClick={() => {
-            if (allValid) onRunAll(runnable);
+            if (pendingAllValid) onRunAll(pendingRunnable);
           }}
         >
-          全部试跑对比
+          {runAllLabel}
         </Button>}
       </div>
 
       <ul className="divide-y divide-border-subtle/70 border-t border-border-subtle/80">
         {resolved.map(({ source, draft, variant, cardVariant, errors, stale }) => {
+          const isGenerated = Boolean(generatedVariantIds?.has(source.id));
+          const isGenerating = Boolean(generatingVariantIds?.has(source.id));
           const isExpanded = Boolean(expandedIds[source.id]);
           const panelId = `${baseId}-${source.id}`;
           const supportsNegative = source.supportsNegative !== false && canEditField(source, 'negative');
@@ -299,9 +311,20 @@ export function RecipeProposalList({
             <li key={source.id} className="py-3">
               <div className="flex flex-col gap-2.5 @min-[560px]:flex-row @min-[560px]:items-start @min-[560px]:justify-between">
                 <div className="min-w-0">
-                  <h4 className="font-serif text-[15px] font-semibold leading-snug text-ink">
-                    {source.title}
-                  </h4>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="font-serif text-[15px] font-semibold leading-snug text-ink">
+                      {source.title}
+                    </h4>
+                    {isGenerating ? (
+                      <span className="rounded-chip bg-primary-soft px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary-text">
+                        生成中
+                      </span>
+                    ) : isGenerated ? (
+                      <span className="rounded-chip bg-keep-soft px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-keep-text">
+                        已生成
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="mt-1 text-[12.5px] leading-relaxed text-ink-secondary">
                     {source.rationale}
                   </p>

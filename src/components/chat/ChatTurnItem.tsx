@@ -567,12 +567,30 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
       </div>}
 
       {/* Multi-Variant Interactive Proposal Cards */}
-      {msg.proposals && msg.proposals.length > 0 ? (
-        <RecipeProposalList
-          proposals={msg.proposals}
-          disabled={running}
-          onRunOne={(variant) => void runProposalVariant(msg.id, variant)}
-          onRunAll={(variants) => void runAllProposalVariants(msg.id, variants)}
+      {msg.proposals && msg.proposals.length > 0 ? (() => {
+        const generatedVariantIds = new Set<string>();
+        const generatingVariantIds = new Set<string>();
+        for (const variant of msg.proposals) {
+          const matching = turnShots.filter(
+            (shot) =>
+              shot.proposalId === variant.id ||
+              (!shot.proposalId && shot.title === variant.title),
+          );
+          if (matching.length > 0) {
+            generatedVariantIds.add(variant.id);
+            if (matching.some((shot) => shot.status === 'generating')) {
+              generatingVariantIds.add(variant.id);
+            }
+          }
+        }
+        return (
+          <RecipeProposalList
+            proposals={msg.proposals}
+            generatedVariantIds={generatedVariantIds}
+            generatingVariantIds={generatingVariantIds}
+            disabled={running}
+            onRunOne={(variant) => void runProposalVariant(msg.id, variant)}
+            onRunAll={(variants) => void runAllProposalVariants(msg.id, variants)}
           onSaveCard={async (variant, kind) => {
             const state = useStudioStore.getState();
             const { messages } = state;
@@ -597,9 +615,10 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
               coverUrl: cover?.shotId ? undefined : cover?.previewUrl,
             });
           }}
-          workflowId={workflowId}
-        />
-      ) : null}
+            workflowId={workflowId}
+          />
+        );
+      })() : null}
 
       {/* Inline Contact Sheet (live previews & completed images inside conversation) */}
       {turnShots.length > 0 ? <InlineContactSheet shots={turnShots} /> : null}
