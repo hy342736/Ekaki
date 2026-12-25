@@ -333,7 +333,7 @@ export async function getDesktopAppVersion(): Promise<string> {
       // Fall back to build-time package version.
     }
   }
-  return typeof __EKAKI_APP_VERSION__ === 'string' ? __EKAKI_APP_VERSION__ : '0.1.1';
+  return typeof __EKAKI_APP_VERSION__ === 'string' ? __EKAKI_APP_VERSION__ : '0.1.2';
 }
 
 export async function openDesktopExternalUrl(url: string): Promise<void> {

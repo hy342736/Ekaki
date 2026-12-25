@@ -140,6 +140,7 @@ with sync_playwright() as p:
     assert not any(shared[k] for k in ['appearance_tags','negative_avoid','loras','reference_images'])
     title.dispatch_event('drop', {'dataTransfer':dt})
     button('替换本地卡片').click()
+    expect(button('替换本地卡片')).to_have_count(0)
     expect(page.get_by_text('旧版卡', exact=True).first).to_be_visible()
     assert calls('save_card_from_image')[-1]['card']['id'] == 'a'
     assert page.evaluate("store.getState().selectedLoras[0].locked && store.getState().selectedLoras[0].weight===0.7")

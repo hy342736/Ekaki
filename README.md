@@ -62,7 +62,7 @@
 
 普通创作者无需安装 Node.js 或 Rust，可直接前往 [GitHub Releases](https://github.com/hy342736/Ekaki/releases/latest) 下载最新 Windows 安装包：
 
-- **安装版**：`Ekaki-Setup-0.1.1.exe`（支持自定义安装路径与桌面快捷方式）
+- **安装版**：`Ekaki-Setup-0.1.2.exe`（支持自定义安装路径与桌面快捷方式）
 
 ### 自动更新与数据安全
 

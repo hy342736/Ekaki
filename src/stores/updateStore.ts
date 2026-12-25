@@ -67,7 +67,7 @@ function extractErrorMessage(error: unknown): string {
 }
 
 const defaultVersion =
-  typeof __EKAKI_APP_VERSION__ === 'string' ? __EKAKI_APP_VERSION__ : '0.1.1';
+  typeof __EKAKI_APP_VERSION__ === 'string' ? __EKAKI_APP_VERSION__ : '0.1.2';
 
 export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
   currentVersion: defaultVersion,
