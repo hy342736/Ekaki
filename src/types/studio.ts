@@ -200,6 +200,7 @@ export interface StudioSession {
   projectId: string;
   title: string;
   updatedLabel: string;
+  updatedAt?: number;
   dailyDrawDate?: string;
   distilledAt?: string;
   carryOver?: SessionCarryOverContext;

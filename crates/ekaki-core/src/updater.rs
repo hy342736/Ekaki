@@ -366,9 +366,7 @@ pub(crate) async fn check_for_updates_from(
         ));
     }
     if status == StatusCode::FORBIDDEN || status == StatusCode::TOO_MANY_REQUESTS {
-        return Ok(error_result(
-            "GitHub API 请求受限，请稍后再试或检查代理网络".into(),
-        ));
+        return check_for_update_via_redirect(ctx, &current, &current_text, &checked_at).await;
     }
     if !status.is_success() {
         return Ok(error_result(format!(
@@ -482,6 +480,215 @@ pub(crate) async fn check_for_updates_from(
         update_available,
         dismissed,
         checked_at,
+        release: Some(release),
+        message,
+    })
+}
+
+fn extract_tag_from_location(location: &str) -> Option<String> {
+    let tag = location
+        .trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()?;
+    if tag.is_empty() || tag == "latest" {
+        return None;
+    }
+    Some(tag.to_owned())
+}
+
+struct ParsedLatestYml {
+    version: String,
+    file_name: Option<String>,
+    size: Option<u64>,
+}
+
+fn parse_latest_yml(raw: &str) -> Option<ParsedLatestYml> {
+    let mut version: Option<String> = None;
+    let mut path: Option<String> = None;
+    let mut file_url: Option<String> = None;
+    let mut size: Option<u64> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let unquote = |v: &str| v.trim().trim_matches(['\'', '"']).to_owned();
+        if let Some(rest) = trimmed.strip_prefix("version:") {
+            let val = unquote(rest);
+            if !val.is_empty() {
+                version = Some(val);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("path:") {
+            let val = unquote(rest);
+            if !val.is_empty() {
+                path = Some(val);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("- url:") {
+            let val = unquote(rest);
+            if !val.is_empty() {
+                file_url = Some(val);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("size:") {
+            if size.is_none() {
+                size = rest.trim().parse::<u64>().ok();
+            }
+        }
+    }
+    Some(ParsedLatestYml {
+        version: version?,
+        file_name: path.or(file_url),
+        size,
+    })
+}
+
+async fn get_following_trusted_redirects(
+    ctx: &CoreContext,
+    initial: Url,
+    user_agent: &str,
+) -> Result<reqwest::Response, String> {
+    let mut current = initial;
+    for hop in 0..=MAX_REDIRECTS {
+        if !is_trusted_release_host(&current) {
+            return Err("拒绝跳转到非官方更新地址".into());
+        }
+        let client = HttpClientFactory::from_settings(ctx, &current)?;
+        let resp = tokio::time::timeout(
+            Duration::from_secs(15),
+            client.get(current.clone()).header(USER_AGENT, user_agent).send(),
+        )
+        .await
+        .map_err(|_| "检查更新超时，请稍后重试或检查代理设置".to_owned())?
+        .map_err(|_| "无法连接 GitHub Releases，请检查网络或代理设置".to_owned())?;
+        let status = resp.status();
+        if status.is_redirection() {
+            if hop == MAX_REDIRECTS {
+                return Err("检查更新跳转次数过多".into());
+            }
+            let loc = resp
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or("更新跳转缺少目标地址")?;
+            current = current.join(loc).map_err(|_| "更新跳转地址无效".to_owned())?;
+            continue;
+        }
+        return Ok(resp);
+    }
+    Err("检查更新跳转次数过多".into())
+}
+
+async fn check_for_update_via_redirect(
+    ctx: &CoreContext,
+    current: &Version,
+    current_text: &str,
+    checked_at: &str,
+) -> Result<UpdateCheckResult, String> {
+    let error_result = |message: String| UpdateCheckResult {
+        current_version: current_text.to_owned(),
+        status: UpdateCheckStatus::Error,
+        update_available: false,
+        dismissed: false,
+        checked_at: checked_at.to_owned(),
+        release: None,
+        message,
+    };
+    let latest_page = match Url::parse(&format!("{RELEASES_PAGE_URL}/latest")) {
+        Ok(url) => url,
+        Err(_) => return Ok(error_result("更新地址配置无效".into())),
+    };
+    let client = match HttpClientFactory::from_settings(ctx, &latest_page) {
+        Ok(c) => c,
+        Err(err) => return Ok(error_result(err)),
+    };
+    let ua = format!("Ekaki/{current_text}");
+    let head = tokio::time::timeout(
+        Duration::from_secs(15),
+        client.get(latest_page).header(USER_AGENT, &ua).send(),
+    )
+    .await;
+    let resp = match head {
+        Ok(Ok(r)) => r,
+        _ => {
+            return Ok(error_result(
+                "GitHub API 限流且无法访问 Releases 页面，请稍后再试或切换代理节点".into(),
+            ));
+        }
+    };
+    let Some(tag) = resp
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(extract_tag_from_location)
+    else {
+        return Ok(error_result(
+            "GitHub API 请求受限且未能从 Releases 解析最新版本，请稍后再试".into(),
+        ));
+    };
+    let Some(latest) = normalize_version(&tag) else {
+        return Ok(error_result("最新发布版本标签格式无效".into()));
+    };
+    let latest_text = latest.to_string();
+
+    let mut asset_name = Some(format!("Ekaki-Setup-{latest_text}.exe"));
+    let mut asset_url = Some(format!(
+        "{RELEASES_PAGE_URL}/download/{tag}/Ekaki-Setup-{latest_text}.exe"
+    ));
+    let mut asset_size = None;
+    let yml_url_raw = format!("{RELEASES_PAGE_URL}/download/{tag}/latest.yml");
+    if let Ok(yml_url) = Url::parse(&yml_url_raw) {
+        if let Ok(yml_resp) = get_following_trusted_redirects(ctx, yml_url, &ua).await {
+            if yml_resp.status().is_success() {
+                if let Ok(text) = yml_resp.text().await {
+                    if let Some(parsed) = parse_latest_yml(&text) {
+                        if normalize_version(&parsed.version).as_ref() == Some(&latest) {
+                            if let Some(file) = parsed.file_name {
+                                if file.ends_with(".exe") {
+                                    asset_name = Some(file.clone());
+                                    asset_url = Some(format!(
+                                        "{RELEASES_PAGE_URL}/download/{tag}/{file}"
+                                    ));
+                                }
+                            }
+                            asset_size = parsed.size;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let settings = Settings::update(ctx, |doc| {
+        doc.updates.last_checked_at = Some(checked_at.to_owned());
+    })?
+    .updates;
+
+    let update_available = &latest > current;
+    let dismissed = settings.dismissed_version.as_deref() == Some(latest_text.as_str());
+    let message = if update_available {
+        format!("发现新版本 v{latest_text}（当前 v{current_text}）")
+    } else {
+        format!("当前已是最新版本（v{current_text}）")
+    };
+    let release = UpdateReleaseInfo {
+        version: latest_text.clone(),
+        tag: tag.clone(),
+        name: format!("Ekaki v{latest_text}"),
+        notes: "已自动绕过 GitHub API 限流，可直接下载官方安装包；完整更新说明请点击「GitHub Releases」查看。".into(),
+        published_at: None,
+        release_url: format!("{RELEASES_PAGE_URL}/tag/{tag}"),
+        asset_name,
+        asset_url,
+        asset_size,
+        sha256: None,
+    };
+    Ok(UpdateCheckResult {
+        current_version: current_text.to_owned(),
+        status: if update_available {
+            UpdateCheckStatus::UpdateAvailable
+        } else {
+            UpdateCheckStatus::UpToDate
+        },
+        update_available,
+        dismissed,
+        checked_at: checked_at.to_owned(),
         release: Some(release),
         message,
     })
@@ -913,5 +1120,22 @@ mod tests {
         assert!(!target_dir.join("Ekaki-Setup-0.3.0.exe").exists());
 
         handle.await.unwrap();
+    }
+
+    #[test]
+    fn parses_latest_yml_and_extracts_redirect_tag() {
+        assert_eq!(
+            extract_tag_from_location("https://github.com/hy342736/Ekaki/releases/tag/v0.1.3"),
+            Some("v0.1.3".into())
+        );
+        assert_eq!(
+            extract_tag_from_location("https://github.com/hy342736/Ekaki/releases/latest"),
+            None
+        );
+        let yml = "version: 0.1.3\nfiles:\n  - url: Ekaki-Setup-0.1.3.exe\n    sha512: abc\n    size: 135938124\npath: Ekaki-Setup-0.1.3.exe\n";
+        let parsed = parse_latest_yml(yml).unwrap();
+        assert_eq!(parsed.version, "0.1.3");
+        assert_eq!(parsed.file_name.as_deref(), Some("Ekaki-Setup-0.1.3.exe"));
+        assert_eq!(parsed.size, Some(135938124));
     }
 }

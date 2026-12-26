@@ -723,6 +723,53 @@ impl DownloadManager {
         Ok(removed)
     }
 
+    pub fn rewrite_hf_mirror(&self, app: &CoreContext, use_mirror: bool) -> Result<usize, String> {
+        let (from_host, to_host) = if use_mirror {
+            ("https://huggingface.co/", "https://hf-mirror.com/")
+        } else {
+            ("https://hf-mirror.com/", "https://huggingface.co/")
+        };
+        let mut changed = Vec::new();
+        {
+            let mut guard = self.tasks.lock().map_err(|_| "无法锁定下载队列")?;
+            for task in guard.iter_mut() {
+                if task.source == DownloadSource::Huggingface
+                    && matches!(
+                        task.status,
+                        DownloadStatus::Queued | DownloadStatus::Paused | DownloadStatus::Failed
+                    )
+                    && task.url.starts_with(from_host)
+                {
+                    task.url = format!("{to_host}{}", &task.url[from_host.len()..]);
+                    task.updated_at = now_rfc3339();
+                    changed.push(task.clone());
+                }
+            }
+            if !changed.is_empty() {
+                self.save_locked(&guard);
+            }
+        }
+        for snapshot in &changed {
+            emit_task_event(app, snapshot);
+        }
+        Ok(changed.len())
+    }
+
+    pub fn queue_position(&self, id: &str) -> Option<usize> {
+        let guard = self.tasks.lock().ok()?;
+        let mut pos = 0usize;
+        // Worker pops from the back (FIFO relative to insert(0, ...)).
+        for task in guard.iter().rev() {
+            if matches!(task.status, DownloadStatus::Downloading | DownloadStatus::Queued) {
+                pos += 1;
+                if task.id == id {
+                    return Some(pos);
+                }
+            }
+        }
+        None
+    }
+
     fn update_task(
         &self,
         app: &CoreContext,
@@ -969,7 +1016,7 @@ impl DownloadManager {
                     });
                     return Err("已暂停或取消".into());
                 }
-                let chunk = item.map_err(|_| "下载连接中断，可点击继续断点续传".to_owned())?;
+                let chunk = item.map_err(|err| describe_reqwest_error(&err, "stream"))?;
                 written = written.saturating_add(chunk.len() as u64);
                 window_bytes = window_bytes.saturating_add(chunk.len() as u64);
                 if written > MAX_DOWNLOAD_BYTES {
@@ -1137,7 +1184,7 @@ async fn open_download_stream(
         let resp = req
             .send()
             .await
-            .map_err(|_| "下载连接失败，请检查网络、代理或镜像设置".to_owned())?;
+            .map_err(|err| describe_reqwest_error(&err, "connect"))?;
         let status = resp.status();
         if matches!(
             status,
@@ -1171,6 +1218,34 @@ async fn open_download_stream(
         return Ok((resp, current));
     }
     Err("下载跳转次数过多".into())
+}
+
+fn describe_reqwest_error(err: &reqwest::Error, phase: &str) -> String {
+    let raw = err.to_string().to_ascii_lowercase();
+    if err.is_timeout() {
+        return if phase == "stream" {
+            "读取下载数据超时（代理节点丢包或限速过慢），可切换节点后继续断点续传".into()
+        } else {
+            "连接或等待响应超时，请检查代理节点是否可用，或填入镜像加速前缀".into()
+        };
+    }
+    if raw.contains("certificate") || raw.contains("tls") || raw.contains("ssl") || raw.contains("invalid peer") {
+        return "HTTPS/TLS 证书校验失败（可能是杀毒软件、校园网或抓包工具拦截了证书），可尝试关闭 HTTPS 扫描或用浏览器下载".into();
+    }
+    if raw.contains("proxy") {
+        return "本地代理连接失败，请检查「设置 → 网络」里的代理端口是否与代理软件一致并已保存".into();
+    }
+    if err.is_connect() {
+        if raw.contains("dns") || raw.contains("lookup") || raw.contains("name or service") {
+            return "域名解析失败，请检查本机 DNS 或在「设置 → 网络」开启代理后保存".into();
+        }
+        return "无法建立网络连接（目标拒连、代理未启动或节点未覆盖该域名），请检查「设置 → 网络」代理配置".into();
+    }
+    if phase == "stream" {
+        "下载连接中断（网络抖动或服务器断开），可点击继续断点续传".into()
+    } else {
+        "下载连接失败，请检查网络、代理端口或镜像加速设置".into()
+    }
 }
 
 #[cfg(test)]
@@ -1403,5 +1478,51 @@ mod tests {
         #[cfg(windows)]
         assert!(info.available_bytes.is_some_and(|n| n > 0));
         assert!(!info.path.is_empty());
+    }
+
+    #[test]
+    fn rewrites_hf_mirror_for_unfinished_tasks_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = CoreContext::new(
+            tmp.path().join("data"),
+            tmp.path().join("config"),
+            tmp.path().join("logs"),
+        );
+        let dest = tmp.path().join("models");
+        let make = |id: &str, url: &str, status: DownloadStatus| DownloadTask {
+            id: id.into(),
+            title: id.into(),
+            source: DownloadSource::Huggingface,
+            url: url.into(),
+            dest_dir: dest.to_string_lossy().into_owned(),
+            file_name: format!("{id}.safetensors"),
+            part_path: dest.join(format!("{id}.part")).to_string_lossy().into_owned(),
+            saved_path: None,
+            target_folder: "vae".into(),
+            expected_sha256: None,
+            total_bytes: None,
+            downloaded_bytes: 123,
+            speed_bps: None,
+            percent: None,
+            status,
+            error: None,
+            created_at: now_rfc3339(),
+            updated_at: now_rfc3339(),
+            validate_safetensors: false,
+            post_action: None,
+            profile_saved: false,
+        };
+        {
+            let mut guard = ctx.downloads.tasks.lock().unwrap();
+            guard.push(make("paused", "https://huggingface.co/a/b/resolve/main/x.safetensors", DownloadStatus::Paused));
+            guard.push(make("done", "https://huggingface.co/a/b/resolve/main/y.safetensors", DownloadStatus::Completed));
+        }
+        assert_eq!(ctx.downloads.rewrite_hf_mirror(&ctx, true).unwrap(), 1);
+        let list = ctx.downloads.list();
+        assert_eq!(list[0].url, "https://hf-mirror.com/a/b/resolve/main/x.safetensors");
+        assert_eq!(list[0].downloaded_bytes, 123);
+        assert_eq!(list[1].url, "https://huggingface.co/a/b/resolve/main/y.safetensors");
+        assert_eq!(ctx.downloads.rewrite_hf_mirror(&ctx, false).unwrap(), 1);
+        assert_eq!(ctx.downloads.list()[0].url, "https://huggingface.co/a/b/resolve/main/x.safetensors");
     }
 }

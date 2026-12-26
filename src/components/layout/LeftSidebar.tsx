@@ -142,6 +142,9 @@ export function LeftSidebar() {
   const shots = useStudioStore((s) => s.shots);
   const messages = useStudioStore((s) => s.messages);
   const comfyConnected = useStudioStore((s) => s.comfyConnected);
+  const sessionsWithActivity = new Set<string>();
+  for (const msg of messages) sessionsWithActivity.add(msg.sessionId);
+  for (const shot of shots) sessionsWithActivity.add(shot.sessionId);
 
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [preferredWidth, setPreferredWidth] = useState(() => {
@@ -390,7 +393,23 @@ export function LeftSidebar() {
 
         <div hidden={!showProjects} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3">
           {activeProjects.map((proj) => {
-            const projSessions = sessions.filter((s) => s.projectId === proj.id);
+            const projSessions = sessions
+              .map((sess, order) => ({ sess, order }))
+              .filter(({ sess }) => sess.projectId === proj.id)
+              .sort((a, b) => {
+                const aTime = a.sess.updatedAt;
+                const bTime = b.sess.updatedAt;
+                if (aTime !== undefined && bTime !== undefined && aTime !== bTime) {
+                  return bTime - aTime;
+                }
+                if (aTime !== undefined) return -1;
+                if (bTime !== undefined) return 1;
+                const aActive = sessionsWithActivity.has(a.sess.id);
+                const bActive = sessionsWithActivity.has(b.sess.id);
+                if (aActive !== bActive) return aActive ? -1 : 1;
+                return a.order - b.order;
+              })
+              .map(({ sess }) => sess);
             const currentProject = navSection === 'workspace' && projSessions.some((session) => session.id === activeSessionId);
             return (
               <div key={proj.id} className={cn('rounded-control px-1 py-0.5', currentProject && 'bg-surface-subtle/65')}>

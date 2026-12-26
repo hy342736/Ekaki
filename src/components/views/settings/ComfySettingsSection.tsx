@@ -1,10 +1,21 @@
-import { CheckCircle2, CircleDashed, FolderSearch, Play, RefreshCw, Server, Stethoscope } from 'lucide-react';
+import { useState } from 'react';
+import { CheckCircle2, CircleDashed, FolderOpen, FolderSearch, Play, RefreshCw, Server, Stethoscope } from 'lucide-react';
 import { ComfyOutputRootSettings } from '@/components/views/settings/ComfyOutputRootSettings';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { resolveComfyInstallPath } from '@/lib/modelHubApi';
+import { isTauriRuntime, pickWorkspaceFolder } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
+
+function detectComfyKindTag(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.includes('绘世')) return '绘世整合包';
+  if (lower.endsWith('comfyui.exe')) return '桌面版';
+  if (lower.endsWith('run_cpu.bat')) return 'CPU 便携版';
+  return '官方便携版';
+}
 
 export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: string | null }) {
   const comfyEndpoint = useStudioStore((s) => s.comfyEndpoint);
@@ -31,6 +42,27 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
   const launchLocalComfy = useStudioStore((s) => s.launchLocalComfy);
   const setComfyInstallerOpen = useStudioStore((s) => s.setComfyInstallerOpen);
   const openModelHub = useStudioStore((s) => s.openModelHub);
+  const showToast = useStudioStore((s) => s.showToast);
+  const [pathWarning, setPathWarning] = useState('');
+
+  async function applyPickedPath(rawPath: string) {
+    try {
+      const resolved = await resolveComfyInstallPath(rawPath);
+      if (resolved.resolvedPath) {
+        setComfyInstallPath(resolved.resolvedPath);
+        setPathWarning(resolved.warning ?? '');
+        if (resolved.resolvedPath !== rawPath && resolved.kindLabel) {
+          showToast(`已自动识别${resolved.kindLabel}启动路径`, 'keep');
+        }
+      } else {
+        setPathWarning(resolved.warning ?? '未能识别该目录中的 ComfyUI 启动入口');
+        if (resolved.warning) showToast(resolved.warning, 'warn');
+      }
+    } catch {
+      setComfyInstallPath(rawPath);
+      setPathWarning('');
+    }
+  }
 
   const stats = comfyEnv
     ? [
@@ -112,14 +144,49 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
             />
           </label>
           <label className="flex flex-col gap-1.5 text-[12.5px] font-medium text-ink-secondary">
-            <span>启动脚本或 Comfy Desktop 路径（可选）</span>
-            <Input
-              type="text"
-              value={comfyInstallPath}
-              onChange={(e) => setComfyInstallPath(e.target.value)}
-              placeholder="留空则自动扫描本机安装"
-              className="bg-canvas font-mono focus:bg-surface"
-            />
+            <span>ComfyUI 位置（支持自动扫描、浏览或拖入路径）</span>
+            <div
+              className="flex items-center gap-2"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const droppedFile = e.dataTransfer.files[0] as (File & { path?: string }) | undefined;
+                const candidate = droppedFile?.path || e.dataTransfer.getData('text/plain').trim();
+                if (candidate && isTauriRuntime()) void applyPickedPath(candidate);
+              }}
+            >
+              <Input
+                type="text"
+                value={comfyInstallPath}
+                onChange={(e) => {
+                  setComfyInstallPath(e.target.value);
+                  setPathWarning('');
+                }}
+                placeholder="留空自动扫描，或选择/拖入 ComfyUI 目录"
+                className="flex-1 bg-canvas font-mono focus:bg-surface"
+              />
+              {isTauriRuntime() && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  className="shrink-0"
+                  onClick={() => {
+                    void pickWorkspaceFolder().then((folder) => {
+                      if (folder) void applyPickedPath(folder);
+                    });
+                  }}
+                >
+                  <FolderOpen className="size-3.5" aria-hidden="true" />
+                  <span>浏览目录</span>
+                </Button>
+              )}
+            </div>
+            {pathWarning && (
+              <span role="alert" className="text-[11.5px] font-normal text-warn-text">
+                {pathWarning}
+              </span>
+            )}
           </label>
         </div>
 
@@ -130,15 +197,21 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
               <button
                 key={path}
                 type="button"
-                onClick={() => setComfyInstallPath(path)}
+                onClick={() => {
+                  setComfyInstallPath(path);
+                  setPathWarning('');
+                }}
                 className={cn(
-                  'rounded-chip border px-2 py-0.5 font-mono text-[11px] transition-colors',
+                  'inline-flex flex-wrap items-center gap-1.5 rounded-chip border px-2 py-0.5 font-mono text-[11px] transition-colors',
                   comfyInstallPath === path
                     ? 'border-primary bg-primary-soft font-semibold text-primary-text'
                     : 'border-border-subtle bg-surface text-ink-secondary hover:border-primary/60',
                 )}
               >
-                {path}
+                <span className="rounded-chip bg-surface-subtle px-1 py-px font-sans text-[10px] font-medium text-ink-secondary">
+                  {detectComfyKindTag(path)}
+                </span>
+                <span>{path}</span>
               </button>
             ))}
           </div>

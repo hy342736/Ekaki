@@ -107,7 +107,18 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
         }
         "scan_local_comfy_paths" => {
             args!();
-            json(comfy::scan_local_comfy_paths())
+            let paths = tokio::task::spawn_blocking(comfy::scan_local_comfy_paths)
+                .await
+                .map_err(|error| error.to_string())?;
+            json(paths)
+        }
+        "resolve_comfy_install_path" => {
+            args!(path: String);
+            let resolved =
+                tokio::task::spawn_blocking(move || comfy::resolve_comfy_install_path(&path))
+                    .await
+                    .map_err(|error| error.to_string())?;
+            json(resolved)
         }
         "launch_comfy" => {
             args!(launch_path: Option<String>, endpoint: String);

@@ -239,48 +239,404 @@ pub async fn check_comfy_health(
     }
 }
 
-pub fn discover_comfy_installations() -> Vec<String> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedComfyPath {
+    pub resolved_path: Option<String>,
+    pub kind_label: Option<String>,
+    pub unextracted_archive: Option<String>,
+    pub warning: Option<String>,
+}
 
-    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        let base = PathBuf::from(&local_app);
-        candidates.push(base.join("Programs/@comfyorgcomfyui-electron/ComfyUI.exe"));
-        candidates.push(base.join("Programs/ComfyUI/ComfyUI.exe"));
+fn should_skip_scan_dir(name_lower: &str) -> bool {
+    matches!(
+        name_lower,
+        "windows"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "perflogs"
+            | "recovery"
+            | "$recycle.bin"
+            | "system volume information"
+            | "node_modules"
+            | ".git"
+            | ".venv"
+            | "venv"
+            | "python_embeded"
+            | "models"
+            | "output"
+            | "input"
+            | "temp"
+            | "site-packages"
+            | "custom_nodes"
+            | "appdata"
+            | "users"
+            | "windowsapps"
+            | "steamlibrary"
+            | "wpsystem"
+            | "wxwork"
+            | "qq"
+            | "wechat"
+    )
+}
+
+fn should_descend_deeper(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    ["comfy", "ekaki", "tools", "ai", "sd", "app", "soft", "program"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+}
+
+fn comfy_kind_label(path: &Path) -> &'static str {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    if lower.contains("绘世") {
+        "绘世整合包"
+    } else if lower.ends_with("comfyui.exe") {
+        "桌面版"
+    } else if lower.ends_with("run_cpu.bat") {
+        "便携版（CPU）"
+    } else {
+        "官方便携版"
+    }
+}
+
+fn record_comfy_in_dir(dir: &Path, found: &mut Vec<String>) -> bool {
+    let mut push = |p: PathBuf| {
+        if p.is_file() || p.is_dir() {
+            let s = p.to_string_lossy().to_string();
+            if !found.contains(&s) {
+                found.push(s);
+            }
+        }
+    };
+    let nv = dir.join("run_nvidia_gpu.bat");
+    if nv.is_file() {
+        push(nv);
+        return true;
+    }
+    let dir_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let aki = dir.join("A绘世启动器.exe");
+    if aki.is_file() && (dir_name.contains("comfy") || dir_name.contains("aki")) {
+        push(aki);
+        return true;
+    }
+    let exe = dir.join("ComfyUI.exe");
+    if exe.is_file() && dir_name.contains("comfy") {
+        push(exe);
+        return true;
+    }
+    if dir.join("python_embeded/python.exe").is_file() && dir.join("ComfyUI/main.py").is_file() {
+        push(dir.to_path_buf());
+        return true;
+    }
+    let cpu = dir.join("run_cpu.bat");
+    if cpu.is_file() {
+        push(cpu);
+        return true;
+    }
+    false
+}
+
+fn find_unextracted_comfy_archive(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if lower.contains("comfyui") && (lower.ends_with(".7z") || lower.ends_with(".zip")) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+pub fn resolve_comfy_install_path(input: &str) -> ResolvedComfyPath {
+    let trimmed = input.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return ResolvedComfyPath {
+            resolved_path: None,
+            kind_label: None,
+            unextracted_archive: None,
+            warning: Some("请先选择或拖入 ComfyUI 目录或启动脚本".into()),
+        };
+    }
+    let target = PathBuf::from(trimmed);
+    if target.is_file() {
+        let lower = target
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if lower.contains("comfyui") && (lower.ends_with(".7z") || lower.ends_with(".zip")) {
+            return ResolvedComfyPath {
+                resolved_path: None,
+                kind_label: None,
+                unextracted_archive: Some(target.to_string_lossy().into_owned()),
+                warning: Some("这是一个未解压的 ComfyUI 安装包，请先解压后再选择里面的目录或 run_nvidia_gpu.bat。".into()),
+            };
+        }
+        return ResolvedComfyPath {
+            resolved_path: Some(target.to_string_lossy().into_owned()),
+            kind_label: Some(comfy_kind_label(&target).into()),
+            unextracted_archive: None,
+            warning: None,
+        };
+    }
+    if !target.is_dir() {
+        return ResolvedComfyPath {
+            resolved_path: None,
+            kind_label: None,
+            unextracted_archive: None,
+            warning: Some(format!("找不到路径：{trimmed}")),
+        };
     }
 
-    for drive in ["C:", "D:", "E:", "F:"] {
-        let root = PathBuf::from(format!("{drive}\\"));
-        for folder in [
-            "ComfyUI_windows_portable",
-            "ComfyUI",
-            "AI\\ComfyUI_windows_portable",
-            "SD\\ComfyUI_windows_portable",
-        ] {
-            let dir = root.join(folder);
-            candidates.push(dir.join("run_nvidia_gpu.bat"));
-            candidates.push(dir.join("run_cpu.bat"));
-        }
+    let mut found = Vec::new();
+    if record_comfy_in_dir(&target, &mut found) {
+        let p = PathBuf::from(&found[0]);
+        return ResolvedComfyPath {
+            resolved_path: Some(found.remove(0)),
+            kind_label: Some(comfy_kind_label(&p).into()),
+            unextracted_archive: None,
+            warning: None,
+        };
+    }
 
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name_lower = name.to_string_lossy().to_lowercase();
-                if name_lower.starts_with("comfyui-aki") || name_lower.contains("comfy") {
-                    let p = entry.path();
-                    candidates.push(p.join("A绘世启动器.exe"));
-                    candidates.push(p.join("run_nvidia_gpu.bat"));
+    // Search up to 2 nested levels (handles E:\tools\Ekaki\comfyui\ComfyUI_windows_portable).
+    let mut queue = std::collections::VecDeque::from([(target.clone(), 0usize)]);
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth >= 2 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() || ft.is_symlink() {
+                continue;
+            }
+            let name_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name_lower.starts_with('.') || should_skip_scan_dir(&name_lower) {
+                continue;
+            }
+            let sub = entry.path();
+            if record_comfy_in_dir(&sub, &mut found) {
+                let p = PathBuf::from(&found[0]);
+                return ResolvedComfyPath {
+                    resolved_path: Some(found.remove(0)),
+                    kind_label: Some(comfy_kind_label(&p).into()),
+                    unextracted_archive: None,
+                    warning: None,
+                };
+            }
+            queue.push_back((sub, depth + 1));
+        }
+    }
+
+    if let Some(archive) = find_unextracted_comfy_archive(&target) {
+        let name = archive
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| archive.to_string_lossy().into_owned());
+        return ResolvedComfyPath {
+            resolved_path: None,
+            kind_label: None,
+            unextracted_archive: Some(archive.to_string_lossy().into_owned()),
+            warning: Some(format!(
+                "检测到未解压的安装包「{name}」，请先解压到当前目录后重新选择。"
+            )),
+        };
+    }
+
+    ResolvedComfyPath {
+        resolved_path: Some(target.to_string_lossy().into_owned()),
+        kind_label: None,
+        unextracted_archive: None,
+        warning: Some("该目录中暂未发现 run_nvidia_gpu.bat 或 ComfyUI/main.py，请确认是否选对了文件夹。".into()),
+    }
+}
+
+#[cfg(windows)]
+fn discover_running_comfy_paths() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let script = r#"Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'ComfyUI[/\]main\.py|ComfyUI\.exe' } | ForEach-Object { if ($_.ExecutablePath) { $_.ExecutablePath }; if ($_.CommandLine) { $_.CommandLine } }"#;
+    let Ok(output) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim().trim_matches('"');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.ends_with("comfyui.exe") {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                let s = p.to_string_lossy().to_string();
+                if !found.contains(&s) {
+                    found.push(s);
+                }
+            }
+        } else if lower.contains("python_embeded") && lower.contains("python.exe") {
+            if let Some(pos) = lower.find("python_embeded") {
+                let prefix = trimmed[..pos].trim_start_matches('"').trim_end_matches(['\\', '/']);
+                let dir = PathBuf::from(prefix);
+                if dir.is_dir() {
+                    record_comfy_in_dir(&dir, &mut found);
+                }
+            }
+        }
+    }
+    found
+}
+
+#[cfg(not(windows))]
+fn discover_running_comfy_paths() -> Vec<String> {
+    Vec::new()
+}
+
+pub(crate) fn discover_comfy_in_roots(roots: &[PathBuf]) -> Vec<String> {
+    use std::collections::{HashSet, VecDeque};
+    use std::time::{Duration, Instant};
+
+    const MAX_DIRS: usize = 5000;
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    let mut found = Vec::new();
+    let mut visited = HashSet::new();
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+
+    for root in roots {
+        if root.is_dir() {
+            queue.push_back((root.clone(), 0));
+        }
+    }
+
+    let mut scanned = 0usize;
+    while let Some((dir, depth)) = queue.pop_front() {
+        if scanned >= MAX_DIRS || Instant::now() >= deadline {
+            break;
+        }
+        let key = dir.to_string_lossy().to_ascii_lowercase();
+        if !visited.insert(key) {
+            continue;
+        }
+        scanned += 1;
+        if record_comfy_in_dir(&dir, &mut found) {
+            continue;
+        }
+        let max_depth = if should_descend_deeper(&dir) { 4 } else { 3 };
+        if depth >= max_depth {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() || ft.is_symlink() {
+                continue;
+            }
+            let name_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name_lower.starts_with('.') || should_skip_scan_dir(&name_lower) {
+                continue;
+            }
+            queue.push_back((entry.path(), depth + 1));
+        }
+    }
+    found
+}
+
+pub fn discover_comfy_installations() -> Vec<String> {
+    let mut found = Vec::new();
+
+    // 1. Running ComfyUI processes (highest confidence).
+    for path in discover_running_comfy_paths() {
+        if !found.contains(&path) {
+            found.push(path);
+        }
+    }
+
+    // 2. ComfyUI Desktop standard locations.
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let base = PathBuf::from(&local_app);
+        for rel in [
+            "Programs/@comfyorgcomfyui-electron/ComfyUI.exe",
+            "Programs/ComfyUI/ComfyUI.exe",
+            "Programs/ComfyUI Desktop/ComfyUI.exe",
+        ] {
+            let p = base.join(rel);
+            if p.is_file() {
+                let s = p.to_string_lossy().to_string();
+                if !found.contains(&s) {
+                    found.push(s);
                 }
             }
         }
     }
 
-    let mut found = Vec::new();
-    for path in candidates {
-        if path.is_file() {
-            let s = path.to_string_lossy().to_string();
-            if !found.contains(&s) {
-                found.push(s);
+    // 3. Common nested folders + bounded BFS across all logical drives C:..Z:.
+    let mut roots = Vec::new();
+    for letter in 'C'..='Z' {
+        let root = PathBuf::from(format!("{letter}:\\"));
+        if !root.is_dir() {
+            continue;
+        }
+        for folder in [
+            "tools\\Ekaki\\comfyui\\ComfyUI_windows_portable",
+            "tools\\Ekaki\\comfyui",
+            "Ekaki\\comfyui\\ComfyUI_windows_portable",
+            "Ekaki\\comfyui",
+            "tools\\ComfyUI",
+            "tools\\ComfyUI_windows_portable",
+            "ComfyUI_windows_portable",
+            "ComfyUI",
+            "AI\\ComfyUI",
+            "AI\\ComfyUI_windows_portable",
+            "SD\\ComfyUI_windows_portable",
+            "Apps\\ComfyUI",
+        ] {
+            let dir = root.join(folder);
+            if dir.is_dir() {
+                record_comfy_in_dir(&dir, &mut found);
             }
+        }
+        roots.push(root);
+    }
+
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let base = PathBuf::from(profile);
+        for rel in ["Desktop", "Downloads", "Documents"] {
+            let dir = base.join(rel);
+            if dir.is_dir() {
+                roots.push(dir);
+            }
+        }
+    }
+
+    for path in discover_comfy_in_roots(&roots) {
+        if !found.contains(&path) {
+            found.push(path);
         }
     }
     found
@@ -464,6 +820,44 @@ mod tests {
             command.get_args().collect::<Vec<_>>(),
             [OsStr::new("/C"), script.as_os_str()]
         );
+    }
+
+    #[test]
+    fn discovers_nested_and_portable_comfy_installs_and_resolves_archives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("tools").join("Ekaki").join("comfyui");
+        let double_nested = nested.join("ComfyUI_windows_portable");
+        std::fs::create_dir_all(&double_nested).unwrap();
+        let nested_bat = double_nested.join("run_nvidia_gpu.bat");
+        std::fs::write(&nested_bat, "").unwrap();
+
+        let portable = tmp.path().join("ai").join("my_portable");
+        std::fs::create_dir_all(portable.join("python_embeded")).unwrap();
+        std::fs::create_dir_all(portable.join("ComfyUI")).unwrap();
+        std::fs::write(portable.join("python_embeded/python.exe"), "").unwrap();
+        std::fs::write(portable.join("ComfyUI/main.py"), "").unwrap();
+
+        let ignored = tmp.path().join("models").join("fake_comfy");
+        std::fs::create_dir_all(&ignored).unwrap();
+        std::fs::write(ignored.join("run_nvidia_gpu.bat"), "").unwrap();
+
+        let found = discover_comfy_in_roots(&[tmp.path().to_path_buf()]);
+        assert!(found.contains(&nested_bat.to_string_lossy().to_string()), "{found:?}");
+        assert!(found.contains(&portable.to_string_lossy().to_string()), "{found:?}");
+        assert!(!found.iter().any(|p| p.contains("fake_comfy")), "{found:?}");
+
+        let resolved = resolve_comfy_install_path(&nested.to_string_lossy());
+        assert_eq!(resolved.resolved_path.as_deref(), Some(nested_bat.to_string_lossy().as_ref()));
+        assert_eq!(resolved.kind_label.as_deref(), Some("官方便携版"));
+        assert!(resolved.unextracted_archive.is_none());
+
+        let archive_dir = tmp.path().join("only_archive");
+        std::fs::create_dir_all(&archive_dir).unwrap();
+        let zip_path = archive_dir.join("ComfyUI_windows_portable_nvidia.7z");
+        std::fs::write(&zip_path, b"7z").unwrap();
+        let unresolved = resolve_comfy_install_path(&archive_dir.to_string_lossy());
+        assert!(unresolved.resolved_path.is_none());
+        assert!(unresolved.unextracted_archive.is_some());
     }
 
     #[test]

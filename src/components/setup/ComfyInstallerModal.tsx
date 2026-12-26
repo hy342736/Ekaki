@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   FolderOpen,
   HardDrive,
@@ -33,6 +34,11 @@ import {
 } from '@/lib/modelHubApi';
 import { isTauriRuntime, pickWorkspaceFolder } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
+
+function formatErrorMessage(failure: unknown): string {
+  const raw = failure instanceof Error ? failure.message : String(failure);
+  return raw.replace(/^Error:\s*/i, '').replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim() || raw;
+}
 
 export function ComfyInstallerModal({
   onInstalled,
@@ -74,7 +80,7 @@ export function ComfyInstallerModal({
         info.assets.some((a) => a.url === prev) ? prev : rec?.url ?? '',
       );
     } catch (failure) {
-      setError(String(failure));
+      setError(formatErrorMessage(failure));
     } finally {
       setLoading(false);
     }
@@ -146,9 +152,19 @@ export function ComfyInstallerModal({
         'keep',
       );
     } catch (failure) {
-      setError(String(failure));
+      setError(formatErrorMessage(failure));
     } finally {
       setInstalling(false);
+    }
+  }
+
+  async function copyAssetUrl() {
+    if (!selectedAsset?.url) return;
+    try {
+      await navigator.clipboard.writeText(selectedAsset.url);
+      showToast('已复制浏览器下载直链（解压后在设置里选择目录即可）', 'keep');
+    } catch {
+      showToast(`请手动复制：${selectedAsset.url}`, 'warn');
     }
   }
 
@@ -261,6 +277,17 @@ export function ComfyInstallerModal({
                 <label className="font-semibold text-ink" htmlFor="comfy-asset-select">
                   官方版本{preflight?.releaseTag ? `（${preflight.releaseTag}）` : ''}
                 </label>
+                {selectedAsset && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void copyAssetUrl()}
+                  >
+                    <Copy className="size-3" aria-hidden="true" />
+                    <span>复制直链</span>
+                  </Button>
+                )}
               </div>
               {preflight?.releaseError ? (
                 <p role="alert" className="rounded-control bg-warn-soft px-3 py-2 text-[12px] text-warn-text">
@@ -337,27 +364,44 @@ export function ComfyInstallerModal({
                     </span>
                   )}
                 </div>
-                {progress.stage === 'downloading' && (
+                {(progress.stage === 'downloading' || progress.stage === 'queued') && (
                   <>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
                       <div
-                        className="h-full bg-primary transition-all"
+                        className={progress.stage === 'queued' ? 'h-full bg-ink-muted transition-all' : 'h-full bg-primary transition-all'}
                         style={{ width: `${Math.min(100, Math.max(0, progress.percent ?? 0))}%` }}
                       />
                     </div>
-                    <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
-                      {formatBytes(progress.downloadedBytes)}
-                      {progress.totalBytes != null ? ` / ${formatBytes(progress.totalBytes)}` : ''}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-ink-secondary tabular-nums">
+                      <span>
+                        {formatBytes(progress.downloadedBytes)}
+                        {progress.totalBytes != null ? ` / ${formatBytes(progress.totalBytes)}` : ''}
+                      </span>
+                      <span>
+                        {progress.stage === 'queued'
+                          ? '可在「模型中心 → 下载队列」查看前序任务'
+                          : progress.speedBps != null && progress.speedBps > 0
+                            ? `${formatBytes(progress.speedBps)}/s`
+                            : progress.downloadedBytes === 0
+                              ? '等待首包…'
+                              : ''}
+                      </span>
+                    </div>
                   </>
                 )}
               </div>
             )}
 
             {error && (
-              <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-[12px] text-danger-text">
-                {error}
-              </p>
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-danger-soft px-3 py-2 text-[12px] text-danger-text">
+                <span className="min-w-0 flex-1 break-words">{error}</span>
+                {selectedAsset && (
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void copyAssetUrl()}>
+                    <Copy className="size-3" aria-hidden="true" />
+                    <span>复制浏览器直链</span>
+                  </Button>
+                )}
+              </div>
             )}
 
             {/* Actions */}

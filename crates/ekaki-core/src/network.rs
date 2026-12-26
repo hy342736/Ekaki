@@ -171,9 +171,12 @@ pub fn save_network_settings(
     } else if settings.proxy_enabled {
         return Err("请填写已启用的代理地址".into());
     }
-    Settings::update(&app, |document| document.network = settings)
+    let use_mirror = settings.hf_mirror_enabled;
+    let saved = Settings::update(&app, |document| document.network = settings)
         .map(|document| document.network)
-        .inspect_err(|_| logging::command_error("save_network_settings"))
+        .inspect_err(|_| logging::command_error("save_network_settings"))?;
+    let _ = app.downloads.rewrite_hf_mirror(&app, use_mirror);
+    Ok(saved)
 }
 
 pub async fn test_network(

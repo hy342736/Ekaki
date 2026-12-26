@@ -196,13 +196,26 @@ export interface InstallComfyRequest {
 }
 
 export interface ComfyInstallProgressEvent {
-  stage: 'downloading' | 'extracting' | 'installing_manager' | 'completed' | 'failed';
+  stage: 'queued' | 'downloading' | 'extracting' | 'installing_manager' | 'completed' | 'failed';
   message: string;
   percent: number | null;
   downloadedBytes: number;
   totalBytes: number | null;
+  speedBps?: number | null;
+  queuePosition?: number | null;
   installPath: string | null;
   error: string | null;
+}
+
+export interface ResolvedComfyPath {
+  resolvedPath: string | null;
+  kindLabel: string | null;
+  unextractedArchive: string | null;
+  warning: string | null;
+}
+
+export function resolveComfyInstallPath(path: string): Promise<ResolvedComfyPath> {
+  return invoke('resolve_comfy_install_path', { path });
 }
 
 export interface ComfyInstallResult {

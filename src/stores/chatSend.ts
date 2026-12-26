@@ -36,6 +36,23 @@ const ROLE_DESC = {
   style: '画风与光影质感参考',
 };
 
+function promoteSession(
+  sessions: StudioState['sessions'],
+  sessionId: string,
+  nextTitle: (current: string) => string,
+) {
+  const index = sessions.findIndex((session) => session.id === sessionId);
+  if (index === -1) return sessions;
+  const current = sessions[index];
+  const updated = {
+    ...current,
+    title: nextTitle(current.title),
+    updatedLabel: '刚刚',
+    updatedAt: Date.now(),
+  };
+  return [updated, ...sessions.slice(0, index), ...sessions.slice(index + 1)];
+}
+
 export function runSendImagePrompt(
   request: ImageRequest,
   sessionId: string,
@@ -63,15 +80,8 @@ export function runSendImagePrompt(
   };
   const start = performance.now();
   set((s) => ({
-    sessions: s.sessions.map((session) =>
-      session.id === sessionId
-        ? {
-            ...session,
-            title:
-              session.title === '新创作会话' ? prompt.slice(0, 18) : session.title,
-            updatedLabel: '刚刚',
-          }
-        : session,
+    sessions: promoteSession(s.sessions, sessionId, (title) =>
+      title === '新创作会话' ? prompt.slice(0, 18) : title,
     ),
     messages: [
       ...s.messages,
@@ -262,18 +272,11 @@ export function runSendChatPrompt(
   const commitTurn = (assistantMsg: ChatMessage, consumeAttachments = false) => {
     set((s) => ({
       ...(options?.firstImage ? {} : { navSection: 'workspace' }),
-      sessions: s.sessions.map((sess) =>
-        sess.id === sessionId
-          ? {
-              ...sess,
-              title:
-                sess.title === '新创作会话' || sess.title === '续接创作会话'
-                  ? trimmed.replace(/^\/(?:gen|plan|search)\s+/i, '').slice(0, 18) ||
-                    trimmed.slice(0, 18)
-                  : sess.title,
-              updatedLabel: '刚刚',
-            }
-          : sess,
+      sessions: promoteSession(s.sessions, sessionId, (title) =>
+        title === '新创作会话' || title === '续接创作会话'
+          ? trimmed.replace(/^\/(?:gen|plan|search)\s+/i, '').slice(0, 18) ||
+            trimmed.slice(0, 18)
+          : title,
       ),
       ...(consumeAttachments && attachmentsSnapshot.length && {
         sentAttachmentsByMessage: new Map(s.sentAttachmentsByMessage).set(assistantMsg.id, attachmentsSnapshot),

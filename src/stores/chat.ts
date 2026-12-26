@@ -201,7 +201,7 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
       }),
       projects: [...s.projects, { id, name: trimmed, expanded: true, folderPath }],
       sessions: [
-        { id: sessId, projectId: id, title: '新创作会话', updatedLabel: '刚刚' },
+        { id: sessId, projectId: id, title: '新创作会话', updatedLabel: '刚刚', updatedAt: Date.now() },
         ...s.sessions,
       ],
       activeSessionId: sessId,
@@ -305,7 +305,7 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
         project.id === targetProj ? { ...project, expanded: true } : project,
       ),
       sessions: [
-        { id, projectId: targetProj, title: dailyDrawDate ? `每日一抽 · ${dailyDrawDate}` : '新创作会话', updatedLabel: '刚刚', dailyDrawDate },
+        { id, projectId: targetProj, title: dailyDrawDate ? `每日一抽 · ${dailyDrawDate}` : '新创作会话', updatedLabel: '刚刚', updatedAt: Date.now(), dailyDrawDate },
         ...s.sessions,
       ],
       activeSessionId: id,
@@ -401,7 +401,7 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
           : item,
       ),
       sessions: [
-        { id: newSessionId, projectId, title: '续接创作会话', updatedLabel: '刚刚', carryOver },
+        { id: newSessionId, projectId, title: '续接创作会话', updatedLabel: '刚刚', updatedAt: Date.now(), carryOver },
         ...s.sessions.map((sess) =>
           sess.id === targetSessionId ? { ...sess, distilledAt: carryOver.distilledAt } : sess,
         ),

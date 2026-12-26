@@ -19,7 +19,7 @@ use url::Url;
 const COMFY_RELEASES_API: &str = "https://api.github.com/repos/Comfy-Org/ComfyUI/releases/latest";
 const COMFY_MANAGER_ZIP_URL: &str =
     "https://github.com/Comfy-Org/ComfyUI-Manager/archive/refs/heads/main.zip";
-const USER_AGENT_VALUE: &str = "Ekaki/0.1.2";
+const USER_AGENT_VALUE: &str = concat!("Ekaki/", env!("CARGO_PKG_VERSION"));
 
 static INSTALL_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
@@ -85,6 +85,10 @@ pub struct ComfyInstallProgressEvent {
     pub percent: Option<u8>,
     pub downloaded_bytes: u64,
     pub total_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed_bps: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_position: Option<usize>,
     pub install_path: Option<String>,
     pub error: Option<String>,
 }
@@ -573,10 +577,12 @@ pub async fn install_comfy_portable(
         &app,
         &ComfyInstallProgressEvent {
             stage: "downloading".into(),
-            message: format!("正在下载 {safe_name}…"),
+            message: format!("正在连接 GitHub 节点准备下载 {safe_name}…"),
             percent: Some(0),
             downloaded_bytes: 0,
             total_bytes: request.asset_size,
+            speed_bps: None,
+            queue_position: None,
             install_path: None,
             error: None,
         },
@@ -620,6 +626,8 @@ pub async fn install_comfy_portable(
                             percent: cur.percent,
                             downloaded_bytes: cur.downloaded_bytes,
                             total_bytes: cur.total_bytes,
+                            speed_bps: None,
+                            queue_position: None,
                             install_path: None,
                             error: Some(msg.clone()),
                         },
@@ -627,15 +635,43 @@ pub async fn install_comfy_portable(
                     return Err(msg);
                 }
                 DownloadStatus::Cancelled => return Err("已取消安装 ComfyUI".into()),
+                DownloadStatus::Queued => {
+                    let pos = app.downloads.queue_position(&task.id);
+                    let message = match pos {
+                        Some(p) if p > 1 => format!("队列前有 {} 个任务，正在排队等待…", p - 1),
+                        _ => "已加入下载队列，等待开始…".into(),
+                    };
+                    emit_install_progress(
+                        &app,
+                        &ComfyInstallProgressEvent {
+                            stage: "queued".into(),
+                            message,
+                            percent: cur.percent,
+                            downloaded_bytes: cur.downloaded_bytes,
+                            total_bytes: cur.total_bytes,
+                            speed_bps: None,
+                            queue_position: pos,
+                            install_path: None,
+                            error: None,
+                        },
+                    );
+                }
                 _ => {
+                    let message = if cur.downloaded_bytes == 0 {
+                        "正在连接 GitHub 大文件节点并等待首包响应…".into()
+                    } else {
+                        format!("正在下载 {safe_name}…（支持断点续传）")
+                    };
                     emit_install_progress(
                         &app,
                         &ComfyInstallProgressEvent {
                             stage: "downloading".into(),
-                            message: format!("正在下载 {safe_name}…（支持断点续传）"),
+                            message,
                             percent: cur.percent,
                             downloaded_bytes: cur.downloaded_bytes,
                             total_bytes: cur.total_bytes,
+                            speed_bps: cur.speed_bps,
+                            queue_position: None,
                             install_path: None,
                             error: None,
                         },
@@ -654,6 +690,8 @@ pub async fn install_comfy_portable(
             percent: Some(100),
             downloaded_bytes: request.asset_size.unwrap_or(0),
             total_bytes: request.asset_size,
+            speed_bps: None,
+            queue_position: None,
             install_path: None,
             error: None,
         },
@@ -685,6 +723,8 @@ pub async fn install_comfy_portable(
                     percent: Some(100),
                     downloaded_bytes: request.asset_size.unwrap_or(0),
                     total_bytes: request.asset_size,
+                    speed_bps: None,
+                    queue_position: None,
                     install_path: Some(install_root.to_string_lossy().into_owned()),
                     error: None,
                 },
@@ -728,6 +768,8 @@ pub async fn install_comfy_portable(
             percent: Some(100),
             downloaded_bytes: request.asset_size.unwrap_or(0),
             total_bytes: request.asset_size,
+            speed_bps: None,
+            queue_position: None,
             install_path: Some(result.install_path.clone()),
             error: None,
         },

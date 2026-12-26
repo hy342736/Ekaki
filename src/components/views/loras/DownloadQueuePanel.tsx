@@ -88,6 +88,12 @@ export function DownloadQueuePanel({
   const finishedCount = tasks.filter(
     (t) => t.status === 'completed' || t.status === 'cancelled',
   ).length;
+  const hasOfficialHfUnfinished = tasks.some(
+    (t) =>
+      t.source === 'huggingface' &&
+      t.url.startsWith('https://huggingface.co/') &&
+      (t.status === 'downloading' || t.status === 'queued' || t.status === 'paused' || t.status === 'failed'),
+  );
 
   async function act(id: string, fn: () => Promise<unknown>, errorLabel: string) {
     setBusyId(id);
@@ -144,10 +150,21 @@ export function DownloadQueuePanel({
         </div>
       </div>
 
+      {hasOfficialHfUnfinished && (
+        <p className="border-b border-border-subtle bg-canvas px-4 py-1.5 text-[11.5px] text-ink-secondary">
+          Hugging Face 下载较慢？可开启右上角「HF 国内镜像」开关（已暂停或排队的任务会自动切换源，下载中任务暂停后继续即可保留进度切换）。
+        </p>
+      )}
       <ul className="max-h-60 divide-y divide-border-subtle overflow-y-auto">
         {tasks.map((task) => {
           const pct = task.percent ?? 0;
           const busy = busyId === task.id;
+          const sourceLabel =
+            task.source === 'huggingface'
+              ? task.url.includes('hf-mirror.com')
+                ? 'HF 镜像'
+                : 'HF 官方'
+              : SOURCE_LABEL[task.source];
           return (
             <li key={task.id} className="grid gap-1.5 px-4 py-2.5 text-[12px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -155,7 +172,7 @@ export function DownloadQueuePanel({
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span className="truncate font-medium text-ink">{task.title}</span>
                     <span className="font-mono text-[10.5px] text-ink-muted">
-                      {SOURCE_LABEL[task.source]} · models/{task.target_folder}
+                      {sourceLabel} · models/{task.target_folder}
                     </span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-ink-secondary tabular-nums">

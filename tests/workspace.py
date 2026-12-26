@@ -381,7 +381,26 @@ def verify_scroll(page):
     expect(page.get_by_role("button", name="本轮上下文")).to_have_accessible_name("本轮上下文，当前新创作")
     expect(distill_btn).to_be_disabled()
     expect(distill_btn).not_to_contain_text("已沉淀")
-    print("PASS daily session, moved session, session-scoped distill and default new-creation flow")
+    page.evaluate("""() => {
+      const p = store.getState().projects[0].id;
+      store.setState({
+        sessions: [
+          {id:'legacy_blank', projectId:p, title:'旧空白会话', updatedLabel:'昨天'},
+          {id:'legacy_chat', projectId:p, title:'旧活跃会话', updatedLabel:'三天前'},
+        ],
+        messages: [{id:'m_leg', sessionId:'legacy_chat', role:'user', content:'测试', timestamp:'12:00'}],
+        shots: [],
+        activeSessionId: 'legacy_blank',
+      });
+    }""")
+    session_rows = page.locator("#left-sidebar section button[title^='旧']")
+    expect(session_rows.first).to_have_text("旧活跃会话")
+    page.evaluate("store.getState().selectSession('legacy_blank')")
+    page.get_by_label("Ekaki 对话输入框").fill("刚发的消息")
+    page.get_by_role("button", name="发送创作需求").click()
+    page.wait_for_function("!store.getState().agentControllers.size && store.getState().sessions[0].id === 'legacy_blank'")
+    expect(session_rows.first).to_have_text("旧空白会话")
+    print("PASS daily session, moved session, session-scoped distill, default new-creation flow and live newest-first sorting")
 
 
 with sync_playwright() as playwright:
