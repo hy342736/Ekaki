@@ -10,7 +10,7 @@ import {
   sessionHasPriorActivity,
   type ContextSource,
 } from '@/lib/creativeMemory';
-import { encodeReferenceImage } from '@/lib/imageEncoding';
+import { cacheEncodedAttachment, encodeReferenceImage, evictEncodedAttachment } from '@/lib/imageEncoding';
 import { distillSessionToCarryOver, sessionCarryOverAttachments } from '@/lib/projectContext';
 import {
   compileModelRecipe,
@@ -152,12 +152,24 @@ export function isProposalVariantGenerated(
 }
 
 function releaseSessionImages(state: ChatSlice, ids: Set<string>) {
+  const stillReferenced = new Set<string>();
+  for (const message of state.messages) {
+    if (ids.has(message.sessionId)) continue;
+    for (const item of message.attachments ?? []) stillReferenced.add(item.id);
+    for (const item of message.contextImages ?? []) stillReferenced.add(item.id);
+  }
+  const release = (item: ReferenceAttachment) => {
+    if (stillReferenced.has(item.id)) return;
+    if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+    evictEncodedAttachment(item.id);
+  };
   for (const id of ids) {
-    for (const item of state.inactiveComposerDrafts.get(id)?.draftAttachments ?? []) URL.revokeObjectURL(item.previewUrl);
+    for (const item of state.inactiveComposerDrafts.get(id)?.draftAttachments ?? []) release(item);
   }
   for (const message of state.messages) {
     if (ids.has(message.sessionId)) {
-      for (const item of message.attachments ?? []) URL.revokeObjectURL(item.previewUrl);
+      for (const item of message.attachments ?? []) release(item);
+      for (const item of message.contextImages ?? []) release(item);
     }
   }
 }
@@ -671,10 +683,16 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
     }));
     try {
       const encoded = await encodeReferenceImage(file);
-      set((s) => updateSessionDraft(s, activeSessionId, ({ draftAttachments }) => ({
-        draftAttachments: draftAttachments.map((att) => att.id === id ? { ...att, ...encoded } : att),
-      })));
+      set((s) => updateSessionDraft(s, activeSessionId, ({ draftAttachments }) => {
+        if (draftAttachments.some((att) => att.id === id)) {
+          cacheEncodedAttachment(id, encoded);
+        }
+        return {
+          draftAttachments: draftAttachments.map((att) => att.id === id ? { ...att, ...encoded } : att),
+        };
+      }));
     } catch (error) {
+      evictEncodedAttachment(id);
       URL.revokeObjectURL(previewUrl);
       set((s) => updateSessionDraft(s, activeSessionId, ({ draftAttachments }) => ({
         draftAttachments: draftAttachments.filter((att) => att.id !== id),
@@ -685,8 +703,13 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
 
   removeDraftAttachment: (id) => {
     const target = get().draftAttachments.find((a) => a.id === id);
-    if (target && !get().messages.some((message) => message.attachments?.some((item) => item.id === id))) {
-      URL.revokeObjectURL(target.previewUrl);
+    const referenced = get().messages.some((message) =>
+      message.attachments?.some((item) => item.id === id) ||
+      message.contextImages?.some((item) => item.id === id),
+    );
+    if (target && !referenced) {
+      if (target.previewUrl.startsWith('blob:')) URL.revokeObjectURL(target.previewUrl);
+      evictEncodedAttachment(id);
     }
     set((s) => ({
       draftAttachments: s.draftAttachments.filter((a) => a.id !== id),

@@ -11,7 +11,7 @@ import type { ImageContent } from '@earendil-works/pi-ai';
 import { agentApprovalDenied, approveAgentAction } from '@/lib/agentPermissions';
 import { creativeMemoryInstructions, imageSource, sessionHasPriorActivity } from '@/lib/creativeMemory';
 import { resolveMentions } from '@/lib/mentions';
-import { encodeReferenceImage, encodeShotReference } from '@/lib/imageEncoding';
+import { cacheEncodedAttachment, encodeImageUrl, encodeShotReference, getCachedEncodedAttachment } from '@/lib/imageEncoding';
 import { addAvoidRule } from '@/lib/s1Api';
 import {
   generateImageApi,
@@ -428,10 +428,16 @@ export function runSendChatPrompt(
         return;
       }
 
-      const imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item, index) => {
-        const uploaded = attachmentsSnapshot[index];
+      const imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item) => {
+        const uploaded = attachmentsSnapshot.find((att) => att.id === item.id);
+        const cacheable = !item.shotId && !item.id.startsWith('card:');
         if (uploaded?.dataBase64 && uploaded.mimeType) {
+          if (cacheable) cacheEncodedAttachment(item.id, { dataBase64: uploaded.dataBase64, mimeType: uploaded.mimeType });
           return { type: 'image', data: uploaded.dataBase64, mimeType: uploaded.mimeType };
+        }
+        if (cacheable) {
+          const cached = getCachedEncodedAttachment(item.id);
+          if (cached) return { type: 'image', data: cached.dataBase64, mimeType: cached.mimeType };
         }
         try {
           if (item.shotId) {
@@ -440,12 +446,11 @@ export function runSendChatPrompt(
             const encoded = await encodeShotReference(shot);
             return { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType };
           }
-          const blob = await (await fetch(item.previewUrl)).blob();
-          if (!blob.type.startsWith('image/')) throw new Error('请重新添加图片');
-          const encoded = await encodeReferenceImage(new File([blob], item.name, { type: blob.type }));
+          const encoded = await encodeImageUrl(item.previewUrl);
+          if (cacheable) cacheEncodedAttachment(item.id, encoded);
           return { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType };
         } catch (error) {
-          throw new Error(`无法读取参考图「${item.name}」：${String(error)}`);
+          throw new Error(`无法读取参考图「${item.name}」：${error instanceof Error ? error.message : String(error)}`);
         }
       }));
       const attachmentSummary = contextImages.map((item, index) => {

@@ -10,6 +10,12 @@ def verify(page):
     button = lambda name: page.get_by_role("button", name=name, exact=True)
     page.evaluate("""() => {
       window.noPlan = true;
+      window.originalFetch = window.fetch;
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (/^(?:blob|file):/i.test(url)) return Promise.reject(new TypeError('Failed to fetch'));
+        return window.originalFetch.call(window, input, init);
+      };
       const s = store.getState();
       store.setState({excludedContext:[],freshMix:undefined, characters:[{...s.characters[0],avatarUrl:'/atelier-cover.webp'}]});
       window.originalInvoke = __TAURI_INTERNALS__.invoke;
@@ -38,6 +44,32 @@ def verify(page):
       return pixels(calls[0])?.length===2 && JSON.stringify(pixels(calls[0]))===JSON.stringify(pixels(calls.at(-1)))
         && !store.getState().messages.at(-2).attachments && !store.getState().draftAttachments.length;
     }"""), "Follow-up lost image content"
+    page.evaluate("""async () => {
+      let failOnce = true;
+      __TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command === 'fetch_llm_completion' && failOnce) {
+          failOnce = false;
+          throw new Error('simulated network blip');
+        }
+        return originalInvoke(command, args);
+      };
+      await store.getState().sendChatPrompt('再追问一次质感');
+      const failed = store.getState().messages.at(-1);
+      if (!failed?.isError || !failed.retryDraft) throw new Error('expected retryable error message');
+      store.getState().retryFailedMessage(failed.id);
+    }""")
+    page.wait_for_function("!store.getState().agentControllers.size")
+    assert page.evaluate("""async () => {
+      __TAURI_INTERNALS__.invoke = originalInvoke;
+      window.fetch = window.originalFetch;
+      const pixels = body => JSON.stringify(body).match(/data:image[^"]+/g);
+      if (JSON.stringify(pixels(calls[0])) !== JSON.stringify(pixels(calls.at(-1)))) {
+        throw new Error('Retried follow-up lost cached reference image pixels');
+      }
+      const { withImageRetryNonce } = await import('/src/lib/comfyOutput.ts');
+      const retried = withImageRetryNonce('comfy-output://view?filename=a.png&_retry=1', 2);
+      return retried === 'comfy-output://view?filename=a.png&_retry=2';
+    }"""), "Failed retry or retry URL nonce check"
     page.get_by_role("button", name="本轮上下文，当前延续创作").click()
     previous = page.get_by_role("switch", name="使用上轮参考图")
     expect(previous).to_be_checked()

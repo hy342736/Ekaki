@@ -57,7 +57,9 @@ export function withImageRetryNonce(imageUrl: string, nonce: number): string {
     return imageUrl;
   }
   try {
-    const url = new URL(imageUrl, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const base = origin && origin !== 'null' ? origin : 'http://localhost';
+    const url = new URL(imageUrl, base);
     url.searchParams.set('_retry', String(nonce));
     if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(imageUrl)) {
       return url.toString();
