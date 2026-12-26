@@ -1,9 +1,5 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Cpu } from 'lucide-react';
-import {
-  MarineAmbientPixels,
-  MarineCornerHalftone,
-} from '@/components/comfy/MarinePixelBackdrop';
 import { CustomWorkflowLibrary, type WorkflowFileProps } from '@/components/views/profiles/CustomWorkflowLibrary';
 import { BUILTIN_PROFILES } from '@/data/modelProfiles';
 import { compileModelRecipe, isTauriRuntime } from '@/lib/tauri-ipc';
@@ -96,14 +92,11 @@ export function DialectProfilesView(props: WorkflowFileProps) {
   }, [comfyEnv, comfyInstallPath]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-app">
-      <MarineAmbientPixels variant="constellation" />
-      <MarineCornerHalftone />
-
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-          <div className="border-b border-border-subtle/80 pb-4">
-            <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">
+          <div className="border-b border-border-subtle/55 pb-4">
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">
               底模方言与工作流
             </h1>
             <p className="mt-1 text-[13px] text-ink-secondary">
@@ -132,10 +125,10 @@ export function DialectProfilesView(props: WorkflowFileProps) {
                     type="button"
                     onClick={() => setActiveProfileId(prof.id)}
                     className={cn(
-                      'flex flex-col gap-2.5 rounded-card border bg-surface p-4 text-left shadow-subtle transition-all',
+                      'flex flex-col gap-2.5 rounded-card border bg-surface p-4 text-left shadow-none transition-all',
                       active
-                        ? 'border-primary/70 ring-1 ring-primary/20 shadow-card'
-                        : 'border-border-subtle/85 hover:border-primary/45 hover:shadow-card',
+                        ? 'border-primary/65 bg-primary-soft/25 ring-1 ring-primary/15'
+                        : 'border-border-subtle/65 hover:border-border-strong/80 hover:bg-app/25',
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -198,7 +191,7 @@ export function DialectProfilesView(props: WorkflowFileProps) {
                 本机 ComfyUI 未扫描到底模文件。
               </p>
             ) : (
-              <ul className="flex flex-col divide-y divide-border-subtle/80 rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
+              <ul className="flex flex-col divide-y divide-border-subtle/55 rounded-card border border-border-subtle/65 bg-surface shadow-none">
                 {installed.map((model) => (
                   <li key={model.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2.5">
                     <span className="flex min-w-0 items-center gap-2">

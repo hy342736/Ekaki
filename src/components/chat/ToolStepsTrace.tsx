@@ -26,24 +26,14 @@ export function ToolStepsTrace({ steps }: { steps: ToolStep[] }) {
   }
 
   return (
-    <div
-      className={cn(
-        'text-ink-secondary transition-all duration-150',
-        expanded
-          ? 'w-full rounded-card border border-border-subtle/85 bg-surface/90 px-3 py-2 shadow-subtle'
-          : 'w-fit max-w-full rounded-full border border-border-subtle/75 bg-surface/75 px-3 py-1 hover:border-border-strong/80 hover:bg-surface',
-      )}
-    >
+    <div className="w-full text-ink-muted">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        className={cn(
-          'flex items-center gap-2 text-left',
-          expanded ? 'w-full justify-between' : 'max-w-full',
-        )}
+        className="inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-1 text-left transition-colors hover:bg-app hover:text-ink-secondary"
       >
-        <span className="flex min-w-0 items-center gap-2 font-mono text-[11.5px] font-semibold text-ink-secondary">
+        <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium">
           {runningTool || waitingForModel ? (
             <Loader2
               className="size-3.5 shrink-0 animate-spin text-primary"
@@ -76,7 +66,7 @@ export function ToolStepsTrace({ steps }: { steps: ToolStep[] }) {
       </button>
 
       {expanded ? (
-        <div className="mt-2.5 ml-1.5 flex flex-col gap-2 border-l border-border-subtle/90 pt-0.5 pl-3.5">
+        <div className="mt-2 ml-2.5 flex flex-col gap-2 border-l border-border-subtle/75 pl-4">
           {steps.map((step) => (
             <div
               key={step.id}
@@ -123,7 +113,7 @@ export function ToolStepsTrace({ steps }: { steps: ToolStep[] }) {
                 </div>
               </div>
               {step.durationMs !== undefined ? (
-                <span className="shrink-0 rounded-full border border-border-subtle/75 bg-canvas px-2 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+                <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
                   {step.durationMs}ms
                 </span>
               ) : null}

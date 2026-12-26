@@ -117,8 +117,8 @@ export function AboutSettingsSection() {
 
   return (
     <section id="settings-about" className="flex flex-col gap-4 pb-2">
-      <div className="overflow-hidden rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
-        <div className="border-b border-border-subtle/80 bg-surface px-6 py-5">
+      <div className="overflow-hidden rounded-card border border-border-subtle/60 bg-surface shadow-none">
+        <div className="border-b border-border-subtle/55 bg-surface px-6 py-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <StudioIdentityMark />
@@ -145,13 +145,13 @@ export function AboutSettingsSection() {
 
         <div className="flex flex-col gap-4 p-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1 rounded-control border border-border-subtle bg-canvas px-3.5 py-2.5">
+            <div className="flex flex-col gap-1 rounded-control border border-border-subtle/55 bg-app/45 px-3.5 py-2.5">
               <span className="text-[11px] font-semibold text-ink-muted">当前运行时</span>
               <span className="font-mono text-[12.5px] font-semibold text-ink">
                 {desktop ? '桌面端（Electron + ekaki-core）' : '浏览器预览模式'}
               </span>
             </div>
-            <div className="flex flex-col gap-1 rounded-control border border-border-subtle bg-canvas px-3.5 py-2.5">
+            <div className="flex flex-col gap-1 rounded-control border border-border-subtle/55 bg-app/45 px-3.5 py-2.5">
               <span className="text-[11px] font-semibold text-ink-muted">开源协议</span>
               <span className="font-mono text-[12.5px] font-semibold text-ink">
                 Apache-2.0 · Pure Local Mode
@@ -160,7 +160,7 @@ export function AboutSettingsSection() {
           </div>
 
           {logDir ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-control border border-border-subtle bg-canvas px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-control border border-border-subtle/55 bg-app/45 px-3.5 py-2.5">
               <Terminal className="size-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
               <span className="text-[12px] font-medium text-ink-muted">日志目录：</span>
               <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink">
@@ -190,7 +190,7 @@ export function AboutSettingsSection() {
       </div>
 
       {/* Sibling Card: Software Updates */}
-      <div className="rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
+      <div className="rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
           <div className="flex items-start gap-3">
             <span
@@ -377,7 +377,7 @@ export function AboutSettingsSection() {
             </div>
           )}
 
-          <div className="flex items-start gap-2 rounded-control border border-border-subtle bg-canvas px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-secondary">
+          <div className="flex items-start gap-2 rounded-control border border-border-subtle/55 bg-app/45 px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-secondary">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-keep" aria-hidden="true" />
             <p>
               <span className="font-semibold text-ink">升级不丢失任何创作数据：</span>

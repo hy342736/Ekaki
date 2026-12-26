@@ -110,7 +110,7 @@ export function DownloadQueuePanel({
   return (
     <section
       aria-label="下载队列"
-      className="overflow-hidden rounded-card border border-border-subtle/85 bg-surface shadow-subtle"
+      className="overflow-hidden rounded-card border border-border-subtle/65 bg-surface shadow-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-2.5">
         <div className="flex items-center gap-2 text-[12.5px] font-semibold text-ink">

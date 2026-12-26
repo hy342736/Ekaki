@@ -268,12 +268,12 @@ export function RecipeProposalList({
   return (
     <section
       aria-label={title}
-      className="@container rounded-card border border-border-subtle/85 bg-surface px-4 py-3 shadow-card"
+      className="@container rounded-[16px] border border-border-subtle/65 bg-surface px-4 py-3 shadow-subtle"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
-          <h3 className="truncate font-serif text-[14.5px] font-semibold text-ink">
+          <h3 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-ink">
             {title}
           </h3>
           {multiple && <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-muted">{proposals.length} 版</span>}
@@ -290,7 +290,7 @@ export function RecipeProposalList({
         </Button>}
       </div>
 
-      <ul className="divide-y divide-border-subtle/70 border-t border-border-subtle/80">
+      <ul className="divide-y divide-border-subtle/50 border-t border-border-subtle/55">
         {resolved.map(({ source, draft, variant, cardVariant, errors, stale }) => {
           const isGenerated = Boolean(generatedVariantIds?.has(source.id));
           const isGenerating = Boolean(generatingVariantIds?.has(source.id));
@@ -312,7 +312,7 @@ export function RecipeProposalList({
               <div className="flex flex-col gap-2.5 @min-[560px]:flex-row @min-[560px]:items-start @min-[560px]:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h4 className="font-serif text-[15px] font-semibold leading-snug text-ink">
+                    <h4 className="text-[14.5px] font-semibold leading-snug tracking-[-0.01em] text-ink">
                       {source.title}
                     </h4>
                     {isGenerating ? (

@@ -126,7 +126,7 @@ export function WhiteboxRecipeCard({ messageId, recipe }: { messageId: string; r
     : null;
 
   return (
-    <section className="@container overflow-hidden rounded-card border border-border-subtle/85 bg-surface/90 shadow-turn-user">
+    <section className="@container overflow-hidden rounded-[16px] border border-border-subtle/65 bg-surface shadow-subtle">
       <div className="flex min-h-10 items-center gap-1 px-2.5 py-0.5">
         <button
           type="button"
@@ -135,9 +135,9 @@ export function WhiteboxRecipeCard({ messageId, recipe }: { messageId: string; r
           onClick={() => setExpanded(!expanded)}
           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control px-1.5 text-left hover:bg-surface-subtle/60"
         >
-          <span className="shrink-0 font-serif text-[14px] font-semibold text-ink">创作配方</span>
+          <span className="shrink-0 text-[13.5px] font-semibold tracking-[-0.01em] text-ink">创作配方</span>
           {pipelineBadge && (
-            <span className={cn('shrink-0 rounded-chip px-1.5 py-0.5 text-[10.5px] font-medium', pipelineBadge.className)}>{pipelineBadge.label}</span>
+            <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium', pipelineBadge.className)}>{pipelineBadge.label}</span>
           )}
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-secondary tabular-nums" title={summary}>{summary}</span>
           <ChevronDown className={cn('size-4 shrink-0 text-ink-secondary transition-transform', expanded && 'rotate-180')} aria-hidden="true" />

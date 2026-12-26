@@ -37,7 +37,7 @@ const referenceActions = {
   character: '保留角色外貌与服装，重新设计姿势和环境',
   style: '提炼线条、色彩与光影，重新设计画面内容',
 };
-const toolButton = 'grid size-7 shrink-0 place-items-center rounded-control text-ink-secondary hover:bg-surface-subtle hover:text-primary-text';
+const toolButton = 'grid size-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-app hover:text-ink';
 const selectClass = 'h-8 w-full min-w-0 rounded-control border border-border-subtle bg-canvas px-2 text-[12px] text-ink';
 
 export function BottomAgentComposer() {
@@ -297,8 +297,8 @@ export function BottomAgentComposer() {
   };
 
   return (
-    <div className="relative z-20 flex-none px-3 pt-2 pb-3 sm:px-5">
-      <div className="@container mx-auto max-w-[820px]">
+    <div className="relative z-20 flex-none px-3 pt-1.5 pb-3 sm:px-5">
+      <div className="@container mx-auto max-w-[760px]">
         {agentMode && <ConversationContext />}
         <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(event) => {
           addReferences(event.target.files);
@@ -316,7 +316,7 @@ export function BottomAgentComposer() {
             setDragOver(false);
             if (agentMode) addReferences(event.dataTransfer.files);
           }}
-          className={`rounded-[18px] border bg-surface px-3.5 pt-3 pb-0 shadow-composer transition-all duration-150 focus-within:border-primary/65 focus-within:shadow-composer-focus focus-within:ring-2 focus-within:ring-primary/10 ${dragOver ? 'border-primary ring-2 ring-primary/20' : 'border-border-subtle/90'}`}
+          className={`rounded-[24px] border bg-surface px-4 pt-3.5 pb-2.5 shadow-composer transition-all duration-150 focus-within:border-border-strong/85 focus-within:shadow-composer-focus ${dragOver ? 'border-primary ring-2 ring-primary/15' : 'border-border-subtle/75'}`}
         >
           {agentMode && draftAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -384,10 +384,10 @@ export function BottomAgentComposer() {
             placeholder={automatic ? '描述创作目标、要延续的画风，或粘贴素材清单…' : direct ? '输入完整提示词，直接提交 ComfyUI…'
               : includedImages.some((item) => item.revision) ? '想保留什么，改动哪里？' : '描述画面，或拖入参考图…'}
             aria-label={direct ? '本机 ComfyUI 提示词' : 'Ekaki 对话输入框'}
-            className="block max-h-36 min-h-12 [field-sizing:content] w-full resize-none bg-transparent px-1 text-sm leading-6 text-ink placeholder:text-ink-secondary focus:shadow-none focus:outline-none"
+            className="block max-h-36 min-h-11 [field-sizing:content] w-full resize-none bg-transparent px-1 text-[14.5px] leading-[1.6] text-ink placeholder:text-ink-muted/85 focus:shadow-none focus:outline-none"
           />
 
-          <div className="flex min-w-0 items-center gap-1 border-t border-border-subtle/50 pt-1.5">
+          <div className="mt-1.5 flex min-w-0 items-center gap-1">
             <div className="flex shrink-0 items-center" aria-label="创作素材">
               {agentMode && (
                 <button type="button" className={toolButton} title="添加参考图（供对话模型识图）" aria-label="添加参考图" onClick={() => fileInput.current?.click()}>
@@ -481,7 +481,7 @@ export function BottomAgentComposer() {
                   type="button"
                   aria-label="创作设置"
                   title={`${modeLabel} · ${localSummary}${hasTuning ? ` · ${tuningTag || '已微调'}` : ''}`}
-                  className={`flex h-7 min-w-7 max-w-72 items-center gap-1.5 rounded-control px-2 text-[11.5px] transition-colors hover:bg-surface-subtle ${hasTuning ? 'bg-primary-soft font-medium text-primary-text' : 'text-ink-secondary'}`}
+                  className={`flex h-7.5 min-w-7 max-w-72 items-center gap-1.5 rounded-full px-2.5 text-[12px] transition-colors hover:bg-app hover:text-ink ${hasTuning ? 'bg-primary-soft font-medium text-primary-text' : 'text-ink-secondary'}`}
                 >
                   <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden min-w-0 truncate @min-[370px]:inline">
@@ -558,7 +558,7 @@ export function BottomAgentComposer() {
                   type="button"
                   aria-label="LoRA 组合"
                   title="LoRA 组合"
-                  className={`flex h-7 shrink-0 items-center gap-1 rounded-control px-1.5 text-[11.5px] font-semibold hover:bg-surface-subtle ${selectedLoraCount ? 'bg-primary-soft text-primary-text' : 'text-ink-secondary'}`}
+                  className={`flex h-7.5 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors hover:bg-app hover:text-ink ${selectedLoraCount ? 'bg-primary-soft text-primary-text' : 'text-ink-secondary'}`}
                 >
                   <Layers className="size-3.5" aria-hidden="true" />
                   <span className="hidden @min-[370px]:inline">LoRA</span>
@@ -582,10 +582,10 @@ export function BottomAgentComposer() {
                       aria-label={`联网模式：${WEB_SEARCH_MODE_OPTIONS[webSearchMode].label}`}
                       title={`联网模式：${WEB_SEARCH_MODE_OPTIONS[webSearchMode].label} · ${WEB_SEARCH_MODE_OPTIONS[webSearchMode].description}`}
                       className={cn(
-                        'grid size-7 shrink-0 place-items-center rounded-control transition-colors hover:bg-surface-subtle',
+                        'grid size-7.5 shrink-0 place-items-center rounded-full transition-colors hover:bg-app hover:text-ink',
                         webSearchMode === 'off'
-                          ? 'text-ink-muted hover:text-ink-secondary'
-                          : 'text-ink-secondary hover:text-primary-text',
+                          ? 'text-ink-muted'
+                          : 'text-ink-secondary',
                       )}
                     >
                       <Globe className="size-3.5" aria-hidden="true" />
@@ -624,10 +624,9 @@ export function BottomAgentComposer() {
                   onClick={abortAgentTurn}
                   aria-label="停止回复"
                   title="停止当前 Agent 回复"
-                  className="inline-flex size-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-danger text-ink-on-dark transition-colors hover:opacity-90 @min-[580px]:w-auto @min-[580px]:px-3.5"
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-danger text-ink-on-dark transition-all hover:opacity-90 active:scale-[0.96]"
                 >
                   <Square className="size-3.5 fill-current" aria-hidden="true" />
-                  <span className="hidden text-xs font-semibold @min-[580px]:inline">停止</span>
                 </button>
               ) : (
                 <button
@@ -635,21 +634,27 @@ export function BottomAgentComposer() {
                   onClick={() => handleSend()}
                   disabled={automatic ? !draft.trim() || invalidCount : !draft.trim() && (!agentMode || !includedImages.length)}
                   aria-label={automatic ? '开始自动创作' : agentMode ? '发送创作需求' : '生成图片'}
-                  className="inline-flex size-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-ink-on-dark shadow-btn-primary transition-all duration-150 hover:bg-primary-hover active:scale-[0.98] disabled:cursor-default disabled:bg-surface-subtle disabled:text-ink-muted disabled:shadow-none @min-[580px]:w-auto @min-[580px]:px-3.5"
+                  title={automatic ? '开始自动创作' : agentMode ? '发送 (Enter)' : '生成图片'}
+                  className={cn(
+                    'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-ink-on-dark shadow-btn-primary transition-all duration-150 hover:bg-primary-hover active:scale-[0.96] disabled:cursor-default disabled:bg-app disabled:text-ink-muted/70 disabled:shadow-none',
+                    automatic ? 'px-3.5' : 'w-8',
+                  )}
                 >
-                  <span className="hidden text-xs font-semibold @min-[580px]:inline">{automatic ? '开始创作' : agentMode ? '发送' : '直出'}</span>
-                  <ArrowUp className="size-4" aria-hidden="true" />
+                  {automatic && <span className="text-xs font-semibold">开始创作</span>}
+                  <ArrowUp className="size-4" strokeWidth={2.2} aria-hidden="true" />
                 </button>
               )}
             </div>
           </div>
-          <fieldset disabled={agentMode && isAgentRunning} className="-mx-3.5 mt-2 flex min-w-0 flex-wrap items-center gap-1 rounded-b-[17px] border-t border-border-subtle/60 bg-canvas/70 px-3 py-1.5 text-[11.5px] text-ink-secondary">
+        </div>
+
+        <fieldset disabled={agentMode && isAgentRunning} className="mt-2 flex min-w-0 flex-wrap items-center gap-1 px-2 text-[11.5px] text-ink-muted">
               <select aria-label="本机工作流" title={localSummary} value={selectedComfyWorkflow}
                 onChange={(event) => {
                   const id = event.target.value;
                   setSelectedComfyWorkflow(id, savedWorkflows.find((item) => item.id === id)?.template);
                 }}
-                className="h-7 max-w-48 truncate rounded-control border border-transparent bg-transparent px-1.5 font-medium text-primary-text transition-colors hover:border-border-subtle/85 hover:bg-surface">
+                className="h-7 max-w-48 truncate rounded-full border border-transparent bg-transparent px-2 font-medium text-ink-secondary transition-colors hover:bg-app hover:text-ink">
                 <option value="">自动匹配工作流</option>
                 {selectedComfyWorkflow && !selectedSavedWorkflow && !availableWorkflows.includes(selectedComfyWorkflow) && (
                   <option value={selectedComfyWorkflow}>{customWorkflowSelected ? '已选自定义工作流' : selectedComfyWorkflow}</option>
@@ -671,7 +676,7 @@ export function BottomAgentComposer() {
                 )}
               </select>
               <select aria-label="画幅尺寸" title={sizeTitle} disabled={fixedSize}
-                value={displayedSize} className="h-7 max-w-36 rounded-control border border-transparent bg-transparent px-1.5 font-mono tabular-nums transition-colors hover:border-border-subtle/85 hover:bg-surface disabled:text-ink-muted"
+                value={displayedSize} className="h-7 max-w-36 rounded-full border border-transparent bg-transparent px-2 font-mono tabular-nums transition-colors hover:bg-app hover:text-ink disabled:text-ink-muted/60"
                 onChange={(event) => {
                   if (event.target.value === 'custom') { setTuningOpen(true); setCreationOpen(true); return; }
                   const [width, height] = event.target.value.split('×');
@@ -687,16 +692,16 @@ export function BottomAgentComposer() {
               {!plan && <button type="button" role="switch" aria-label="二采" aria-checked={twoStage}
                 disabled={!pipelineEditable} title={pipelineEditable ? '二次采样，保持指定的成图尺寸' : '采样由工作流决定'}
                 onClick={() => setPipelineMode(twoStage ? 'single_pass' : 'two_stage_hires')}
-                className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-1.5 hover:bg-app aria-checked:text-primary-text disabled:text-ink-muted">
+                className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 transition-colors hover:bg-app hover:text-ink aria-checked:text-primary-text disabled:text-ink-muted/60">
                 二采<span className={`flex h-3.5 w-6 items-center rounded-full px-0.5 ${twoStage ? 'justify-end bg-primary' : 'bg-border-strong'}`}><span className="size-2.5 rounded-full bg-surface" /></span>
               </button>}
               <CompositionMenu key={selectedComfyWorkflow} disabled={!canTune} plan={plan} quick={twoStage && !customWorkflowSelected} />
-              {!automatic && !customWorkflowSelected && <select aria-label="生成数量" className="h-7 rounded-control border border-transparent bg-transparent px-1 transition-colors hover:border-border-subtle/85 hover:bg-surface" value={editableDraft.batchCount || '1'}
+              {!automatic && !customWorkflowSelected && <select aria-label="生成数量" className="h-7 rounded-full border border-transparent bg-transparent px-2 transition-colors hover:bg-app hover:text-ink" value={editableDraft.batchCount || '1'}
                 onChange={(event) => setGenerationDraft({ ...generationDraft, batchCount: event.target.value })}>
                 {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count} 张</option>)}
               </select>}
               {agentMode && <button type="button" aria-pressed={automatic} onClick={() => setAutomatic(!automatic)}
-                className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2 hover:bg-app aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text">
+                className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 transition-colors hover:bg-app hover:text-ink aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text">
                 <Sparkles className="size-3.5" aria-hidden="true" />自动创作
               </button>}
               {automatic && <div className="mt-1.5 flex w-full flex-wrap items-center gap-2 rounded-control border border-primary/25 bg-primary-soft/50 px-2.5 py-1.5">
@@ -739,11 +744,10 @@ export function BottomAgentComposer() {
                     }} />
                 </label>
               </div>}
-          </fieldset>
-        </div>
+        </fieldset>
 
         {(leftSidebarCollapsed || (vramUsedGb !== null && vramTotalGb !== null)) && (
-          <div className="mt-1.5 flex items-center px-1 text-[10.5px] text-ink-secondary">
+          <div className="mt-1 flex items-center px-2.5 text-[10.5px] text-ink-muted">
             {leftSidebarCollapsed && (
               <span className="inline-flex items-center gap-1.5">
                 <span aria-hidden="true" className={`size-1.5 rounded-full ${comfyConnected ? 'bg-keep' : 'bg-ink-muted'}`} />

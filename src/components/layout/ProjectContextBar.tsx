@@ -28,7 +28,7 @@ const FORMAT_LABEL: Record<WorkflowTopology['format'], string> = {
 };
 
 const sectionTitle = 'text-[11px] font-semibold text-ink-secondary';
-const actionButton = 'flex h-6.5 items-center gap-1 rounded-control px-2 text-[11.5px] font-medium text-ink-secondary transition-colors hover:bg-surface-subtle/85 hover:text-primary-text';
+const actionButton = 'flex h-6.5 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-ink-muted transition-colors hover:bg-app hover:text-ink';
 
 function TopologySection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -96,7 +96,7 @@ export function ProjectContextBar({
   }
 
   return (
-    <div className="flex-none border-b border-border-subtle/50 bg-app/65 px-3 py-1 @min-[700px]:px-6">
+    <div className="flex-none border-b border-border-subtle/35 bg-surface px-3 py-1 @min-[700px]:px-6">
       <input
         ref={fileInput}
         type="file"
@@ -115,7 +115,7 @@ export function ProjectContextBar({
               type="button"
               title={selectedTopology ? `${selectedTopology.title} · ${selectedTopology.nodeCount} 节点` : '工作流透视'}
               aria-label="工作流透视"
-              className={`flex h-6.5 min-w-0 items-center gap-1.5 rounded-control border px-2 text-[11.5px] transition-colors ${selectedTopology ? 'border-primary/25 bg-primary-soft/80 text-primary-text' : 'border-transparent bg-transparent text-ink-secondary hover:border-border-subtle hover:bg-surface hover:text-ink'}`}
+              className={`flex h-6.5 min-w-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors ${selectedTopology ? 'border-primary/20 bg-primary-soft/75 text-primary-text' : 'border-transparent bg-transparent text-ink-muted hover:bg-app hover:text-ink'}`}
             >
               {topologyLoading
                 ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
@@ -301,7 +301,7 @@ export function ProjectContextBar({
                 ? '该对话已沉淀；点击可重新提炼并开启延续创作的新对话'
                 : '提炼当前对话的工作流、配方和保留图参考，开启延续创作的新对话'
           }
-          className="ml-auto flex h-6.5 shrink-0 items-center gap-1.5 rounded-control px-2 text-[11.5px] font-semibold text-primary-text transition-colors hover:bg-primary-soft/85 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+          className="ml-auto flex h-6.5 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors hover:bg-app hover:text-primary-text disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
         >
           <MessageSquarePlus className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden @min-[420px]:inline">沉淀并开新对话</span>

@@ -33,7 +33,7 @@ export const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          'ekaki-dialog-enter app-no-drag fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-float border border-border-subtle/90 bg-surface p-6 text-ink shadow-float focus:outline-none',
+          'ekaki-dialog-enter app-no-drag fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-[20px] border border-border-subtle/60 bg-surface p-6 text-ink shadow-float focus:outline-none',
           className,
         )}
         {...props}

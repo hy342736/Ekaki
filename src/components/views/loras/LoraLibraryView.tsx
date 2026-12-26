@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react';
-import { MarineAmbientPixels, MarineCornerHalftone } from '@/components/comfy/MarinePixelBackdrop';
 import { LoraProfileEditor } from '@/components/layout/LoraProfileEditor';
 import { CivitaiResourcesView } from './CivitaiResourcesView';
 import { listLocalModels } from '@/lib/localModels';
@@ -163,14 +162,11 @@ export function LoraLibraryView() {
   );
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-app">
-      <MarineAmbientPixels variant="constellation" />
-      <MarineCornerHalftone />
-
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/80 pb-4">
-            <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">LoRA 信息管理</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/55 pb-4">
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">LoRA 信息管理</h1>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => { setHubQuery(''); setShowResources('kits'); }} className="rounded-control border border-primary/35 bg-primary-soft px-3 py-1.5 text-[12px] font-semibold text-primary-text shadow-subtle transition-colors hover:bg-surface-hover">
                 模型中心（套装 / HF）

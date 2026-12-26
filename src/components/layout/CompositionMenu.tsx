@@ -17,7 +17,7 @@ export function CompositionMenu({ plan, quick, disabled }: { plan?: Composition;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger disabled={disabled} aria-label="组合工作流" title={disabled ? '正在读取工作流或绑定不可用' : '组合二采与放大'}
-        className="flex h-7 items-center gap-1 rounded-control px-1.5 hover:bg-app disabled:text-ink-muted data-[active=true]:bg-primary-soft data-[active=true]:text-primary-text" data-active={!!plan}>
+        className="flex h-7 items-center gap-1 rounded-full px-2 transition-colors hover:bg-app hover:text-ink disabled:text-ink-muted/60 data-[active=true]:bg-primary-soft data-[active=true]:text-primary-text" data-active={!!plan}>
         <Layers2 className="size-3.5" />{plan ? compositionLabel(plan) : '组合'}
       </Popover.Trigger>
       <Popover.Portal>

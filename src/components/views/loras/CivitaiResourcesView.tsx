@@ -188,19 +188,19 @@ export function CivitaiResourcesView({
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
       <div className="mx-auto grid w-full max-w-7xl shrink-0 gap-3 px-4 pt-4 pb-3 sm:px-8">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/80 pb-4">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/55 pb-4">
           <div className="flex items-center gap-3">
             <button type="button" onClick={() => onBack(downloadedAny)} className={action}>
               <ArrowLeft className="size-4" aria-hidden="true" /> 本地 LoRA
             </button>
-            <h1 className="font-serif text-[22px] font-bold text-ink">模型中心</h1>
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">模型中心</h1>
           </div>
 
           {desktop && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-2 rounded-full border border-border-subtle/85 bg-surface px-3 py-1.5 text-[11.5px] text-ink-secondary shadow-subtle">
+              <div className="flex items-center gap-2 rounded-full bg-app px-3 py-1.5 text-[11.5px] text-ink-secondary">
                 <Globe className="size-3.5 text-primary-text" aria-hidden="true" />
                 <span>HF 国内镜像</span>
                 <Switch

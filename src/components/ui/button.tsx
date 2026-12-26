@@ -11,9 +11,9 @@ const buttonVariants = cva(
         primary:
           'rounded-control bg-primary text-ink-on-dark shadow-btn-primary hover:bg-primary-hover',
         secondary:
-          'rounded-control border border-border-subtle bg-surface text-ink-secondary shadow-subtle hover:border-border-strong hover:bg-canvas hover:text-ink',
+          'rounded-control border border-border-subtle/75 bg-surface text-ink-secondary shadow-subtle hover:border-border-strong/75 hover:bg-app/80 hover:text-ink',
         ghost:
-          'rounded-control text-ink-secondary hover:bg-surface-subtle/80 hover:text-ink',
+          'rounded-control text-ink-secondary hover:bg-app/90 hover:text-ink',
         danger:
           'rounded-control bg-danger text-ink-on-dark shadow-subtle hover:opacity-90',
         soft:

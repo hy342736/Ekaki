@@ -49,12 +49,12 @@ export function ConversationContext() {
     item.excluded.length === excluded.length && item.excluded.every((id) => excluded.includes(id)));
   const Icon = mode?.icon ?? Layers3;
   return (
-    <div className="mb-1.5 flex min-w-0 items-center gap-2 px-1 text-xs">
+    <div className="mb-1.5 flex min-w-0 items-center gap-2 px-2 text-xs">
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
           <button type="button" aria-label={`本轮上下文，当前${mode?.name ?? '自定义'}`}
             title={`上下文 · ${mode?.name ?? '自定义'}`}
-            className="flex h-6.5 shrink-0 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors hover:border-border-subtle/80 hover:bg-surface data-[state=open]:border-primary/25 data-[state=open]:bg-primary-soft data-[state=open]:text-primary-text">
+            className="flex h-6.5 shrink-0 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-[11.5px] font-medium text-ink-muted transition-colors hover:bg-app hover:text-ink data-[state=open]:bg-primary-soft data-[state=open]:text-primary-text">
             <Icon className="size-3.5" aria-hidden />
             上下文<ChevronDown className="size-3" aria-hidden />
           </button>

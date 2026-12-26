@@ -150,11 +150,11 @@ export function StarterKitsTab({ onQueued }: { onQueued: () => void }) {
             return (
               <article
                 key={kit.id}
-                className="flex flex-col gap-3 rounded-card border border-border-subtle/85 bg-surface p-4 shadow-subtle transition-shadow hover:shadow-card"
+                className="flex flex-col gap-3 rounded-card border border-border-subtle/65 bg-surface p-4 shadow-none transition-colors hover:border-border-strong/80"
               >
                 <div className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-serif text-[16px] font-bold text-ink">{kit.name}</h2>
+                    <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{kit.name}</h2>
                     {kit.recommended && (
                       <Badge variant="keep">
                         <Sparkles className="size-3" aria-hidden="true" /> 推荐
@@ -335,7 +335,7 @@ export function HuggingFaceTab({
       {error && <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-[12px] text-danger-text">{error}</p>}
 
       {repos.length > 0 && (
-        <ul className="divide-y divide-border-subtle/80 rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
+        <ul className="divide-y divide-border-subtle/55 rounded-card border border-border-subtle/65 bg-surface shadow-none">
           {repos.map((repo) => {
             const expanded = expandedRepo === repo.id;
             const files = repoFiles[repo.id];
@@ -536,7 +536,7 @@ export function DirectUrlTab({ onQueued }: { onQueued: () => void }) {
       {error && <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-[12px] text-danger-text">{error}</p>}
 
       {parsed && !parsed.needsRepoBrowse && (
-        <div className="flex flex-col gap-3 rounded-card border border-border-subtle/85 bg-surface p-4 text-[12.5px] shadow-subtle">
+        <div className="flex flex-col gap-3 rounded-card border border-border-subtle/65 bg-surface p-4 text-[12.5px] shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-ink">{parsed.title}</span>
             <a
@@ -582,7 +582,7 @@ export function DirectUrlTab({ onQueued }: { onQueued: () => void }) {
       )}
 
       {parsed?.needsRepoBrowse && repoFiles.length > 0 && (
-        <ul className="divide-y divide-border-subtle/80 rounded-card border border-border-subtle/85 bg-surface text-[12px] shadow-subtle">
+        <ul className="divide-y divide-border-subtle/55 rounded-card border border-border-subtle/65 bg-surface text-[12px] shadow-none">
           {repoFiles.map((file) => (
             <li key={file.path} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
               <div className="min-w-0 flex-1">

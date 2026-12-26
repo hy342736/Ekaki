@@ -50,25 +50,25 @@
   --color-danger-text: #B51F41;
   --color-danger-soft: #FFEEF2;
 
-  /* Crisp Anime Radii */
-  --radius-chip: 4px;
-  --radius-control: 6px;
-  --radius-card: 10px;
-  --radius-float: 12px;
+  /* Tactile Desktop Radii (ChatGPT / Orca calm geometry) */
+  --radius-chip: 6px;
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --radius-float: 18px;
 
-  /* Airy Sky-Tinted Shadows (zero muddy black shadows) */
-  --shadow-subtle: 0 1px 2px rgba(18, 44, 82, 0.04), 0 1px 1px rgba(27, 149, 242, 0.03);
-  --shadow-card: 0 2px 8px rgba(18, 44, 82, 0.04), 0 1px 2px rgba(27, 149, 242, 0.05);
-  --shadow-float: 0 12px 32px rgba(18, 44, 82, 0.10), 0 2px 8px rgba(27, 149, 242, 0.08);
+  /* Diffused Ambient Shadows (broad, soft, zero hard edge) */
+  --shadow-subtle: 0 1px 2px rgba(18, 44, 82, 0.03), 0 0 0 1px rgba(18, 44, 82, 0.025);
+  --shadow-card: 0 2px 10px rgba(18, 44, 82, 0.04), 0 1px 2px rgba(18, 44, 82, 0.03);
+  --shadow-float: 0 18px 44px rgba(18, 44, 82, 0.12), 0 2px 10px rgba(18, 44, 82, 0.05);
   --shadow-focus: 0 0 0 2px #FFFFFF, 0 0 0 4px #1B95F2;
   --shadow-anime-sm: 2px 2px 0 rgba(27, 149, 242, 0.22);
   --shadow-anime-ink: 3px 3px 0 #0B1633;
   --shadow-anime-primary: 3px 3px 0 #1452E0;
-  --shadow-composer: 0 4px 20px rgba(18, 44, 82, 0.06), 0 1px 4px rgba(27, 149, 242, 0.05);
-  --shadow-composer-focus: 0 8px 28px rgba(27, 149, 242, 0.12), 0 2px 6px rgba(18, 44, 82, 0.05);
-  --shadow-btn-primary: 0 1px 2px rgba(18, 44, 82, 0.12), 0 2px 6px rgba(27, 149, 242, 0.24);
+  --shadow-composer: 0 4px 24px rgba(18, 44, 82, 0.065), 0 1px 3px rgba(18, 44, 82, 0.04);
+  --shadow-composer-focus: 0 8px 32px rgba(27, 149, 242, 0.10), 0 2px 6px rgba(18, 44, 82, 0.04);
+  --shadow-btn-primary: 0 1px 2px rgba(18, 44, 82, 0.10), 0 2px 6px rgba(27, 149, 242, 0.20);
   --shadow-turn-user: 0 1px 3px rgba(18, 44, 82, 0.04), 0 1px 2px rgba(27, 149, 242, 0.04);
-  --shadow-pill: 0 1px 2px rgba(18, 44, 82, 0.07), 0 1px 1px rgba(27, 149, 242, 0.05);
+  --shadow-pill: 0 1px 3px rgba(18, 44, 82, 0.07), 0 1px 1px rgba(18, 44, 82, 0.03);
 
   /* Canvas Pixel & Mask Tokens */
   --color-pixel-marine: #184F9C;
@@ -98,6 +98,8 @@
     background-color: var(--color-app);
     color: var(--color-ink);
     font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }
 

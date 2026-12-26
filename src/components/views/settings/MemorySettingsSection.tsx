@@ -181,7 +181,7 @@ export function MemorySettingsSection() {
       className="flex flex-col gap-4 pb-2"
     >
       {/* Panel 1: Preferences Form */}
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
@@ -191,7 +191,7 @@ export function MemorySettingsSection() {
               <Brain className="size-4" />
             </span>
             <div>
-              <h2 className="font-serif text-[16px] font-bold text-ink">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 创作记忆与默认画幅
               </h2>
               <p className="mt-0.5 text-[12px] text-ink-muted">
@@ -385,7 +385,7 @@ export function MemorySettingsSection() {
       </div>
 
       {/* Panel 2: Avoid Rules List */}
-      <div className="flex flex-col gap-3.5 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
+      <div className="flex flex-col gap-3.5 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span
@@ -394,7 +394,7 @@ export function MemorySettingsSection() {
             >
               <ShieldAlert className="size-4" />
             </span>
-            <span className="font-serif text-[15px] font-bold text-ink">
+            <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
               雷区记忆列表
             </span>
             <Badge variant="default">{visibleRules.length}</Badge>

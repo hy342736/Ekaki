@@ -15,7 +15,7 @@ export const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        'ekaki-pop-enter z-50 min-w-[9.5rem] overflow-hidden rounded-card border border-border-subtle/90 bg-surface p-1.5 text-ink shadow-float',
+        'ekaki-pop-enter z-50 min-w-[9.5rem] overflow-hidden rounded-[14px] border border-border-subtle/70 bg-surface p-1.5 text-ink shadow-float',
         className,
       )}
       {...props}

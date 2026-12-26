@@ -91,7 +91,7 @@ export function ConversationModelMenu() {
           disabled={saving}
           aria-label="对话模型与权限"
           title={[activeProvider, activeLabel, permissionModes[permission].label].filter(Boolean).join(' · ')}
-          className="inline-flex h-7 min-w-7 max-w-44 items-center gap-1 rounded-control px-1.5 text-[11.5px] text-ink-secondary hover:bg-surface-subtle"
+          className="inline-flex h-7.5 min-w-7 max-w-44 items-center gap-1 rounded-full px-2.5 text-[12px] text-ink-secondary transition-colors hover:bg-app hover:text-ink"
         >
           <Bot className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden min-w-0 truncate @min-[370px]:inline">{activeLabel ?? '对话模型'}</span>

@@ -91,8 +91,8 @@ function AutoCreationTasksButton({ collapsed = false }: { collapsed?: boolean })
       aria-label="创作任务"
       aria-current={active ? 'page' : undefined}
       title={activeCount > 0 ? `创作任务（${activeCount} 项进行中）` : '创作任务'}
-      className={cn('relative flex min-w-0 items-center gap-2.5 rounded-control transition-colors hover:bg-primary-soft hover:text-primary-text',
-        active ? 'bg-primary-soft font-semibold text-primary-text' : 'text-ink-secondary',
+      className={cn('relative flex min-w-0 items-center gap-2.5 rounded-control transition-all hover:bg-surface/75 hover:text-ink',
+        active ? 'bg-surface font-medium text-ink shadow-subtle' : 'text-ink-secondary',
         collapsed ? 'size-9 justify-center' : 'h-8 w-full px-2.5 text-[13px] font-medium')}
     >
       <ListTodo className="size-4 shrink-0" aria-hidden="true" />
@@ -100,7 +100,7 @@ function AutoCreationTasksButton({ collapsed = false }: { collapsed?: boolean })
       {!collapsed && activeCount > 0 && (
         <span className={cn(
           'ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary-text tabular-nums',
-          active ? 'bg-surface shadow-turn-user' : 'bg-primary-soft',
+          active ? 'bg-primary-soft' : 'bg-surface/90',
         )}>
           {hasRunning && <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-primary" />}
           {activeCount}
@@ -213,7 +213,7 @@ export function LeftSidebar() {
 
   if (collapsed) {
     return (
-      <aside className="flex h-full w-14 flex-none flex-col items-center justify-between border-r border-border-subtle bg-surface py-3">
+      <aside className="flex h-full w-14 flex-none flex-col items-center justify-between border-r border-border-subtle/55 bg-app py-3">
         <div className="flex flex-col items-center gap-2.5">
           <button
             type="button"
@@ -283,13 +283,13 @@ export function LeftSidebar() {
     <aside
       id="left-sidebar"
       style={{ width }}
-      className="relative flex h-full flex-none flex-col border-r border-border-subtle bg-canvas select-none"
+      className="relative flex h-full flex-none flex-col border-r border-border-subtle/55 bg-app select-none"
     >
       {/* Brand Header */}
-      <div className={cn('mx-3 flex h-13 flex-none items-center justify-between border-b border-border-subtle/70 px-1', isWinDesktop && 'app-drag')}>
+      <div className={cn('mx-3 flex h-12 flex-none items-center justify-between px-1', isWinDesktop && 'app-drag')}>
         <div className="flex min-w-0 items-center gap-2">
           <EkakiMark />
-          <span className="truncate font-display text-[18px] leading-none font-extrabold tracking-[-0.04em] text-ink">Ekaki</span>
+          <span className="truncate font-display text-[16.5px] leading-none font-bold tracking-[-0.03em] text-ink">Ekaki</span>
         </div>
 
         <button
@@ -297,7 +297,7 @@ export function LeftSidebar() {
           onClick={toggleLeftSidebar}
           aria-label="收起左侧边栏"
           title="收起侧边栏"
-          className="grid size-7 shrink-0 place-items-center rounded-control text-ink-muted transition-colors hover:bg-surface-subtle/80 hover:text-ink"
+          className="grid size-7 shrink-0 place-items-center rounded-control text-ink-muted transition-colors hover:bg-surface/80 hover:text-ink"
         >
           <PanelLeftClose className="size-4" aria-hidden="true" />
         </button>
@@ -317,9 +317,9 @@ export function LeftSidebar() {
               }}
               aria-label="新建创作会话"
               title="新建创作会话"
-              className="flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-control border border-border-subtle/90 bg-surface px-2.5 text-[12.5px] font-semibold text-ink shadow-subtle transition-all hover:border-border-strong hover:bg-primary-soft/45 hover:text-primary-text active:scale-[0.99]"
+              className="flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-control px-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface/80 active:scale-[0.99]"
             >
-              <Plus className="size-3.5 shrink-0 text-primary-text" aria-hidden="true" />
+              <Plus className="size-4 shrink-0 text-ink-secondary" aria-hidden="true" />
               <span className="truncate">新建创作会话</span>
             </button>
             <button
@@ -350,7 +350,7 @@ export function LeftSidebar() {
               aria-label="新建工作区项目"
               aria-expanded={newProjectName !== null}
               title="选择或新建项目文件夹"
-              className="grid size-8.5 shrink-0 place-items-center rounded-control border border-border-subtle/90 bg-surface text-ink-secondary shadow-subtle transition-all hover:border-border-strong hover:bg-primary-soft/45 hover:text-primary-text active:scale-[0.985]"
+              className="grid size-8.5 shrink-0 place-items-center rounded-control text-ink-secondary transition-colors hover:bg-surface/80 hover:text-ink active:scale-[0.985]"
             >
               <FolderPlus className="size-4" aria-hidden="true" />
             </button>
@@ -410,26 +410,23 @@ export function LeftSidebar() {
                 return a.order - b.order;
               })
               .map(({ sess }) => sess);
-            const currentProject = navSection === 'workspace' && projSessions.some((session) => session.id === activeSessionId);
             return (
-              <div key={proj.id} className={cn('rounded-control px-1 py-0.5', currentProject && 'bg-surface-subtle/65')}>
+              <div key={proj.id} className="px-0.5 py-0.5">
                 {editingId === proj.id ? nameInput('项目名称', (name) => renameProject(proj.id, name)) : (
-                  <div className="group/project flex h-8.5 items-center gap-1 rounded-chip pr-1 hover:bg-surface-subtle">
+                  <div className="group/project flex h-8 items-center gap-1 rounded-control pr-1 transition-colors hover:bg-surface/55">
                     <button
                       type="button"
                       onClick={() => toggleProjectExpanded(proj.id)}
                       aria-expanded={proj.expanded}
                       title={proj.folderPath ?? proj.name}
-                      className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-chip px-1 text-left font-display text-[13px] font-bold text-ink"
+                      className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[12.5px] font-semibold text-ink"
                     >
                       {proj.expanded ? (
                         <ChevronDown className="size-3.5 shrink-0 text-ink-muted" />
                       ) : (
                         <ChevronRight className="size-3.5 shrink-0 text-ink-muted" />
                       )}
-                      <span className="grid size-5.5 shrink-0 place-items-center rounded-chip bg-surface text-primary-text ring-1 ring-border-subtle" aria-hidden="true">
-                        <Folder className="size-3.5" />
-                      </span>
+                      <Folder className="size-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
                       <span className="truncate">{proj.name}</span>
                     </button>
                     <DropdownMenu>
@@ -472,7 +469,7 @@ export function LeftSidebar() {
                 )}
 
                 {proj.expanded && projSessions.length > 0 && (
-                  <div className="mt-0.5 mb-0.5 ml-[11px] flex flex-col gap-0.5 border-l border-border-subtle/75 pl-2">
+                  <div className="mt-0.5 mb-0.5 ml-[13px] flex flex-col gap-0.5 border-l border-border-subtle/45 pl-2">
                     {projSessions.map((sess) => {
                       const active =
                         navSection === 'workspace' && activeSessionId === sess.id;
@@ -526,10 +523,10 @@ export function LeftSidebar() {
                         <div
                           key={sess.id}
                           className={cn(
-                            'group/session relative flex h-8 w-full items-center gap-1 rounded-control pr-1 transition-colors',
+                            'group/session relative flex h-8 w-full items-center gap-1 rounded-control pr-1 transition-all',
                             active
-                              ? 'bg-primary-soft/85 font-semibold text-primary-text before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2.5px] before:rounded-full before:bg-primary'
-                              : 'text-ink-secondary hover:bg-surface-subtle/75 hover:text-ink',
+                              ? 'bg-surface font-medium text-ink shadow-subtle'
+                              : 'text-ink-secondary hover:bg-surface/60 hover:text-ink',
                           )}
                         >
                           <button
@@ -609,7 +606,7 @@ export function LeftSidebar() {
         </div>
       </section>
 
-      <nav aria-label="功能与资产库" className="mx-3 flex shrink-0 flex-col gap-0.5 border-t border-border-subtle/70 py-2">
+      <nav aria-label="功能与资产库" className="mx-3 flex shrink-0 flex-col gap-0.5 border-t border-border-subtle/50 py-2">
         <span className="px-2.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-ink-muted">创作工具</span>
         <AutoCreationTasksButton />
         {MODULE_ITEMS.map(({ id, label, icon: Icon }) => (
@@ -619,7 +616,7 @@ export function LeftSidebar() {
             onClick={() => setNavSection(id)}
             aria-current={navSection === id ? 'page' : undefined}
             title={label}
-            className="flex h-8 min-w-0 items-center gap-2.5 rounded-control px-2.5 text-[13px] font-medium text-ink-secondary transition-colors hover:bg-surface-subtle/75 hover:text-ink aria-[current=page]:bg-primary-soft/90 aria-[current=page]:font-semibold aria-[current=page]:text-primary-text"
+            className="flex h-8 min-w-0 items-center gap-2.5 rounded-control px-2.5 text-[13px] font-medium text-ink-secondary transition-all hover:bg-surface/65 hover:text-ink aria-[current=page]:bg-surface aria-[current=page]:font-medium aria-[current=page]:text-ink aria-[current=page]:shadow-subtle"
           >
             <Icon className="size-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{label}</span>
@@ -628,7 +625,7 @@ export function LeftSidebar() {
       </nav>
 
       {/* Bottom Footer: Runtime Health & Settings */}
-      <div className="flex flex-none items-center justify-between border-t border-border-subtle/70 bg-app/50 px-3 py-2">
+      <div className="flex flex-none items-center justify-between border-t border-border-subtle/50 bg-transparent px-3 py-2.5">
         <button
           type="button"
           onClick={() => useStudioStore.getState().openSettingsAt('comfy')}
@@ -651,10 +648,10 @@ export function LeftSidebar() {
           type="button"
           onClick={() => setNavSection('settings')}
           className={cn(
-            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
+            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-all',
             navSection === 'settings'
-              ? 'bg-primary text-ink-on-dark'
-              : 'text-ink-secondary hover:bg-surface hover:text-primary-text',
+              ? 'bg-surface text-ink shadow-subtle'
+              : 'text-ink-secondary hover:bg-surface/80 hover:text-ink',
           )}
         >
           <Settings className="size-3.5" aria-hidden="true" />

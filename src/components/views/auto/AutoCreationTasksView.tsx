@@ -73,7 +73,7 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
   const adjustable = ['awaiting_confirmation', 'running', 'paused'].includes(run.status);
 
   return (
-    <article className="mb-3 rounded-card border border-border-subtle/85 bg-surface px-4 py-3.5 shadow-subtle transition-all hover:border-border-strong/75 hover:shadow-card">
+    <article className="mb-3 rounded-card border border-border-subtle/65 bg-surface px-4 py-3.5 shadow-none transition-colors hover:border-border-strong/75">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -230,9 +230,9 @@ export function AutoCreationTasksView() {
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-7 @min-[900px]:px-12">
       <div className="mx-auto w-full max-w-4xl">
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle/80 pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle/55 pb-4">
           <div>
-            <h2 className="flex items-center gap-2.5 font-serif text-[22px] font-bold tracking-tight text-ink">
+            <h2 className="flex items-center gap-2 text-[20px] font-semibold tracking-[-0.02em] text-ink">
               <ListTodo className="size-5 text-primary" aria-hidden="true" />
               创作任务
             </h2>

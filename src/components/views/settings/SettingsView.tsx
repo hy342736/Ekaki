@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Cpu, Globe, Info, Server, Sparkles } from 'lucide-react';
-import {
-  MarineAmbientPixels,
-  MarineCornerHalftone,
-} from '@/components/comfy/MarinePixelBackdrop';
 import { AboutSettingsSection } from '@/components/views/settings/AboutSettingsSection';
 import { ApiSettingsSection } from '@/components/views/settings/ApiSettingsSection';
 import { ComfySettingsSection } from '@/components/views/settings/ComfySettingsSection';
@@ -79,15 +75,12 @@ export function SettingsView() {
   const shortGpu = gpuName ? gpuName.replace(/^NVIDIA\s+(GeForce\s+)?/i, '') : null;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-app">
-      <MarineAmbientPixels variant="subtle" />
-      <MarineCornerHalftone />
-
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col px-5 pt-5 sm:px-8">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col px-5 pt-6 sm:px-8">
         <div className="mx-auto flex min-h-0 w-full max-w-[1040px] flex-1 flex-col gap-5">
-          <header className="flex shrink-0 flex-wrap items-end justify-between gap-4 border-b border-border-subtle/80 pb-4">
+          <header className="flex shrink-0 flex-wrap items-end justify-between gap-4 border-b border-border-subtle/55 pb-4">
             <div className="flex flex-col gap-1">
-              <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">
+              <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">
                 工作台设置
               </h1>
               <p className="text-[12.5px] text-ink-secondary">
@@ -99,7 +92,7 @@ export function SettingsView() {
               aria-label="运行状态遥测"
               className="flex flex-wrap items-center gap-2 font-mono text-[11px]"
             >
-              <div className="flex items-center gap-2 rounded-full border border-border-subtle/80 bg-surface px-3 py-1 shadow-subtle">
+              <div className="flex items-center gap-2 rounded-full bg-app px-3 py-1">
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -116,7 +109,7 @@ export function SettingsView() {
               </div>
 
               {(shortGpu || vramTotalGb) && (
-                <div className="flex items-center gap-2 rounded-full border border-border-subtle/80 bg-surface px-3 py-1 shadow-subtle">
+                <div className="flex items-center gap-2 rounded-full bg-app px-3 py-1">
                   <Cpu className="size-3.5 shrink-0 text-primary-text" aria-hidden="true" />
                   <span className="max-w-36 truncate font-semibold text-ink">
                     {shortGpu ?? 'GPU'}
@@ -149,7 +142,7 @@ export function SettingsView() {
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 rounded-full border border-border-subtle/80 bg-surface px-3 py-1 shadow-subtle">
+              <div className="flex items-center gap-1.5 rounded-full bg-app px-3 py-1">
                 <Globe
                   className={cn(
                     'size-3.5 shrink-0',
@@ -184,25 +177,19 @@ export function SettingsView() {
                     aria-current={active ? 'page' : undefined}
                     onClick={() => selectAnchor(item.id)}
                     className={cn(
-                      'group relative flex items-center gap-2.5 overflow-hidden rounded-control border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                      'group relative flex items-center gap-2.5 overflow-hidden rounded-[10px] px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                       active
-                        ? 'border-border-subtle/90 bg-surface text-ink shadow-subtle'
-                        : 'border-transparent text-ink-secondary hover:bg-surface/65 hover:text-ink',
+                        ? 'bg-app text-ink'
+                        : 'text-ink-secondary hover:bg-app/60 hover:text-ink',
                     )}
                   >
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-y-2 left-0 w-[2.5px] rounded-full bg-primary"
-                      />
-                    )}
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'grid size-7 shrink-0 place-items-center rounded-chip transition-colors',
+                        'grid size-7 shrink-0 place-items-center rounded-control transition-colors',
                         active
-                          ? 'bg-primary-soft text-primary-text'
-                          : 'bg-surface/80 text-ink-muted group-hover:text-primary-text',
+                          ? 'bg-surface text-primary-text shadow-subtle'
+                          : 'text-ink-muted group-hover:text-ink',
                       )}
                     >
                       <Icon className="size-3.5" />
@@ -211,7 +198,7 @@ export function SettingsView() {
                       <span
                         className={cn(
                           'block truncate text-[12.5px]',
-                          active ? 'font-bold text-ink' : 'font-semibold',
+                          active ? 'font-semibold text-ink' : 'font-medium',
                         )}
                       >
                         {item.label}

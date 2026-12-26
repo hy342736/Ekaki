@@ -80,18 +80,18 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
       className="flex flex-col gap-4 pb-2"
     >
       {/* Panel 1: Connection & Process Management */}
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
               aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft text-primary-text"
+              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
             >
               <Server className="size-4" />
             </span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-serif text-[16px] font-bold text-ink">
+                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                   本地 ComfyUI 连接与托管
                 </h2>
                 <Badge variant={comfyConnected ? 'keep' : 'outline'}>
@@ -227,17 +227,17 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
       />
 
       {/* Panel 3: Local Environment Inspection & Default Checkpoint */}
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
               aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft text-primary-text"
+              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
             >
               <Stethoscope className="size-4" />
             </span>
             <div>
-              <h2 className="font-serif text-[16px] font-bold text-ink">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 本地环境体检（模型与关键节点）
               </h2>
               <p className="mt-0.5 text-[12px] text-ink-muted">
@@ -276,7 +276,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
         </div>
 
         {!comfyConnected ? (
-          <div className="rounded-card border border-dashed border-border-strong/60 bg-canvas/65 px-4 py-4 text-[12px] leading-relaxed text-ink-secondary">
+          <div className="rounded-card border border-dashed border-border-subtle bg-app/45 px-4 py-4 text-[12px] leading-relaxed text-ink-secondary">
             连接 ComfyUI 后，此处将实时展示本地 Checkpoints / UNET / LoRA 数量、FaceDetailer 与 ControlNet 安装状态及默认底模选择。
           </div>
         ) : comfyEnv ? (

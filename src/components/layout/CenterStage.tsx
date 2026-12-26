@@ -157,7 +157,7 @@ export function CenterStage() {
             : '系统设置';
 
   return (
-    <div className="@container relative flex min-h-0 min-w-0 flex-1 flex-col bg-app"
+    <div className="@container relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface"
       onDragOver={event => { if (navSection === 'workspace' && event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={event => {
         if (event.defaultPrevented || navSection !== 'workspace') return;
@@ -178,7 +178,7 @@ export function CenterStage() {
           });
         }}
         className={cn(
-          'relative z-20 flex min-h-13 flex-none items-center justify-between gap-2 border-b border-border-subtle/65 bg-surface/95 pl-3 @min-[700px]:pl-6',
+          'relative z-20 flex min-h-12 flex-none items-center justify-between gap-2 border-b border-border-subtle/45 bg-surface pl-3 @min-[700px]:pl-6',
           isWinDesktop && 'app-drag',
           isWinDesktop && !comfyDrawerOpen ? 'pr-0' : 'pr-3 @min-[700px]:pr-6',
         )}
@@ -189,7 +189,7 @@ export function CenterStage() {
           </h1>
 
           {navSection === 'workspace' ? (
-            <nav aria-label="会话视图切换" className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-control border border-border-subtle/70 bg-app/90 p-0.5">
+            <nav aria-label="会话视图切换" className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-border-subtle/45 bg-app/90 p-0.5">
               {sessionTabs.map((tab) => {
                 const active = sessionTab === tab.id;
                 return (
@@ -199,9 +199,9 @@ export function CenterStage() {
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setSessionTab(tab.id)}
                     className={cn(
-                      'relative flex h-full items-center gap-1 whitespace-nowrap rounded-[5px] px-2.5 text-[12px] transition-all duration-150 @min-[700px]:gap-1.5',
+                      'relative flex h-full items-center gap-1 whitespace-nowrap rounded-full px-3 text-[12px] transition-all duration-150 @min-[700px]:gap-1.5',
                       active
-                        ? 'bg-surface font-semibold text-primary-text shadow-pill'
+                        ? 'bg-surface font-semibold text-ink shadow-pill'
                         : 'font-medium text-ink-muted hover:text-ink',
                     )}
                   >
@@ -229,7 +229,7 @@ export function CenterStage() {
               event.target.value = '';
             }} />
             <button type="button" aria-label="打开创作文件" title="打开配方、工作流或图片" onClick={() => fileInput.current?.click()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-subtle/80 bg-surface px-2.5 text-xs font-semibold text-ink-secondary transition-colors hover:border-primary/45 hover:bg-primary-soft/50 hover:text-primary-text">
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-transparent bg-transparent px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-app hover:text-ink">
               <FolderOpen className="size-3.5" />
               <span className="hidden @min-[570px]:inline">打开文件</span>
             </button>
@@ -241,10 +241,10 @@ export function CenterStage() {
             aria-label={comfyDrawerOpen ? '收起 ComfyUI 画布' : 'ComfyUI 画布'}
             title="在最右端展开或收起本地 ComfyUI 原生画布（快捷键 ]）"
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors',
+              'inline-flex h-8 items-center gap-1.5 rounded-control border border-transparent px-2.5 text-[12px] font-medium transition-colors',
               comfyDrawerOpen
-                ? 'border-primary/40 bg-primary-soft text-primary-text'
-                : 'border-border-subtle/80 bg-surface text-ink-secondary hover:border-primary/45 hover:bg-primary-soft/50 hover:text-primary-text',
+                ? 'bg-primary-soft/85 text-primary-text'
+                : 'bg-transparent text-ink-secondary hover:bg-app hover:text-ink',
             )}
           >
             {comfyDrawerOpen ? (
@@ -299,7 +299,7 @@ export function CenterStage() {
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {traceMessages.length > 0 || projectPresets.length > 0 ? (
                   <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
-                    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4">
+                    <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4">
                       {projectPresets.length > 0 && (
                         <section aria-labelledby="project-presets-heading">
                           <h2 id="project-presets-heading" className="pb-2 text-[14px] font-bold text-ink">项目配方预设</h2>
@@ -360,33 +360,33 @@ export function CenterStage() {
             ) : (
               <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                 {emptyChat ? (
-                  <div className="relative min-h-0 flex-1" role="img" aria-label="EKAKI">
+                  <div className="relative min-h-0 flex-1 bg-canvas/55" role="img" aria-label="EKAKI">
                     <MarineCornerHalftone />
                     <MarineBackdropCanvas />
                     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 hidden justify-center px-3 @min-[540px]:flex sm:px-5">
-                      <div className="pointer-events-auto grid w-full max-w-[820px] grid-cols-2 gap-2 @min-[760px]:grid-cols-4">
+                      <div className="pointer-events-auto grid w-full max-w-[760px] grid-cols-2 gap-2 @min-[760px]:grid-cols-4">
                         {([
                           {
                             title: '设计 3 版方案',
-                            desc: '对比工作流构图与 LoRA 搭配',
+                            desc: '对比构图与 LoRA 搭配',
                             icon: Sparkles,
                             action: () => setComposerDraft('按当前工作流设计 3 版不同构图与光影的方案，并推荐兼容 LoRA 与权重'),
                           },
                           {
                             title: '开启持续抽卡',
-                            desc: '托盘后台连抽，越评越懂审美',
+                            desc: '后台连抽，学习审美',
                             icon: Repeat,
                             action: () => setAutoCreationOpen(true),
                           },
                           {
                             title: '反推参考画风',
-                            desc: '提炼线条、色彩与光影配比',
+                            desc: '提炼线条色彩与光影',
                             icon: Palette,
                             action: () => setComposerDraft('参考拖入图片的线条、色彩与光影，给出 3 版可试跑的画风方案'),
                           },
                           {
                             title: '工作流与方言',
-                            desc: '导入模板与管理底模方言',
+                            desc: '导入模板与底模方言',
                             icon: BookOpen,
                             action: () => setNavSection('profiles'),
                           },
@@ -395,7 +395,7 @@ export function CenterStage() {
                             key={title}
                             type="button"
                             onClick={action}
-                            className="group flex flex-col gap-1 rounded-card border border-border-subtle/80 bg-surface/95 px-3 py-2.5 text-left shadow-subtle transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface hover:shadow-card"
+                            className="group flex flex-col gap-1 rounded-[14px] border border-border-subtle/60 bg-surface/95 px-3.5 py-2.5 text-left shadow-subtle transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong/75 hover:bg-surface hover:shadow-card"
                           >
                             <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink group-hover:text-primary-text">
                               <span className="grid size-5 shrink-0 place-items-center rounded-chip bg-primary-soft/80 text-primary">
@@ -414,9 +414,9 @@ export function CenterStage() {
                     <div
                       ref={scrollRef}
                       onScroll={handleScroll}
-                      className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-5 @min-[680px]:px-6"
+                      className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-6 @min-[680px]:px-6"
                     >
-                      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-6">
+                      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-7">
                         {sessionMessages.map((msg) => (
                           <ChatTurnItem key={msg.id} msg={msg} onSaveCard={saveCard} />
                         ))}

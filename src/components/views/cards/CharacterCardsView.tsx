@@ -3,10 +3,6 @@ import { cardTerms, switchCardKind, type CardDraft } from '@/lib/cardDraft';
 import { FileExportDialog, type ExportContents } from '@/components/recipe/FileExportDialog';
 import { useEffect, useRef, useState } from 'react';
 import { AtSign, Download, Pencil, Sparkles, Trash2, Upload } from 'lucide-react';
-import {
-  MarineAmbientPixels,
-  MarineCornerHalftone,
-} from '@/components/comfy/MarinePixelBackdrop';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { encodeReferenceImage } from '@/lib/imageEncoding';
@@ -207,13 +203,10 @@ export function CharacterCardsView({
         if (file && !savingCard) openFile(file);
       }}
       className={cn(
-        'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-app transition-colors',
+        'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface transition-colors',
         dragOver && 'ring-2 ring-inset ring-primary',
       )}
     >
-      <MarineAmbientPixels variant="iris" />
-      <MarineCornerHalftone />
-
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
@@ -265,8 +258,7 @@ export function CharacterCardsView({
                       key={card.id}
                       className={cn(
                         'min-w-0 overflow-hidden rounded-card border bg-surface shadow-subtle transition-all hover:shadow-card',
-                        isStyle ? 'border-l-[2.5px] border-l-primary/80' : 'border-l-[2.5px] border-l-iris/80',
-                        active ? 'border-primary/80 ring-2 ring-primary/18 shadow-card' : 'border-border-subtle/85 hover:border-border-strong/80',
+                        active ? 'border-primary/70 ring-1 ring-primary/20 shadow-card' : 'border-border-subtle/65 hover:border-border-strong/80',
                       )}
                     >
                       <button type="button" onClick={() => setSelectedId(card.id)} aria-label={`查看卡片：${card.name}`}
@@ -275,7 +267,12 @@ export function CharacterCardsView({
                       </button>
                       <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
                         <div className="min-w-0">
-                          <h3 className="min-w-0 break-words font-serif text-[15px] font-bold text-ink">{card.name}</h3>
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="min-w-0 truncate text-[14.5px] font-semibold text-ink">{card.name}</h3>
+                            <span className={cn('shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium', isStyle ? 'bg-primary-soft/80 text-primary-text' : 'bg-iris-soft text-iris-text')}>
+                              {isStyle ? '画风' : '角色'}
+                            </span>
+                          </div>
                           <p className="mt-1 truncate font-mono text-[11px] text-ink-muted" title={card.triggerWord}>
                             {card.triggerWord}
                           </p>

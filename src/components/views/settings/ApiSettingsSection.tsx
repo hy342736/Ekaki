@@ -26,17 +26,17 @@ export function ApiSettingsSection({
       id={showImageApi ? 'settings-image-api' : 'settings-llm'}
       className="flex flex-col gap-4 pb-2"
     >
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
               aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft text-primary-text"
+              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
             >
               <Sparkles className="size-4" />
             </span>
             <div>
-              <h2 className="font-serif text-[16px] font-bold text-ink">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 {showImageApi ? '图片 API' : '对话 API'}
               </h2>
               <p className="mt-0.5 text-[12px] text-ink-muted">

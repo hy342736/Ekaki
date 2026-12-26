@@ -34,8 +34,8 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   };
 
   return (
-    <div className="group/code my-2 overflow-hidden rounded-card border border-border-subtle/85 bg-canvas/85 shadow-subtle">
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle/70 bg-app/75 px-3 py-1.5">
+    <div className="group/code my-2 overflow-hidden rounded-[14px] border border-border-subtle/60 bg-app/55">
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle/50 bg-app/80 px-3.5 py-1.5">
         <span className="font-mono text-[10.5px] font-medium text-ink-muted">
           {lang || 'text'}
         </span>
@@ -179,7 +179,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
       blocks.push(
         <blockquote
           key={`bq_${idx}`}
-          className="my-1.5 rounded-r-control border-l-2 border-primary/55 bg-primary-soft/30 py-1.5 pr-3 pl-3 text-[13.5px] leading-[1.68] text-ink-secondary"
+          className="my-2 rounded-r-[10px] border-l-2 border-primary/50 bg-app/45 py-2 pr-3.5 pl-3.5 text-[13.5px] leading-[1.7] text-ink-secondary"
         >
           {quoteLines.map((ql, qi) => (
             <p key={qi}>{renderInlineMarkdown(ql)}</p>
@@ -215,15 +215,15 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
       blocks.push(
         <div
           key={`tbl_${idx}`}
-          className="my-2.5 overflow-x-auto rounded-card border border-border-subtle/85 bg-surface shadow-subtle"
+          className="my-2.5 overflow-x-auto rounded-[12px] border border-border-subtle/60 bg-surface"
         >
-          <table className="w-full border-collapse text-left text-[12.5px]">
+          <table className="w-full border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-border-subtle/80 bg-canvas/80">
+              <tr className="border-b border-border-subtle/60 bg-app/50">
                 {headers.map((h, hi) => (
                   <th
                     key={hi}
-                    className="px-3.5 py-2 text-[11.5px] font-semibold text-ink-secondary"
+                    className="px-4 py-2 text-[12px] font-medium text-ink-secondary"
                   >
                     {h}
                   </th>
@@ -234,10 +234,10 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
               {rows.map((r, ri) => (
                 <tr
                   key={ri}
-                  className="border-b border-border-subtle/55 transition-colors last:border-none hover:bg-canvas/60"
+                  className="border-b border-border-subtle/45 transition-colors last:border-none hover:bg-app/40"
                 >
                   {r.map((cell, ci) => (
-                    <td key={ci} className="px-3.5 py-2 text-ink-secondary">
+                    <td key={ci} className="px-4 py-2.5 text-ink-secondary">
                       {renderInlineMarkdown(cell)}
                     </td>
                   ))}
@@ -281,7 +281,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
           {items.map((item, ii) => (
             <li
               key={ii}
-              className="relative list-disc text-[13.5px] leading-[1.68] text-ink-secondary marker:text-primary/80"
+              className="relative list-disc text-[14px] leading-[1.72] text-ink-secondary marker:text-primary/80"
             >
               {renderInlineMarkdown(item)}
             </li>
@@ -303,7 +303,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
           {items.map((item, ii) => (
             <li
               key={ii}
-              className="list-decimal text-[13.5px] leading-[1.68] text-ink-secondary marker:font-mono marker:text-[12px] marker:text-primary/80"
+              className="list-decimal text-[14px] leading-[1.72] text-ink-secondary marker:font-mono marker:text-[12px] marker:text-primary/80"
             >
               {renderInlineMarkdown(item)}
             </li>
@@ -315,7 +315,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
 
     // Paragraph
     blocks.push(
-      <p key={`p_${idx}`} className="text-[14px] leading-[1.72] text-ink">
+      <p key={`p_${idx}`} className="text-[14.5px] leading-[1.78] text-ink">
         {renderInlineMarkdown(line)}
         {streaming && idx === lines.length - 1 && (
           <span aria-hidden className="ml-1 inline-block h-3.5 w-0.5 bg-primary align-middle motion-safe:animate-pulse" />
@@ -325,7 +325,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
     idx += 1;
   }
 
-  return <div className="flex flex-col gap-1.5">{blocks}</div>;
+  return <div className="flex flex-col gap-2.5">{blocks}</div>;
 }
 
 function InlineContactSheet({ shots }: { shots: ShotItem[] }) {
@@ -357,8 +357,8 @@ function InlineContactSheet({ shots }: { shots: ShotItem[] }) {
             key={shot.id}
             data-gallery-shot={shot.id}
             className={cn(
-              'group min-w-0 overflow-hidden rounded-card border bg-surface shadow-subtle transition-shadow hover:shadow-card',
-              isKept ? 'border-keep/60' : 'border-border-subtle/85',
+              'group min-w-0 overflow-hidden rounded-[14px] border bg-surface shadow-subtle transition-shadow hover:shadow-card',
+              isKept ? 'border-keep/60' : 'border-border-subtle/65',
             )}
             style={{ maxWidth: Math.max(200, aspectRatio * previewHeight) }}
           >
@@ -512,9 +512,9 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
 
   if (msg.role === 'user') {
     return (
-      <article className="group/user ekaki-enter ml-auto flex w-fit max-w-[88%] min-w-0 flex-col items-end gap-1">
-        <div className="w-fit max-w-full rounded-[18px] rounded-br-[5px] border border-primary/14 bg-primary-soft/80 px-4 py-2.5 shadow-subtle">
-          <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.65] text-ink">
+      <article className="group/user ekaki-enter ml-auto flex w-fit max-w-[86%] min-w-0 flex-col items-end gap-1">
+        <div className="w-fit max-w-full rounded-[22px] bg-app px-4.5 py-2.5">
+          <div className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.65] text-ink">
             {renderInlineMarkdown(msg.content)}
           </div>
 
@@ -523,7 +523,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
               {msg.attachments.map((att) => (
                 <div
                   key={att.id}
-                  className="flex items-center gap-2 rounded-control border border-border-subtle/80 bg-surface/90 p-1.5 shadow-subtle"
+                  className="flex items-center gap-2 rounded-[12px] border border-border-subtle/55 bg-surface p-1.5"
                 >
                   <img
                     src={att.previewUrl}
@@ -559,12 +559,17 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
       {/* Turn Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary ring-[3px] ring-primary-soft" />
+          <img
+            src={`${import.meta.env.BASE_URL}ekaki.png`}
+            alt=""
+            draggable={false}
+            className="size-5 shrink-0 rounded-full ring-1 ring-border-subtle/60"
+          />
           <span className="shrink-0 text-[13px] font-semibold tracking-tight text-ink">
             Ekaki
           </span>
           {msg.meta?.model || msg.agentRun?.modelId ? (
-            <span className="truncate rounded-full border border-border-subtle/75 bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-ink-muted">
+            <span className="truncate text-[11.5px] text-ink-muted">
               {msg.meta?.model ?? msg.agentRun?.modelId}
             </span>
           ) : null}
@@ -694,7 +699,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex h-6 items-center gap-1 rounded-chip px-2 transition-colors hover:bg-surface hover:text-ink"
+            className="inline-flex h-6.5 items-center gap-1 rounded-full px-2.5 transition-colors hover:bg-app hover:text-ink"
           >
             {copied ? (
               <Check className="size-3 text-keep" aria-hidden="true" />
@@ -729,7 +734,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
             <button
               type="button"
               onClick={() => setSessionTab('gallery')}
-              className="inline-flex h-6 items-center gap-1 rounded-chip px-2 transition-colors hover:bg-surface hover:text-primary-text"
+              className="inline-flex h-6.5 items-center gap-1 rounded-full px-2.5 transition-colors hover:bg-app hover:text-primary-text"
             >
               <Images className="size-3" aria-hidden="true" />
               <span>查看成图</span>

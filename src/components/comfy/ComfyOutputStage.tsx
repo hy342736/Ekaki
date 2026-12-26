@@ -70,7 +70,7 @@ function ShotCard({
       data-gallery-primary={large || undefined}
       className={cn(
         'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border bg-surface shadow-subtle transition-all duration-150 hover:border-border-strong/80 hover:shadow-card',
-        selected ? 'border-primary ring-2 ring-primary/25' : 'border-border-subtle/80',
+        selected ? 'border-primary ring-2 ring-primary/25' : 'border-border-subtle/65',
         !large && 'mx-auto w-full',
         kept && !selected && 'border-b-keep/75',
       )}
@@ -278,13 +278,13 @@ export function ComfyOutputStage() {
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {/* Scope toggle: Current Session vs All Workspace Gallery */}
-              <div className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/80 bg-surface p-0.5 shadow-subtle" aria-label="图库范围">
-                {task && <span className="max-w-48 truncate rounded-chip bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-text" title={task.request}>本次任务 · {task.request}</span>}
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-border-subtle/45 bg-app/90 p-0.5" aria-label="图库范围">
+                {task && <span className="max-w-48 truncate rounded-full bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-pill" title={task.request}>本次任务 · {task.request}</span>}
                 <button
                   type="button"
                   aria-pressed={!task && scope === 'session'}
                   onClick={() => { setSessionTab('gallery'); setScope('session'); setSelectedIds([]); }}
-                  className="inline-flex h-7 items-center whitespace-nowrap rounded-chip px-2.5 text-[12px] text-ink-secondary transition-colors hover:bg-app hover:text-ink aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text"
+                  className="inline-flex h-7 items-center whitespace-nowrap rounded-full px-3 text-[12px] text-ink-muted transition-all hover:text-ink aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-ink aria-pressed:shadow-pill"
                 >
                   本会话
                 </button>
@@ -292,7 +292,7 @@ export function ComfyOutputStage() {
                   type="button"
                   aria-pressed={scope === 'all'}
                   onClick={() => { setSessionTab('gallery'); setScope('all'); setSelectedIds([]); }}
-                  className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-chip px-2.5 text-[12px] text-ink-secondary transition-colors hover:bg-app hover:text-ink aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text"
+                  className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full px-3 text-[12px] text-ink-muted transition-all hover:text-ink aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-ink aria-pressed:shadow-pill"
                 >
                   <span>全部图库</span>
                   <span className="font-mono text-[10.5px] opacity-80 tabular-nums">{allShots.length}</span>
@@ -300,7 +300,7 @@ export function ComfyOutputStage() {
               </div>
 
               <div
-                className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/80 bg-surface p-0.5 shadow-subtle"
+                className="inline-flex items-center gap-0.5 rounded-full border border-border-subtle/45 bg-app/90 p-0.5"
                 aria-label="成图筛选"
               >
                 {filters.map(({ id, label, count }) => (
@@ -309,7 +309,7 @@ export function ComfyOutputStage() {
                     type="button"
                     aria-pressed={filter === id}
                     onClick={() => setFilter(id)}
-                    className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-chip px-2.5 text-[12px] text-ink-secondary transition-colors hover:bg-app hover:text-ink aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text"
+                    className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] text-ink-muted transition-all hover:text-ink aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-ink aria-pressed:shadow-pill"
                   >
                     <span>{label}</span>
                     {count > 0 && <span className="font-mono text-[10.5px] opacity-80 tabular-nums">{count}</span>}
@@ -379,7 +379,7 @@ export function ComfyOutputStage() {
               )}
 
               {multiple && !task && scope === 'session' && !selectMode && (
-                <div className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/80 bg-surface p-0.5 shadow-subtle">
+                <div className="inline-flex items-center gap-0.5 rounded-full border border-border-subtle/45 bg-app/90 p-0.5">
                   <button
                     type="button"
                     aria-label="焦点视图"

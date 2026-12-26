@@ -8,12 +8,12 @@ export function TrainerPreviewTab() {
   return (
     <section
       aria-label="本机 LoRA 炼丹工坊"
-      className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-app px-8 py-6 text-center"
+      className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-surface px-8 py-6 text-center"
     >
       <MarineAmbientPixels variant="forge" />
       <MarineCornerHalftone />
 
-      <div className="relative z-10 flex max-w-md flex-col items-center gap-3 rounded-float border border-border-subtle/85 bg-surface/95 px-8 py-7 shadow-card">
+      <div className="relative z-10 flex max-w-md flex-col items-center gap-3 rounded-[20px] border border-border-subtle/65 bg-surface/95 px-8 py-7 shadow-card">
         <div className="grid size-12 place-items-center rounded-card border border-primary/25 bg-primary-soft text-primary">
           <Cpu className="size-5" aria-hidden="true" />
         </div>
