@@ -94,7 +94,7 @@ export function MarineCornerHalftone() {
     <div
       ref={hostRef}
       aria-hidden="true"
-      className="pointer-events-none absolute top-0 right-0 z-0 h-[170px] w-[360px]"
+      className="pointer-events-none absolute top-0 right-0 z-0 h-[170px] w-[360px] opacity-55"
     >
       <canvas ref={canvasRef} className="size-full" />
     </div>

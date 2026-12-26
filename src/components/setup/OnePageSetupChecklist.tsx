@@ -169,15 +169,13 @@ export function OnePageSetupChecklist() {
     >
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
         {/* Header */}
-        <header className="flex flex-col gap-2 border-b border-border-subtle pb-5">
-          <div className="flex items-center gap-2.5">
-            <div className="p3-skew-tab flex h-6 items-center bg-primary px-2.5 text-ink-on-dark shadow-anime-sm">
-              <span className="p3-unskew font-mono text-[12px] font-black tracking-[0.14em]">
-                EKAKI
-              </span>
-            </div>
-            <span className="font-mono text-[11px] font-bold tracking-[0.14em] text-primary">
-              PRE-FLIGHT CHECKLIST
+        <header className="flex flex-col gap-2 border-b border-border-subtle/80 pb-5">
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-primary-soft px-2.5 py-0.5 font-mono text-[11px] font-bold tracking-[0.12em] text-primary-text">
+              EKAKI
+            </span>
+            <span className="font-mono text-[11px] font-medium tracking-[0.08em] text-ink-muted">
+              初始化环境体检
             </span>
           </div>
           <h1

@@ -178,18 +178,18 @@ export function CenterStage() {
           });
         }}
         className={cn(
-          'relative z-20 flex min-h-14 flex-none items-center justify-between gap-2 border-b border-border-subtle/70 bg-surface pl-3 @min-[700px]:pl-7',
+          'relative z-20 flex min-h-13 flex-none items-center justify-between gap-2 border-b border-border-subtle/65 bg-surface/95 pl-3 @min-[700px]:pl-6',
           isWinDesktop && 'app-drag',
-          isWinDesktop && !comfyDrawerOpen ? 'pr-0' : 'pr-3 @min-[700px]:pr-7',
+          isWinDesktop && !comfyDrawerOpen ? 'pr-0' : 'pr-3 @min-[700px]:pr-6',
         )}
       >
-        <div className="flex min-w-0 flex-1 flex-col justify-center @min-[700px]:flex-row @min-[700px]:items-center @min-[700px]:justify-start @min-[700px]:gap-7">
-          <h1 title={headerTitle} className="min-w-0 truncate pt-1 text-sm font-semibold text-ink @min-[700px]:pt-0 @min-[700px]:text-base">
+        <div className="flex min-w-0 flex-1 flex-col justify-center @min-[700px]:flex-row @min-[700px]:items-center @min-[700px]:justify-start @min-[700px]:gap-5">
+          <h1 title={headerTitle} className="min-w-0 truncate pt-1 text-[13.5px] font-semibold tracking-[-0.01em] text-ink @min-[700px]:pt-0 @min-[700px]:text-[15px]">
             {headerTitle}
           </h1>
 
           {navSection === 'workspace' ? (
-            <nav aria-label="会话视图切换" className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-control border border-border-subtle/80 bg-app p-0.5 @min-[700px]:h-9">
+            <nav aria-label="会话视图切换" className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-control border border-border-subtle/70 bg-app/90 p-0.5">
               {sessionTabs.map((tab) => {
                 const active = sessionTab === tab.id;
                 return (
@@ -199,7 +199,7 @@ export function CenterStage() {
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setSessionTab(tab.id)}
                     className={cn(
-                      'relative flex h-full items-center gap-1 whitespace-nowrap rounded-[5px] px-2.5 text-[12px] transition-all duration-150 @min-[700px]:gap-1.5 @min-[700px]:text-[12.5px]',
+                      'relative flex h-full items-center gap-1 whitespace-nowrap rounded-[5px] px-2.5 text-[12px] transition-all duration-150 @min-[700px]:gap-1.5',
                       active
                         ? 'bg-surface font-semibold text-primary-text shadow-pill'
                         : 'font-medium text-ink-muted hover:text-ink',
@@ -208,7 +208,7 @@ export function CenterStage() {
                     <span>{tab.label}</span>
                     {tab.count ? (
                       <span className={cn(
-                        'rounded-chip px-1 py-0.2 font-mono text-[10px] tabular-nums',
+                        'rounded-full px-1.5 py-px font-mono text-[10px] leading-tight tabular-nums',
                         active ? 'bg-primary-soft text-primary-text' : 'bg-surface-subtle/80 text-ink-muted',
                       )}>
                         {tab.count}
@@ -368,7 +368,7 @@ export function CenterStage() {
                         {([
                           {
                             title: '设计 3 版方案',
-                            desc: '按当前工作流对比构图与 LoRA',
+                            desc: '对比工作流构图与 LoRA 搭配',
                             icon: Sparkles,
                             action: () => setComposerDraft('按当前工作流设计 3 版不同构图与光影的方案，并推荐兼容 LoRA 与权重'),
                           },
@@ -386,7 +386,7 @@ export function CenterStage() {
                           },
                           {
                             title: '工作流与方言',
-                            desc: '导入模板、体检节点与底模方言',
+                            desc: '导入模板与管理底模方言',
                             icon: BookOpen,
                             action: () => setNavSection('profiles'),
                           },
@@ -395,13 +395,15 @@ export function CenterStage() {
                             key={title}
                             type="button"
                             onClick={action}
-                            className="group flex flex-col gap-0.5 rounded-card border border-border-subtle/85 bg-surface/92 px-3 py-2 text-left shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/55 hover:bg-surface"
+                            className="group flex flex-col gap-1 rounded-card border border-border-subtle/80 bg-surface/95 px-3 py-2.5 text-left shadow-subtle transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface hover:shadow-card"
                           >
                             <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink group-hover:text-primary-text">
-                              <Icon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                              <span className="grid size-5 shrink-0 place-items-center rounded-chip bg-primary-soft/80 text-primary">
+                                <Icon className="size-3" aria-hidden="true" />
+                              </span>
                               <span className="truncate">{title}</span>
                             </span>
-                            <span className="truncate text-[11px] text-ink-muted">{desc}</span>
+                            <span className="truncate pl-[26px] text-[11px] text-ink-muted">{desc}</span>
                           </button>
                         ))}
                       </div>
@@ -424,7 +426,7 @@ export function CenterStage() {
                       <button
                         type="button"
                         onClick={jumpToLatest}
-                        className="absolute right-6 bottom-3 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-[12px] font-semibold text-primary-text shadow-float hover:bg-primary-soft"
+                        className="ekaki-pop-enter absolute right-6 bottom-3 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-3 text-[12px] font-semibold text-primary-text shadow-float transition-colors hover:border-border-strong hover:bg-primary-soft"
                       >
                         <ArrowDown className="size-3.5" aria-hidden="true" />
                         <span>回到最新</span>

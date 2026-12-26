@@ -24,6 +24,42 @@ import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
 import type { ChatMessage, ShotItem } from '@/types/studio';
 
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(code);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="group/code my-2 overflow-hidden rounded-card border border-border-subtle/85 bg-canvas/85 shadow-subtle">
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle/70 bg-app/75 px-3 py-1.5">
+        <span className="font-mono text-[10.5px] font-medium text-ink-muted">
+          {lang || 'text'}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label="复制代码"
+          className="inline-flex h-5 items-center gap-1 rounded-chip px-1.5 font-mono text-[10.5px] text-ink-muted transition-colors hover:bg-surface hover:text-ink"
+        >
+          {copied ? (
+            <Check className="size-3 text-keep" aria-hidden="true" />
+          ) : (
+            <Copy className="size-3" aria-hidden="true" />
+          )}
+          <span>{copied ? '已复制' : '复制'}</span>
+        </button>
+      </div>
+      <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-ink">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 function renderInlineMarkdown(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
   const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|(?:\/[a-z-]+)|(?:@[^\s,，。]+))/g;
@@ -39,7 +75,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       parts.push(
         <code
           key={match.index}
-          className="rounded-[4px] border border-border-subtle bg-app px-1.5 py-0.5 font-mono text-[12px] text-primary-text"
+          className="rounded-[4px] border border-border-subtle/80 bg-canvas/90 px-1.5 py-px font-mono text-[12px] text-primary-text"
         >
           {token.slice(1, -1)}
         </code>,
@@ -119,16 +155,36 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
       }
       if (idx < lines.length) idx += 1;
       blocks.push(
-        <div key={`code_${idx}`} className="my-1.5 overflow-x-auto rounded-control border border-border-subtle bg-app">
-          {lang && (
-            <div className="border-b border-border-subtle px-3 py-1 font-mono text-[10.5px] font-semibold text-ink-muted">
-              {lang}
-            </div>
-          )}
-          <pre className="p-3 font-mono text-[12px] leading-relaxed text-ink">
-            <code>{codeLines.join('\n')}</code>
-          </pre>
-        </div>,
+        <CodeBlock key={`code_${idx}`} lang={lang} code={codeLines.join('\n')} />,
+      );
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+      blocks.push(
+        <hr key={`hr_${idx}`} className="my-2.5 border-t border-border-subtle/80" />,
+      );
+      idx += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines: string[] = [];
+      while (idx < lines.length && /^\s*>\s?/.test(lines[idx])) {
+        quoteLines.push(lines[idx].replace(/^\s*>\s?/, ''));
+        idx += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`bq_${idx}`}
+          className="my-1.5 rounded-r-control border-l-2 border-primary/55 bg-primary-soft/30 py-1.5 pr-3 pl-3 text-[13.5px] leading-[1.68] text-ink-secondary"
+        >
+          {quoteLines.map((ql, qi) => (
+            <p key={qi}>{renderInlineMarkdown(ql)}</p>
+          ))}
+        </blockquote>,
       );
       continue;
     }
@@ -137,7 +193,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
     if (
       line.trimStart().startsWith('|') &&
       idx + 1 < lines.length &&
-      /^\s*\|[\s:-|]+\|\s*$/.test(lines[idx + 1])
+      /^\s*\|[\s:\-|]+\|\s*$/.test(lines[idx + 1])
     ) {
       const headers = line
         .trim()
@@ -159,15 +215,15 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
       blocks.push(
         <div
           key={`tbl_${idx}`}
-          className="my-2 overflow-x-auto rounded-control border border-border-subtle bg-surface"
+          className="my-2.5 overflow-x-auto rounded-card border border-border-subtle/85 bg-surface shadow-subtle"
         >
           <table className="w-full border-collapse text-left text-[12.5px]">
             <thead>
-              <tr className="border-b border-border-subtle bg-app/80">
+              <tr className="border-b border-border-subtle/80 bg-canvas/80">
                 {headers.map((h, hi) => (
                   <th
                     key={hi}
-                    className="px-3 py-1.5 font-mono text-[11px] font-bold text-ink-secondary"
+                    className="px-3.5 py-2 text-[11.5px] font-semibold text-ink-secondary"
                   >
                     {h}
                   </th>
@@ -178,10 +234,10 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
               {rows.map((r, ri) => (
                 <tr
                   key={ri}
-                  className="border-b border-border-subtle/60 last:border-none"
+                  className="border-b border-border-subtle/55 transition-colors last:border-none hover:bg-canvas/60"
                 >
                   {r.map((cell, ci) => (
-                    <td key={ci} className="px-3 py-1.5 text-ink-secondary">
+                    <td key={ci} className="px-3.5 py-2 text-ink-secondary">
                       {renderInlineMarkdown(cell)}
                     </td>
                   ))}
@@ -221,11 +277,11 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
         idx += 1;
       }
       blocks.push(
-        <ul key={`ul_${idx}`} className="my-1 flex flex-col gap-1 pl-4">
+        <ul key={`ul_${idx}`} className="my-1.5 flex flex-col gap-1.5 pl-4">
           {items.map((item, ii) => (
             <li
               key={ii}
-              className="relative list-disc text-[13.5px] leading-relaxed text-ink-secondary marker:text-primary"
+              className="relative list-disc text-[13.5px] leading-[1.68] text-ink-secondary marker:text-primary/80"
             >
               {renderInlineMarkdown(item)}
             </li>
@@ -243,11 +299,11 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
         idx += 1;
       }
       blocks.push(
-        <ol key={`ol_${idx}`} className="my-1 flex flex-col gap-1 pl-5">
+        <ol key={`ol_${idx}`} className="my-1.5 flex flex-col gap-1.5 pl-5">
           {items.map((item, ii) => (
             <li
               key={ii}
-              className="list-decimal text-[13.5px] leading-relaxed text-ink-secondary marker:font-mono marker:text-[12px] marker:text-primary"
+              className="list-decimal text-[13.5px] leading-[1.68] text-ink-secondary marker:font-mono marker:text-[12px] marker:text-primary/80"
             >
               {renderInlineMarkdown(item)}
             </li>
@@ -259,7 +315,7 @@ function RichTextBlock({ content, streaming }: { content: string; streaming?: bo
 
     // Paragraph
     blocks.push(
-      <p key={`p_${idx}`} className="text-[14px] leading-relaxed text-ink">
+      <p key={`p_${idx}`} className="text-[14px] leading-[1.72] text-ink">
         {renderInlineMarkdown(line)}
         {streaming && idx === lines.length - 1 && (
           <span aria-hidden className="ml-1 inline-block h-3.5 w-0.5 bg-primary align-middle motion-safe:animate-pulse" />
@@ -301,8 +357,8 @@ function InlineContactSheet({ shots }: { shots: ShotItem[] }) {
             key={shot.id}
             data-gallery-shot={shot.id}
             className={cn(
-              'group min-w-0 overflow-hidden rounded-card border bg-surface',
-              isKept ? 'border-keep/60' : 'border-border-subtle',
+              'group min-w-0 overflow-hidden rounded-card border bg-surface shadow-subtle transition-shadow hover:shadow-card',
+              isKept ? 'border-keep/60' : 'border-border-subtle/85',
             )}
             style={{ maxWidth: Math.max(200, aspectRatio * previewHeight) }}
           >
@@ -456,39 +512,40 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
 
   if (msg.role === 'user') {
     return (
-      <article className="ekaki-enter ml-auto flex w-fit max-w-[90%] min-w-0 flex-col gap-1.5 rounded-[18px] rounded-tr-[5px] border border-primary/15 bg-primary-soft/90 px-4 py-2.5 shadow-turn-user">
-        <div className="text-right font-mono text-[10.5px] text-ink-secondary">
-          <span className="tabular-nums">{msg.timestamp}</span>
-        </div>
-
-        <div className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink">
-          {renderInlineMarkdown(msg.content)}
-        </div>
-
-        {msg.attachments && msg.attachments.length > 0 ? (
-          <div className="mt-1 flex flex-wrap gap-2">
-            {msg.attachments.map((att) => (
-              <div
-                key={att.id}
-                className="flex items-center gap-2 rounded-control border border-border-subtle bg-app px-2 py-1"
-              >
-                <img
-                  src={att.previewUrl}
-                  alt={att.name}
-                  className="size-14 rounded-control object-cover"
-                />
-                <div className="flex flex-col">
-                  <span className="max-w-[120px] truncate text-[11px] font-medium text-ink">
-                    {att.name}
-                  </span>
-                  <span className="font-mono text-[10px] text-primary-text">
-                    {ROLE_LABEL[att.role]}
-                  </span>
-                </div>
-              </div>
-            ))}
+      <article className="group/user ekaki-enter ml-auto flex w-fit max-w-[88%] min-w-0 flex-col items-end gap-1">
+        <div className="w-fit max-w-full rounded-[18px] rounded-br-[5px] border border-primary/14 bg-primary-soft/80 px-4 py-2.5 shadow-subtle">
+          <div className="whitespace-pre-wrap break-words text-[14px] leading-[1.65] text-ink">
+            {renderInlineMarkdown(msg.content)}
           </div>
-        ) : null}
+
+          {msg.attachments && msg.attachments.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {msg.attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-2 rounded-control border border-border-subtle/80 bg-surface/90 p-1.5 shadow-subtle"
+                >
+                  <img
+                    src={att.previewUrl}
+                    alt={att.name}
+                    className="size-12 rounded-chip object-cover"
+                  />
+                  <div className="flex flex-col pr-1">
+                    <span className="max-w-[120px] truncate text-[11px] font-medium text-ink">
+                      {att.name}
+                    </span>
+                    <span className="font-mono text-[10px] text-primary-text">
+                      {ROLE_LABEL[att.role]}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <span className="pr-1 font-mono text-[10px] text-ink-muted tabular-nums opacity-0 transition-opacity duration-150 group-focus-within/user:opacity-100 group-hover/user:opacity-100">
+          {msg.timestamp}
+        </span>
       </article>
     );
   }
@@ -502,17 +559,17 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
       {/* Turn Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span aria-hidden="true" className="h-3.5 w-1.5 -skew-x-12 bg-primary" />
-          <span className="shrink-0 text-[13px] font-bold text-ink">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary ring-[3px] ring-primary-soft" />
+          <span className="shrink-0 text-[13px] font-semibold tracking-tight text-ink">
             Ekaki
           </span>
           {msg.meta?.model || msg.agentRun?.modelId ? (
-            <span className="truncate text-[11px] text-ink-secondary">
+            <span className="truncate rounded-full border border-border-subtle/75 bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-ink-muted">
               {msg.meta?.model ?? msg.agentRun?.modelId}
             </span>
           ) : null}
         </div>
-        <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+        <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums opacity-0 transition-opacity duration-150 group-focus-within/turn:opacity-100 group-hover/turn:opacity-100">
           {msg.timestamp}
         </span>
       </div>
@@ -537,7 +594,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
       </div>
 
       {!!msg.webSources?.length && (
-        <details className="min-w-0 rounded-control border border-border-subtle/75 bg-surface/80 px-2.5 py-1.5 text-[12px] text-ink-secondary">
+        <details className="min-w-0 rounded-card border border-border-subtle/80 bg-surface/90 px-3 py-2 text-[12px] text-ink-secondary shadow-subtle">
           <summary className="w-fit cursor-pointer hover:text-primary-text">网页来源 · {msg.webSources.length}</summary>
           <ol className="mt-1 divide-y divide-border-subtle">
             {msg.webSources.map(({ title, url }, index) => (
@@ -632,7 +689,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
       ) : null}
 
       {/* Turn Footer Action Bar */}
-      <div className={cn('flex flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-[11px] text-ink-muted transition-opacity duration-150', msg.isError ? 'opacity-100' : 'opacity-75 group-hover/turn:opacity-100')}>
+      <div className={cn('flex flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-[11px] text-ink-muted transition-opacity duration-150', msg.isError ? 'opacity-100' : 'opacity-0 group-focus-within/turn:opacity-100 group-hover/turn:opacity-100')}>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"

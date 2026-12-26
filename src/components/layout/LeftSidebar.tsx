@@ -67,7 +67,7 @@ function SessionThumb({ src, active }: { src?: string; active: boolean }) {
         src={src}
         alt=""
         onError={() => setFailedFor(src)}
-        className="size-5 shrink-0 rounded-chip bg-surface-subtle object-contain"
+        className="size-5 shrink-0 rounded-chip bg-surface-subtle object-contain ring-1 ring-border-subtle/75"
       />
     );
   }
@@ -286,10 +286,10 @@ export function LeftSidebar() {
       className="relative flex h-full flex-none flex-col border-r border-border-subtle bg-canvas select-none"
     >
       {/* Brand Header */}
-      <div className={cn('mx-3 flex h-14 flex-none items-center justify-between border-b border-border-subtle px-1', isWinDesktop && 'app-drag')}>
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className={cn('mx-3 flex h-13 flex-none items-center justify-between border-b border-border-subtle/70 px-1', isWinDesktop && 'app-drag')}>
+        <div className="flex min-w-0 items-center gap-2">
           <EkakiMark />
-          <span className="truncate font-display text-[19px] leading-none font-extrabold tracking-[-0.045em] text-ink">Ekaki</span>
+          <span className="truncate font-display text-[18px] leading-none font-extrabold tracking-[-0.04em] text-ink">Ekaki</span>
         </div>
 
         <button
@@ -297,7 +297,7 @@ export function LeftSidebar() {
           onClick={toggleLeftSidebar}
           aria-label="收起左侧边栏"
           title="收起侧边栏"
-          className="grid size-7 shrink-0 place-items-center rounded-chip text-ink-muted transition-colors hover:bg-app hover:text-ink"
+          className="grid size-7 shrink-0 place-items-center rounded-control text-ink-muted transition-colors hover:bg-surface-subtle/80 hover:text-ink"
         >
           <PanelLeftClose className="size-4" aria-hidden="true" />
         </button>
@@ -317,9 +317,9 @@ export function LeftSidebar() {
               }}
               aria-label="新建创作会话"
               title="新建创作会话"
-              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control border border-border-subtle bg-surface px-2.5 text-[12.5px] font-semibold text-ink shadow-turn-user transition-colors hover:border-primary/50 hover:bg-primary-soft/55 hover:text-primary-text"
+              className="flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-control border border-border-subtle/90 bg-surface px-2.5 text-[12.5px] font-semibold text-ink shadow-subtle transition-all hover:border-border-strong hover:bg-primary-soft/45 hover:text-primary-text active:scale-[0.99]"
             >
-              <Plus className="size-4 shrink-0 text-primary-text" aria-hidden="true" />
+              <Plus className="size-3.5 shrink-0 text-primary-text" aria-hidden="true" />
               <span className="truncate">新建创作会话</span>
             </button>
             <button
@@ -350,7 +350,7 @@ export function LeftSidebar() {
               aria-label="新建工作区项目"
               aria-expanded={newProjectName !== null}
               title="选择或新建项目文件夹"
-              className="grid size-9 shrink-0 place-items-center rounded-control border border-border-subtle bg-surface text-ink-secondary shadow-turn-user transition-colors hover:border-primary/50 hover:bg-primary-soft/55 hover:text-primary-text"
+              className="grid size-8.5 shrink-0 place-items-center rounded-control border border-border-subtle/90 bg-surface text-ink-secondary shadow-subtle transition-all hover:border-border-strong hover:bg-primary-soft/45 hover:text-primary-text active:scale-[0.985]"
             >
               <FolderPlus className="size-4" aria-hidden="true" />
             </button>
@@ -472,7 +472,7 @@ export function LeftSidebar() {
                 )}
 
                 {proj.expanded && projSessions.length > 0 && (
-                  <div className="mt-0.5 mb-0.5 ml-[10px] flex flex-col gap-0.5 border-l border-border-subtle pl-2">
+                  <div className="mt-0.5 mb-0.5 ml-[11px] flex flex-col gap-0.5 border-l border-border-subtle/75 pl-2">
                     {projSessions.map((sess) => {
                       const active =
                         navSection === 'workspace' && activeSessionId === sess.id;
@@ -526,10 +526,10 @@ export function LeftSidebar() {
                         <div
                           key={sess.id}
                           className={cn(
-                            'group/session relative flex h-8.5 w-full items-center gap-1 rounded-control pr-1 transition-colors',
+                            'group/session relative flex h-8 w-full items-center gap-1 rounded-control pr-1 transition-colors',
                             active
-                              ? 'bg-primary-soft/90 font-semibold text-primary-text before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2.5px] before:rounded-full before:bg-primary'
-                              : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink',
+                              ? 'bg-primary-soft/85 font-semibold text-primary-text before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2.5px] before:rounded-full before:bg-primary'
+                              : 'text-ink-secondary hover:bg-surface-subtle/75 hover:text-ink',
                           )}
                         >
                           <button
@@ -609,8 +609,8 @@ export function LeftSidebar() {
         </div>
       </section>
 
-      <nav aria-label="功能与资产库" className="mx-3 flex shrink-0 flex-col gap-0.5 border-t border-border-subtle py-2">
-        <span className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-ink-muted">创作工具</span>
+      <nav aria-label="功能与资产库" className="mx-3 flex shrink-0 flex-col gap-0.5 border-t border-border-subtle/70 py-2">
+        <span className="px-2.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-ink-muted">创作工具</span>
         <AutoCreationTasksButton />
         {MODULE_ITEMS.map(({ id, label, icon: Icon }) => (
           <button
@@ -619,7 +619,7 @@ export function LeftSidebar() {
             onClick={() => setNavSection(id)}
             aria-current={navSection === id ? 'page' : undefined}
             title={label}
-            className="flex h-8 min-w-0 items-center gap-2.5 rounded-control px-2.5 text-[13px] font-medium text-ink-secondary hover:bg-app hover:text-ink aria-[current=page]:bg-primary-soft aria-[current=page]:text-primary-text"
+            className="flex h-8 min-w-0 items-center gap-2.5 rounded-control px-2.5 text-[13px] font-medium text-ink-secondary transition-colors hover:bg-surface-subtle/75 hover:text-ink aria-[current=page]:bg-primary-soft/90 aria-[current=page]:font-semibold aria-[current=page]:text-primary-text"
           >
             <Icon className="size-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{label}</span>
@@ -628,7 +628,7 @@ export function LeftSidebar() {
       </nav>
 
       {/* Bottom Footer: Runtime Health & Settings */}
-      <div className="flex flex-none items-center justify-between border-t border-border-subtle bg-app/55 px-3 py-2.5">
+      <div className="flex flex-none items-center justify-between border-t border-border-subtle/70 bg-app/50 px-3 py-2">
         <button
           type="button"
           onClick={() => useStudioStore.getState().openSettingsAt('comfy')}
@@ -638,7 +638,7 @@ export function LeftSidebar() {
           <span
             className={cn(
               'size-2 shrink-0 rounded-full',
-              comfyConnected ? 'bg-keep ring-2 ring-keep/20' : 'bg-ink-muted/55',
+              comfyConnected ? 'bg-keep ring-2 ring-keep/25' : 'bg-ink-muted/50',
             )}
             aria-hidden="true"
           />

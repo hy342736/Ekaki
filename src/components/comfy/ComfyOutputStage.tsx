@@ -69,8 +69,8 @@ function ShotCard({
       data-gallery-shot={selectMode ? undefined : shot.id}
       data-gallery-primary={large || undefined}
       className={cn(
-        'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border bg-surface shadow-card transition-all duration-150 hover:border-border-strong/80 hover:shadow-float',
-        selected ? 'border-primary ring-2 ring-primary/30' : 'border-border-subtle/70',
+        'group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border bg-surface shadow-subtle transition-all duration-150 hover:border-border-strong/80 hover:shadow-card',
+        selected ? 'border-primary ring-2 ring-primary/25' : 'border-border-subtle/80',
         !large && 'mx-auto w-full',
         kept && !selected && 'border-b-keep/75',
       )}
@@ -278,7 +278,7 @@ export function ComfyOutputStage() {
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {/* Scope toggle: Current Session vs All Workspace Gallery */}
-              <div className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/85 bg-surface p-0.5" aria-label="图库范围">
+              <div className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/80 bg-surface p-0.5 shadow-subtle" aria-label="图库范围">
                 {task && <span className="max-w-48 truncate rounded-chip bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-text" title={task.request}>本次任务 · {task.request}</span>}
                 <button
                   type="button"
@@ -300,7 +300,7 @@ export function ComfyOutputStage() {
               </div>
 
               <div
-                className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/85 bg-surface p-0.5"
+                className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/80 bg-surface p-0.5 shadow-subtle"
                 aria-label="成图筛选"
               >
                 {filters.map(({ id, label, count }) => (
@@ -328,7 +328,7 @@ export function ComfyOutputStage() {
                     onChange={(e) => setQuery(e.target.value)}
                     aria-label="搜索成图提示词或底模"
                     placeholder="搜索提示词 / Seed…"
-                    className="h-8 w-40 rounded-control border border-border-subtle bg-surface pr-2 pl-7 text-[12px] text-ink placeholder:text-ink-muted focus:border-primary focus:outline-none"
+                    className="h-8 w-40 rounded-control border border-border-subtle/85 bg-surface pr-2 pl-7 text-[12px] text-ink shadow-subtle placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/12 focus:outline-none"
                   />
                 </div>
               )}
@@ -337,7 +337,7 @@ export function ComfyOutputStage() {
                   aria-label="按底模筛选"
                   value={modelFilter}
                   onChange={(e) => setModelFilter(e.target.value)}
-                  className="h-8 max-w-40 rounded-control border border-border-subtle bg-surface px-2 text-[12px] text-ink"
+                  className="h-8 max-w-40 rounded-control border border-border-subtle/85 bg-surface px-2 text-[12px] text-ink shadow-subtle focus:border-primary focus:outline-none"
                 >
                   <option value="">全部底模</option>
                   {uniqueModels.map((model) => (
@@ -370,7 +370,7 @@ export function ComfyOutputStage() {
                   <button
                     type="button"
                     onClick={() => { setSelectMode(true); setSelectedIds([]); }}
-                    className="inline-flex h-8 items-center gap-1 rounded-control border border-border-subtle bg-surface px-2.5 text-[12px] text-ink-secondary hover:border-primary hover:text-primary-text"
+                    className="inline-flex h-8 items-center gap-1 rounded-control border border-border-subtle/85 bg-surface px-2.5 text-[12px] text-ink-secondary shadow-subtle transition-colors hover:border-border-strong hover:text-primary-text"
                   >
                     <CheckSquare className="size-3.5" aria-hidden="true" />
                     <span>批量管理</span>
@@ -379,7 +379,7 @@ export function ComfyOutputStage() {
               )}
 
               {multiple && !task && scope === 'session' && !selectMode && (
-                <div className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/85 bg-surface p-0.5">
+                <div className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle/80 bg-surface p-0.5 shadow-subtle">
                   <button
                     type="button"
                     aria-label="焦点视图"
@@ -408,7 +408,7 @@ export function ComfyOutputStage() {
 
         {!hero ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-4 text-center">
-            <div className="grid size-12 place-items-center rounded-card border border-border-subtle bg-surface shadow-card">
+            <div className="grid size-12 place-items-center rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
               <Image className="size-5 text-primary" strokeWidth={1.5} aria-hidden="true" />
             </div>
             <h2 className="font-serif text-[19px] font-semibold tracking-[0.01em] text-ink">

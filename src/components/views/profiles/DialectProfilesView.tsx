@@ -102,11 +102,8 @@ export function DialectProfilesView(props: WorkflowFileProps) {
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-          <div className="border-b border-border-subtle pb-4">
-            <div className="font-mono text-[11px] font-bold tracking-[0.14em] text-primary">
-              MODEL PROFILES &amp; WORKFLOWS // DUAL SYNTAX COMPILER
-            </div>
-            <h1 className="mt-1 text-[22px] font-bold text-ink">
+          <div className="border-b border-border-subtle/80 pb-4">
+            <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">
               底模方言与工作流
             </h1>
             <p className="mt-1 text-[13px] text-ink-secondary">
@@ -135,10 +132,10 @@ export function DialectProfilesView(props: WorkflowFileProps) {
                     type="button"
                     onClick={() => setActiveProfileId(prof.id)}
                     className={cn(
-                      'flex flex-col gap-2.5 rounded-card border bg-surface/92 p-4 text-left transition-all',
+                      'flex flex-col gap-2.5 rounded-card border bg-surface p-4 text-left shadow-subtle transition-all',
                       active
-                        ? 'border-primary shadow-card'
-                        : 'border-border-subtle hover:border-primary/50',
+                        ? 'border-primary/70 ring-1 ring-primary/20 shadow-card'
+                        : 'border-border-subtle/85 hover:border-primary/45 hover:shadow-card',
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -167,7 +164,11 @@ export function DialectProfilesView(props: WorkflowFileProps) {
                           {prof.sampler} · {prof.steps}步 · CFG {prof.cfg}
                         </span>
                       </div>
-                    ) : null}
+                    ) : (
+                      <div className="mt-auto border-t border-border-subtle pt-2 font-mono text-[11px] text-ink-muted">
+                        自动识别底模并应用推荐采样参数
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -197,7 +198,7 @@ export function DialectProfilesView(props: WorkflowFileProps) {
                 本机 ComfyUI 未扫描到底模文件。
               </p>
             ) : (
-              <ul className="flex flex-col divide-y divide-border-subtle rounded-card border border-border-subtle bg-surface/92">
+              <ul className="flex flex-col divide-y divide-border-subtle/80 rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
                 {installed.map((model) => (
                   <li key={model.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2.5">
                     <span className="flex min-w-0 items-center gap-2">

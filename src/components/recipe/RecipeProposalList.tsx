@@ -1,6 +1,6 @@
 import { compositionLabel } from '@/lib/generationOverrides';
 import { useEffect, useId, useState } from 'react';
-import { ChevronDown, Play, Sparkles, X } from 'lucide-react';
+import { ChevronDown, Play, Sparkles, X, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { isCustomWorkflow, workflowFieldLabels, type WorkflowField } from '@/lib/customWorkflows';
 import { isTauriRuntime, listComfyLoras } from '@/lib/tauri-ipc';
@@ -33,9 +33,9 @@ const LORA_CATEGORY_LABEL: Record<LoraCategory, string> = {
   other: '其他',
 };
 
-const PIPELINE_OPTIONS: Array<{ value: PipelineMode; label: string; activeClass: string }> = [
-  { value: 'single_pass', label: '⚡ 单采快验', activeClass: 'border-primary bg-primary-soft font-semibold text-primary-text' },
-  { value: 'two_stage_hires', label: '✨ 双采直出', activeClass: 'border-keep bg-keep-soft font-semibold text-keep-text' },
+const PIPELINE_OPTIONS: Array<{ value: PipelineMode; label: string; icon: typeof Zap; activeClass: string }> = [
+  { value: 'single_pass', label: '单采快验', icon: Zap, activeClass: 'border-primary/40 bg-primary-soft font-semibold text-primary-text' },
+  { value: 'two_stage_hires', label: '双采直出', icon: Sparkles, activeClass: 'border-keep/40 bg-keep-soft font-semibold text-keep-text' },
 ];
 
 const HIRES_SCALE_LIMIT = { minimum: 1.2, maximum: 2, fallback: 1.5 };
@@ -426,23 +426,27 @@ export function RecipeProposalList({
                       <span className="text-[11px] font-medium text-ink-muted">出图档位</span>
                       {source.composition ? <span className="text-primary-text">{pipelineLabel}</span> : canChangePipeline ? (
                         <div className="flex flex-wrap gap-1">
-                          {PIPELINE_OPTIONS.map((option) => (
-                            <button
-                              key={option.value}
-                              type="button"
-                              disabled={disabled}
-                              aria-pressed={draft.pipelineMode === option.value}
-                              onClick={() => updateDraft(source, { pipelineMode: option.value })}
-                              className={cn(
-                                'rounded-chip border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-60',
-                                draft.pipelineMode === option.value
-                                  ? option.activeClass
-                                  : 'border-border-subtle bg-surface text-ink-secondary hover:border-primary/50 hover:text-ink',
-                              )}
-                            >
-                              {option.label}
-                            </button>
-                          ))}
+                          {PIPELINE_OPTIONS.map((option) => {
+                            const Icon = option.icon;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                disabled={disabled}
+                                aria-pressed={draft.pipelineMode === option.value}
+                                onClick={() => updateDraft(source, { pipelineMode: option.value })}
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-chip border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-60',
+                                  draft.pipelineMode === option.value
+                                    ? option.activeClass
+                                    : 'border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink',
+                                )}
+                              >
+                                <Icon className="size-3" aria-hidden="true" />
+                                <span>{option.label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       ) : (
                         <p className="text-[11.5px] text-ink">

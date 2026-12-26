@@ -4,20 +4,20 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-all duration-150 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
   {
     variants: {
       variant: {
         primary:
-          'p3-cut-btn bg-primary text-ink-on-dark shadow-card hover:bg-primary-hover',
+          'rounded-control bg-primary text-ink-on-dark shadow-btn-primary hover:bg-primary-hover',
         secondary:
-          'rounded-control border border-border-subtle bg-surface text-ink-secondary hover:border-primary/50 hover:bg-surface-hover hover:text-ink',
+          'rounded-control border border-border-subtle bg-surface text-ink-secondary shadow-subtle hover:border-border-strong hover:bg-canvas hover:text-ink',
         ghost:
-          'rounded-control text-ink-secondary hover:bg-surface-hover hover:text-ink',
+          'rounded-control text-ink-secondary hover:bg-surface-subtle/80 hover:text-ink',
         danger:
-          'rounded-control bg-danger text-ink-on-dark hover:opacity-90',
+          'rounded-control bg-danger text-ink-on-dark shadow-subtle hover:opacity-90',
         soft:
-          'rounded-control border border-primary/40 bg-primary-soft text-primary-text hover:border-primary hover:bg-primary hover:text-ink-on-dark',
+          'rounded-control border border-primary/25 bg-primary-soft/85 text-primary-text hover:border-primary/45 hover:bg-primary-soft',
       },
       size: {
         sm: 'h-7 px-2.5 text-[12px]',

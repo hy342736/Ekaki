@@ -31,7 +31,7 @@ import { isTauriRuntime } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
 
 const inputCls =
-  'h-9 min-w-0 rounded-control border border-border-strong bg-surface px-3 text-[13px] text-ink';
+  'h-9 min-w-0 rounded-control border border-border-subtle/90 bg-surface px-3 text-[13px] text-ink shadow-subtle transition-colors focus:border-primary focus:ring-2 focus:ring-primary/12 focus:outline-none';
 
 const FOLDER_OPTIONS = Object.entries(MODEL_FOLDER_LABELS) as [ModelFolderKind, string][];
 
@@ -150,7 +150,7 @@ export function StarterKitsTab({ onQueued }: { onQueued: () => void }) {
             return (
               <article
                 key={kit.id}
-                className="flex flex-col gap-3 rounded-card border border-border-subtle bg-surface p-4"
+                className="flex flex-col gap-3 rounded-card border border-border-subtle/85 bg-surface p-4 shadow-subtle transition-shadow hover:shadow-card"
               >
                 <div className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -335,7 +335,7 @@ export function HuggingFaceTab({
       {error && <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-[12px] text-danger-text">{error}</p>}
 
       {repos.length > 0 && (
-        <ul className="divide-y divide-border-subtle rounded-control border border-border-subtle bg-surface">
+        <ul className="divide-y divide-border-subtle/80 rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
           {repos.map((repo) => {
             const expanded = expandedRepo === repo.id;
             const files = repoFiles[repo.id];
@@ -536,7 +536,7 @@ export function DirectUrlTab({ onQueued }: { onQueued: () => void }) {
       {error && <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-[12px] text-danger-text">{error}</p>}
 
       {parsed && !parsed.needsRepoBrowse && (
-        <div className="flex flex-col gap-3 rounded-control border border-border-subtle bg-surface p-4 text-[12.5px]">
+        <div className="flex flex-col gap-3 rounded-card border border-border-subtle/85 bg-surface p-4 text-[12.5px] shadow-subtle">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-ink">{parsed.title}</span>
             <a
@@ -582,7 +582,7 @@ export function DirectUrlTab({ onQueued }: { onQueued: () => void }) {
       )}
 
       {parsed?.needsRepoBrowse && repoFiles.length > 0 && (
-        <ul className="divide-y divide-border-subtle rounded-control border border-border-subtle bg-surface text-[12px]">
+        <ul className="divide-y divide-border-subtle/80 rounded-card border border-border-subtle/85 bg-surface text-[12px] shadow-subtle">
           {repoFiles.map((file) => (
             <li key={file.path} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
               <div className="min-w-0 flex-1">

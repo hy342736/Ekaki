@@ -587,7 +587,7 @@ export function CustomWorkflowLibrary({ pendingFile, onConsumed, onOpenFile }: W
         </form>
       )}
       {saved.map((workflow) => (
-        <div key={workflow.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2">
+        <div key={workflow.id} className="-mx-2 flex flex-wrap items-center justify-between gap-2 rounded-control border-t border-border-subtle/80 px-2 pt-2 pb-1 transition-colors hover:bg-surface/75">
           <div className="min-w-0">
             <span className="break-all text-[13px] font-medium text-ink">{workflow.name}</span>
             <span className="ml-2 font-mono text-[11px] text-ink-muted">
@@ -636,7 +636,7 @@ export function CustomWorkflowLibrary({ pendingFile, onConsumed, onOpenFile }: W
             const name = localWorkflowName(path);
             const existing = saved.find((item) => item.name === name);
             return (
-              <div key={path} className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2">
+              <div key={path} className="-mx-2 flex flex-wrap items-center justify-between gap-2 rounded-control border-t border-border-subtle/80 px-2 pt-2 pb-1 transition-colors hover:bg-surface/75">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="break-all font-mono text-[12.5px] text-ink">{path}</span>
                   {existing && (

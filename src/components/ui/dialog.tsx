@@ -15,7 +15,7 @@ export const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={cn('app-no-drag fixed inset-0 z-50 bg-island-dark/65', className)}
+    className={cn('app-no-drag fixed inset-0 z-50 bg-island-dark/45', className)}
     {...props}
   />
 ));
@@ -33,7 +33,7 @@ export const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          'app-no-drag fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-card border border-border-subtle bg-surface p-5 text-ink shadow-float focus:outline-none',
+          'ekaki-dialog-enter app-no-drag fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-float border border-border-subtle/90 bg-surface p-6 text-ink shadow-float focus:outline-none',
           className,
         )}
         {...props}
@@ -44,7 +44,7 @@ export const DialogContent = React.forwardRef<
           <DialogPrimitive.Close
             type="button"
             aria-label="关闭弹窗"
-            className="app-no-drag absolute top-3.5 right-3.5 z-20 grid size-7 place-items-center rounded-chip text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
+            className="app-no-drag absolute top-4 right-4 z-20 grid size-7 place-items-center rounded-control text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
           >
             <X className="size-4" />
           </DialogPrimitive.Close>

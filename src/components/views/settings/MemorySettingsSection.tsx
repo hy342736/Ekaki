@@ -181,7 +181,7 @@ export function MemorySettingsSection() {
       className="flex flex-col gap-4 pb-2"
     >
       {/* Panel 1: Preferences Form */}
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
@@ -385,7 +385,7 @@ export function MemorySettingsSection() {
       </div>
 
       {/* Panel 2: Avoid Rules List */}
-      <div className="flex flex-col gap-3.5 rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+      <div className="flex flex-col gap-3.5 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span

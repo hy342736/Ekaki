@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { Sparkles, Zap } from 'lucide-react';
 import { ASPECT_RATIO_PRESETS, samplingLimits, type GenerationDraft, type SamplingErrors } from '@/lib/generationOverrides';
 import { cn } from '@/lib/utils';
 import type { WorkflowBindings } from '@/lib/customWorkflows';
@@ -18,9 +19,9 @@ export function GenerationFields({ draft, errors, positiveRequired = false, show
   const batchValue = Number(draft.batchCount) || 1;
   const currentPipeline = draft.pipelineMode ?? '';
   const pipelineOptions = [
-    { value: '', label: '跟随工作区', activeClass: 'border-border-subtle bg-surface-subtle font-semibold text-ink' },
-    { value: 'single_pass', label: '⚡ 单采快验', activeClass: 'border-primary bg-primary-soft font-semibold text-primary-text' },
-    { value: 'two_stage_hires', label: '✨ 双采直出', activeClass: 'border-keep bg-keep-soft font-semibold text-keep-text' },
+    { value: '', label: '跟随工作区', icon: null, activeClass: 'border-border-subtle bg-surface-subtle font-semibold text-ink' },
+    { value: 'single_pass', label: '单采快验', icon: Zap, activeClass: 'border-primary/40 bg-primary-soft font-semibold text-primary-text' },
+    { value: 'two_stage_hires', label: '双采直出', icon: Sparkles, activeClass: 'border-keep/40 bg-keep-soft font-semibold text-keep-text' },
   ];
 
   return (
@@ -46,10 +47,11 @@ export function GenerationFields({ draft, errors, positiveRequired = false, show
                 aria-pressed={active}
                 onClick={() => onChange('pipelineMode', option.value)}
                 className={cn(
-                  'rounded-chip border px-2 py-0.5 text-[11px] transition-colors',
+                  'inline-flex items-center gap-1 rounded-chip border px-2 py-0.5 text-[11px] transition-colors',
                   active ? option.activeClass : 'border-border-subtle bg-canvas text-ink-secondary hover:border-primary/50 hover:text-ink',
                 )}
               >
+                {option.icon && <option.icon className="size-3 shrink-0" aria-hidden="true" />}
                 {option.label}
               </button>
             );

@@ -209,14 +209,14 @@ export function ShotLightboxModal() {
       aria-modal="true"
       aria-label="成图详情灯箱"
       onClick={event => { if (event.target === event.currentTarget && !preview) closeLightbox(); }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-island-dark/75 p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-island-dark/65 p-5"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[90vh] w-full max-w-[1260px] overflow-hidden rounded-card bg-surface shadow-float"
+        className="ekaki-dialog-enter flex h-[90vh] w-full max-w-[1260px] overflow-hidden rounded-float border border-border-subtle/40 bg-surface shadow-float"
       >
         {/* Left Image Stage */}
-        <div className="relative flex min-w-0 flex-1 items-center justify-center bg-surface-subtle p-4 sm:p-7">
+        <div className="relative flex min-w-0 flex-1 items-center justify-center bg-canvas/90 p-4 sm:p-7">
           {compareMode && sourceShot ? (
             <ShotSplitCompare sourceShot={sourceShot} derivedShot={shot} split={split} onSplitChange={setSplit} />
           ) : (
@@ -285,7 +285,7 @@ export function ShotLightboxModal() {
         </div>
 
         {/* Right Metadata & Quick Curation Drawer */}
-        <aside className="flex w-[min(44%,22rem)] flex-none flex-col border-l border-border-subtle bg-surface">
+        <aside className="flex w-[min(44%,22rem)] flex-none flex-col border-l border-border-subtle/80 bg-surface">
           <div className="flex min-h-12 items-start justify-between gap-2 px-4 pt-4 sm:px-5">
             <div className="min-w-0 pt-1">
               <h2 className="font-serif text-[18px] font-semibold leading-snug break-words text-ink">{shot.title}</h2>

@@ -316,12 +316,12 @@ export function BottomAgentComposer() {
             setDragOver(false);
             if (agentMode) addReferences(event.dataTransfer.files);
           }}
-          className={`rounded-[16px] border bg-surface px-3.5 pt-3 pb-2.5 shadow-composer transition-all duration-150 focus-within:border-primary/75 focus-within:shadow-composer-focus focus-within:ring-2 focus-within:ring-primary/12 ${dragOver ? 'border-primary ring-2 ring-primary/25' : 'border-border-subtle'}`}
+          className={`rounded-[18px] border bg-surface px-3.5 pt-3 pb-0 shadow-composer transition-all duration-150 focus-within:border-primary/65 focus-within:shadow-composer-focus focus-within:ring-2 focus-within:ring-primary/10 ${dragOver ? 'border-primary ring-2 ring-primary/20' : 'border-border-subtle/90'}`}
         >
           {agentMode && draftAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {draftAttachments.map((attachment) => (
-                <div key={attachment.id} className="flex min-w-0 items-center gap-2 rounded-control border border-border-subtle bg-app p-1">
+                <div key={attachment.id} className="flex min-w-0 items-center gap-2 rounded-card border border-border-subtle/80 bg-canvas/85 p-1.5 shadow-subtle">
                   {excluded.includes(imageSource(attachment)) && <span className="text-xs text-warn-text">本轮不用</span>}
                   <img src={attachment.previewUrl} alt={attachment.name} className="size-8 rounded-chip object-cover" />
                   <div className="min-w-0">
@@ -387,7 +387,7 @@ export function BottomAgentComposer() {
             className="block max-h-36 min-h-12 [field-sizing:content] w-full resize-none bg-transparent px-1 text-sm leading-6 text-ink placeholder:text-ink-secondary focus:shadow-none focus:outline-none"
           />
 
-          <div className="flex min-w-0 items-center gap-1 border-t border-border-subtle/70 pt-1.5">
+          <div className="flex min-w-0 items-center gap-1 border-t border-border-subtle/50 pt-1.5">
             <div className="flex shrink-0 items-center" aria-label="创作素材">
               {agentMode && (
                 <button type="button" className={toolButton} title="添加参考图（供对话模型识图）" aria-label="添加参考图" onClick={() => fileInput.current?.click()}>
@@ -481,7 +481,7 @@ export function BottomAgentComposer() {
                   type="button"
                   aria-label="创作设置"
                   title={`${modeLabel} · ${localSummary}${hasTuning ? ` · ${tuningTag || '已微调'}` : ''}`}
-                  className={`flex h-7 min-w-7 max-w-72 items-center gap-1.5 rounded-control px-1.5 text-[11.5px] hover:bg-surface-subtle ${hasTuning ? 'bg-primary-soft text-primary-text' : 'bg-app text-ink-secondary'}`}
+                  className={`flex h-7 min-w-7 max-w-72 items-center gap-1.5 rounded-control px-2 text-[11.5px] transition-colors hover:bg-surface-subtle ${hasTuning ? 'bg-primary-soft font-medium text-primary-text' : 'text-ink-secondary'}`}
                 >
                   <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden min-w-0 truncate @min-[370px]:inline">
@@ -643,13 +643,13 @@ export function BottomAgentComposer() {
               )}
             </div>
           </div>
-          <fieldset disabled={agentMode && isAgentRunning} className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 rounded-control bg-app/80 px-2 py-1.5 text-xs text-ink-secondary">
+          <fieldset disabled={agentMode && isAgentRunning} className="-mx-3.5 mt-2 flex min-w-0 flex-wrap items-center gap-1 rounded-b-[17px] border-t border-border-subtle/60 bg-canvas/70 px-3 py-1.5 text-[11.5px] text-ink-secondary">
               <select aria-label="本机工作流" title={localSummary} value={selectedComfyWorkflow}
                 onChange={(event) => {
                   const id = event.target.value;
                   setSelectedComfyWorkflow(id, savedWorkflows.find((item) => item.id === id)?.template);
                 }}
-                className="h-7 min-w-28 max-w-42 flex-1 truncate rounded-control border border-border-subtle/70 bg-surface px-1.5 font-medium text-primary-text transition-colors hover:border-border-strong">
+                className="h-7 max-w-48 truncate rounded-control border border-transparent bg-transparent px-1.5 font-medium text-primary-text transition-colors hover:border-border-subtle/85 hover:bg-surface">
                 <option value="">自动匹配工作流</option>
                 {selectedComfyWorkflow && !selectedSavedWorkflow && !availableWorkflows.includes(selectedComfyWorkflow) && (
                   <option value={selectedComfyWorkflow}>{customWorkflowSelected ? '已选自定义工作流' : selectedComfyWorkflow}</option>
@@ -671,7 +671,7 @@ export function BottomAgentComposer() {
                 )}
               </select>
               <select aria-label="画幅尺寸" title={sizeTitle} disabled={fixedSize}
-                value={displayedSize} className="h-7 max-w-36 rounded-control border border-transparent bg-transparent px-1 font-mono tabular-nums transition-colors hover:border-border-subtle hover:bg-surface disabled:text-ink-muted"
+                value={displayedSize} className="h-7 max-w-36 rounded-control border border-transparent bg-transparent px-1.5 font-mono tabular-nums transition-colors hover:border-border-subtle/85 hover:bg-surface disabled:text-ink-muted"
                 onChange={(event) => {
                   if (event.target.value === 'custom') { setTuningOpen(true); setCreationOpen(true); return; }
                   const [width, height] = event.target.value.split('×');
@@ -691,7 +691,7 @@ export function BottomAgentComposer() {
                 二采<span className={`flex h-3.5 w-6 items-center rounded-full px-0.5 ${twoStage ? 'justify-end bg-primary' : 'bg-border-strong'}`}><span className="size-2.5 rounded-full bg-surface" /></span>
               </button>}
               <CompositionMenu key={selectedComfyWorkflow} disabled={!canTune} plan={plan} quick={twoStage && !customWorkflowSelected} />
-              {!automatic && !customWorkflowSelected && <select aria-label="生成数量" className="h-7 rounded-control bg-transparent hover:bg-app" value={editableDraft.batchCount || '1'}
+              {!automatic && !customWorkflowSelected && <select aria-label="生成数量" className="h-7 rounded-control border border-transparent bg-transparent px-1 transition-colors hover:border-border-subtle/85 hover:bg-surface" value={editableDraft.batchCount || '1'}
                 onChange={(event) => setGenerationDraft({ ...generationDraft, batchCount: event.target.value })}>
                 {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count} 张</option>)}
               </select>}

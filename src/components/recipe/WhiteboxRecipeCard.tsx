@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { ArrowLeftRight, ChevronDown, Dices, Ellipsis, RotateCcw, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Dices, Ellipsis, RotateCcw, Sparkles, X, Zap } from 'lucide-react';
 import { LoraControls } from '@/components/comfy/LoraControls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
@@ -269,24 +269,28 @@ export function WhiteboxRecipeCard({ messageId, recipe }: { messageId: string; r
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="text-ink-muted">出图档位</span>
                   {recipe.composition ? compositionLabel(recipe.composition) : ([
-                    { value: 'single_pass', label: '⚡ 单采快验', activeClass: 'border-primary bg-primary-soft font-semibold text-primary-text' },
-                    { value: 'two_stage_hires', label: '✨ 双采直出', activeClass: 'border-keep bg-keep-soft font-semibold text-keep-text' },
-                  ] as const).map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={currentPipeline === option.value}
-                      onClick={() => update(messageId, 'pipelineMode', option.value)}
-                      className={cn(
-                        'rounded-chip border px-2 py-0.5 transition-colors',
-                        currentPipeline === option.value
-                          ? option.activeClass
-                          : 'border-border-subtle bg-surface text-ink-secondary hover:border-primary/50 hover:text-ink',
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
+                    { value: 'single_pass', label: '单采快验', icon: Zap, activeClass: 'border-primary/40 bg-primary-soft font-semibold text-primary-text' },
+                    { value: 'two_stage_hires', label: '双采直出', icon: Sparkles, activeClass: 'border-keep/40 bg-keep-soft font-semibold text-keep-text' },
+                  ] as const).map((option) => {
+                    const Icon = option.icon;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={currentPipeline === option.value}
+                        onClick={() => update(messageId, 'pipelineMode', option.value)}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-chip border px-2 py-0.5 transition-colors',
+                          currentPipeline === option.value
+                            ? option.activeClass
+                            : 'border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink',
+                        )}
+                      >
+                        <Icon className="size-3" aria-hidden="true" />
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
                 </>
               )}

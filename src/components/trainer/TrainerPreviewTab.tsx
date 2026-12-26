@@ -13,14 +13,14 @@ export function TrainerPreviewTab() {
       <MarineAmbientPixels variant="forge" />
       <MarineCornerHalftone />
 
-      <div className="relative z-10 flex max-w-md flex-col items-center gap-3 rounded-card border border-border-subtle bg-surface/88 px-8 py-7 shadow-card">
-        <div className="grid size-12 place-items-center rounded-card border border-primary/40 bg-primary-soft text-primary">
+      <div className="relative z-10 flex max-w-md flex-col items-center gap-3 rounded-float border border-border-subtle/85 bg-surface/95 px-8 py-7 shadow-card">
+        <div className="grid size-12 place-items-center rounded-card border border-primary/25 bg-primary-soft text-primary">
           <Cpu className="size-5" aria-hidden="true" />
         </div>
-        <span className="p3-skew-tab bg-primary px-3 py-0.5 font-mono text-[10.5px] font-bold tracking-[0.18em] text-ink-on-dark">
-          <span className="p3-unskew">LORA FORGE // V0.3</span>
+        <span className="rounded-full bg-primary-soft px-3 py-0.5 text-[11px] font-semibold text-primary-text">
+          v0.3 规划中
         </span>
-        <h1 className="text-[22px] font-bold text-ink">
+        <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">
           本机 LoRA 炼丹工坊
         </h1>
         <p className="text-[13.5px] leading-relaxed text-ink-secondary">

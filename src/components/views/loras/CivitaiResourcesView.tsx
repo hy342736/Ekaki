@@ -19,8 +19,8 @@ import { CivitaiResourceCard } from './CivitaiResourceCard';
 import { DownloadQueuePanel } from './DownloadQueuePanel';
 import { DirectUrlTab, HuggingFaceTab, StarterKitsTab } from './ModelHubPanels';
 
-const field = 'h-9 min-w-0 rounded-control border border-border-strong bg-surface px-3 text-[13px] text-ink';
-const action = 'inline-flex min-h-9 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-3 text-[12px] font-semibold text-primary-text hover:border-primary disabled:opacity-50';
+const field = 'h-9 min-w-0 rounded-control border border-border-subtle/90 bg-surface px-3 text-[13px] text-ink shadow-subtle transition-colors focus:border-primary focus:ring-2 focus:ring-primary/12 focus:outline-none';
+const action = 'inline-flex min-h-9 items-center gap-1.5 rounded-control border border-border-subtle/90 bg-surface px-3 text-[12px] font-semibold text-ink-secondary shadow-subtle transition-colors hover:border-primary/50 hover:text-primary-text disabled:opacity-50';
 const bases = ['Anima', 'Krea 2', 'Illustrious', 'NoobAI', 'SDXL 1.0', 'Pony', 'Flux.1 D'];
 const sortOptions = [
   ['relevant', '相关性优先'],
@@ -190,7 +190,7 @@ export function CivitaiResourcesView({
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app">
       <div className="mx-auto grid w-full max-w-7xl shrink-0 gap-3 px-4 pt-4 pb-3 sm:px-8">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/80 pb-4">
           <div className="flex items-center gap-3">
             <button type="button" onClick={() => onBack(downloadedAny)} className={action}>
               <ArrowLeft className="size-4" aria-hidden="true" /> 本地 LoRA
@@ -200,7 +200,7 @@ export function CivitaiResourcesView({
 
           {desktop && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-2 rounded-control border border-border-subtle bg-surface px-2.5 py-1.5 text-[11.5px] text-ink-secondary">
+              <div className="flex items-center gap-2 rounded-full border border-border-subtle/85 bg-surface px-3 py-1.5 text-[11.5px] text-ink-secondary shadow-subtle">
                 <Globe className="size-3.5 text-primary-text" aria-hidden="true" />
                 <span>HF 国内镜像</span>
                 <Switch
@@ -328,7 +328,7 @@ export function CivitaiResourcesView({
                   {value === 'relevant' && !query.trim() ? '默认排序' : label}
                 </option>)}
               </select>
-              <button type="submit" disabled={!desktop || loading} className="inline-flex h-9 items-center gap-1.5 rounded-control bg-primary-text px-3 text-[12px] font-semibold text-ink-on-dark disabled:opacity-50">
+              <button type="submit" disabled={!desktop || loading} className="inline-flex h-9 items-center gap-1.5 rounded-control bg-primary px-3.5 text-[12px] font-semibold text-ink-on-dark shadow-btn-primary transition-colors hover:bg-primary-hover disabled:opacity-50">
                 <Search className="size-4" aria-hidden="true" /> 搜索
               </button>
             </form>

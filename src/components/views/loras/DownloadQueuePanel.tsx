@@ -110,7 +110,7 @@ export function DownloadQueuePanel({
   return (
     <section
       aria-label="下载队列"
-      className="rounded-control border border-border-subtle bg-surface"
+      className="overflow-hidden rounded-card border border-border-subtle/85 bg-surface shadow-subtle"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-2.5">
         <div className="flex items-center gap-2 text-[12.5px] font-semibold text-ink">
@@ -151,7 +151,7 @@ export function DownloadQueuePanel({
       </div>
 
       {hasOfficialHfUnfinished && (
-        <p className="border-b border-border-subtle bg-canvas px-4 py-1.5 text-[11.5px] text-ink-secondary">
+        <p className="border-b border-border-subtle/75 bg-canvas/75 px-4 py-1.5 text-[11.5px] text-ink-secondary">
           Hugging Face 下载较慢？可开启右上角「HF 国内镜像」开关（已暂停或排队的任务会自动切换源，下载中任务暂停后继续即可保留进度切换）。
         </p>
       )}

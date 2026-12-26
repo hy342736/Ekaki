@@ -169,13 +169,13 @@ export function LoraLibraryView() {
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
-            <h1 className="font-serif text-[22px] font-bold text-ink">LoRA 信息管理</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/80 pb-4">
+            <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">LoRA 信息管理</h1>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => { setHubQuery(''); setShowResources('kits'); }} className="rounded-control border border-primary bg-primary-soft px-3 py-1.5 text-[12px] font-semibold text-primary-text hover:bg-surface-hover">
+              <button type="button" onClick={() => { setHubQuery(''); setShowResources('kits'); }} className="rounded-control border border-primary/35 bg-primary-soft px-3 py-1.5 text-[12px] font-semibold text-primary-text shadow-subtle transition-colors hover:bg-surface-hover">
                 模型中心（套装 / HF）
               </button>
-              <button type="button" onClick={() => { setHubQuery(''); setHubKind('LORA'); setShowResources('civitai'); }} className="rounded-control border border-border-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-primary-text hover:border-primary">
+              <button type="button" onClick={() => { setHubQuery(''); setHubKind('LORA'); setShowResources('civitai'); }} className="rounded-control border border-border-subtle/90 bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-secondary shadow-subtle transition-colors hover:border-primary/50 hover:text-primary-text">
                 浏览 Civitai 资源
               </button>
             </div>
@@ -185,7 +185,7 @@ export function LoraLibraryView() {
             <label className="grid min-w-0 flex-1 gap-1 text-[12px] font-medium text-ink-secondary sm:max-w-xs">
               底模
               <select
-                className="h-8 w-full min-w-0 rounded-control border border-border-strong bg-surface px-2 text-[12.5px] text-ink disabled:opacity-50"
+                className="h-8 w-full min-w-0 rounded-control border border-border-subtle/90 bg-surface px-2 text-[12.5px] text-ink shadow-subtle focus:border-primary focus:outline-none disabled:opacity-50"
                 value={modelId}
                 disabled={!connected || localModels.length === 0}
                 onChange={(event) => setPickedModelId(event.target.value)}
@@ -205,7 +205,7 @@ export function LoraLibraryView() {
                   placeholder="文件名、效果或触发词"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  className="h-8 w-full min-w-0 rounded-control border border-border-strong bg-surface pl-7 pr-2 text-[12.5px] text-ink"
+                  className="h-8 w-full min-w-0 rounded-control border border-border-subtle/90 bg-surface pl-7 pr-2 text-[12.5px] text-ink shadow-subtle focus:border-primary focus:ring-2 focus:ring-primary/12 focus:outline-none"
                 />
               </span>
             </label>
@@ -215,7 +215,7 @@ export function LoraLibraryView() {
               aria-label="重新读取 LoRA 清单"
               disabled={!connected || !modelId}
               onClick={() => setReloads((count) => count + 1)}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-3 text-[12px] font-medium text-ink-secondary hover:border-primary hover:text-primary-text disabled:opacity-50"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-border-subtle/90 bg-surface px-3 text-[12px] font-medium text-ink-secondary shadow-subtle transition-colors hover:border-primary/50 hover:text-primary-text disabled:opacity-50"
             >
               <RefreshCw className="size-3.5" aria-hidden="true" />
               重新读取
@@ -304,7 +304,7 @@ export function LoraLibraryView() {
                         type="button"
                         aria-expanded={open}
                         onClick={() => setExpanded(open ? null : entry.filename)}
-                        className="flex w-full min-w-0 items-start gap-2 px-1 py-2 text-left hover:bg-surface-subtle"
+                        className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-start gap-2 rounded-control px-2 py-2.5 text-left transition-colors hover:bg-surface/85"
                       >
                         {open
                           ? <ChevronDown className="mt-0.5 size-4 shrink-0 text-primary-text" aria-hidden="true" />

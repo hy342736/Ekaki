@@ -217,13 +217,13 @@ export function CharacterCardsView({
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-5" role="group" aria-label="卡片分类">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle/80 pb-3">
+              <div className="flex items-center gap-6" role="group" aria-label="卡片分类">
                 {(['style', 'character'] as const).map((type) => (
                   <button key={type} type="button" aria-pressed={kind === type} onClick={() => setKind(type)}
-                    className="flex h-9 items-center gap-2 border-b-2 border-transparent text-sm font-medium text-ink-secondary hover:text-ink aria-pressed:border-primary aria-pressed:text-primary-text">
+                    className="flex h-9 items-center gap-2 border-b-2 border-transparent text-sm font-medium text-ink-secondary transition-colors hover:text-ink aria-pressed:border-primary aria-pressed:font-semibold aria-pressed:text-primary-text">
                     {type === 'style' ? '画风卡' : '角色卡'}
-                    <span className="font-mono text-xs">{characters.filter((card) => card.kind === type).length}</span>
+                    <span className="rounded-full bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] tabular-nums">{characters.filter((card) => card.kind === type).length}</span>
                   </button>
                 ))}
               </div>
@@ -241,8 +241,8 @@ export function CharacterCardsView({
             {filtered.length === 0 ? (
               <div
                 className={cn(
-                  'sky-tech-grid flex min-h-[340px] flex-col items-center justify-center rounded-card border border-dashed bg-surface/85 p-8 text-center',
-                  dragOver ? 'border-primary' : 'border-border-strong',
+                  'flex min-h-[340px] flex-col items-center justify-center rounded-card border border-dashed bg-surface/90 p-8 text-center shadow-subtle',
+                  dragOver ? 'border-primary' : 'border-border-strong/65',
                 )}
               >
                 <div className="grid size-12 place-items-center rounded-full bg-iris-soft text-iris">
@@ -264,9 +264,9 @@ export function CharacterCardsView({
                     <article
                       key={card.id}
                       className={cn(
-                        'min-w-0 overflow-hidden rounded-card border bg-surface shadow-card transition-all',
-                        isStyle ? 'border-l-[3px] border-l-primary' : 'border-l-[3px] border-l-iris',
-                        active ? 'border-primary ring-2 ring-primary/20' : 'border-border-subtle hover:border-border-strong',
+                        'min-w-0 overflow-hidden rounded-card border bg-surface shadow-subtle transition-all hover:shadow-card',
+                        isStyle ? 'border-l-[2.5px] border-l-primary/80' : 'border-l-[2.5px] border-l-iris/80',
+                        active ? 'border-primary/80 ring-2 ring-primary/18 shadow-card' : 'border-border-subtle/85 hover:border-border-strong/80',
                       )}
                     >
                       <button type="button" onClick={() => setSelectedId(card.id)} aria-label={`查看卡片：${card.name}`}
@@ -295,7 +295,7 @@ export function CharacterCardsView({
                             className="inline-flex h-6 items-center gap-1 rounded-chip bg-primary-soft px-2 text-[11px] font-semibold text-primary-text hover:bg-primary hover:text-ink-on-dark"
                           >
                             <AtSign className="size-3" aria-hidden="true" />
-                            <span>@ 使用</span>
+                            <span>引用</span>
                           </button>
                           {card.portable && <button type="button" onClick={e => { e.stopPropagation(); shareCard(card); }}
                             className="inline-flex h-6 items-center gap-1 rounded-chip px-1.5 text-[11px] text-ink-secondary hover:bg-app hover:text-ink">

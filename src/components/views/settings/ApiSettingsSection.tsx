@@ -26,7 +26,7 @@ export function ApiSettingsSection({
       id={showImageApi ? 'settings-image-api' : 'settings-llm'}
       className="flex flex-col gap-4 pb-2"
     >
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
@@ -49,7 +49,7 @@ export function ApiSettingsSection({
 
           {!showImageApi && (
             <div
-              className="inline-flex rounded-control border border-border-subtle bg-app p-1"
+              className="inline-flex rounded-control border border-border-subtle/80 bg-canvas/85 p-0.5"
               role="group"
               aria-label="模型用途"
             >

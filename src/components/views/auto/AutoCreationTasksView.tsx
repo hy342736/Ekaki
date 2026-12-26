@@ -73,7 +73,7 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
   const adjustable = ['awaiting_confirmation', 'running', 'paused'].includes(run.status);
 
   return (
-    <article className="mb-3 rounded-card border border-border-subtle/85 bg-surface px-4 py-3.5 shadow-card transition-colors hover:border-border-strong/70">
+    <article className="mb-3 rounded-card border border-border-subtle/85 bg-surface px-4 py-3.5 shadow-subtle transition-all hover:border-border-strong/75 hover:shadow-card">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -230,15 +230,17 @@ export function AutoCreationTasksView() {
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-7 @min-[900px]:px-12">
       <div className="mx-auto w-full max-w-4xl">
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle/80 pb-4">
           <div>
-            <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary-text"><ListTodo className="size-3.5" aria-hidden="true" />生产记录</p>
-            <h2 className="mt-1 font-serif text-2xl font-semibold text-ink">创作任务</h2>
+            <h2 className="flex items-center gap-2.5 font-serif text-[22px] font-bold tracking-tight text-ink">
+              <ListTodo className="size-5 text-primary" aria-hidden="true" />
+              创作任务
+            </h2>
             <p className="mt-1 text-xs text-ink-secondary">查看批量进度、处理失败条目、回看成图并整理历史记录。</p>
           </div>
           <div className="flex items-center gap-3 text-xs text-ink-secondary">
             <span>共 {runs.length} 项</span><span>进行中 {activeCount} 项</span>
-            <button type="button" onClick={() => setAutoCreationOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-control bg-primary-text px-3 font-semibold text-ink-on-dark hover:bg-border-ink">
+            <button type="button" onClick={() => setAutoCreationOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-control bg-primary px-3.5 font-semibold text-ink-on-dark shadow-btn-primary transition-colors hover:bg-primary-hover">
               新建任务<ArrowUpRight className="size-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -248,12 +250,12 @@ export function AutoCreationTasksView() {
           <label className="relative min-w-[220px] flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
             <input aria-label="搜索创作任务" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索描述、项目、会话或工作流"
-              className="h-9 w-full rounded-control border border-border-subtle bg-surface pl-8 pr-3 text-xs text-ink outline-none placeholder:text-ink-muted focus:border-primary" />
+              className="h-9 w-full rounded-control border border-border-subtle/85 bg-surface pl-8 pr-3 text-xs text-ink shadow-subtle outline-none placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/12" />
           </label>
           <label className="flex h-9 items-center gap-2 text-xs text-ink-secondary">
             状态
             <select aria-label="按状态筛选创作任务" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
-              className="h-9 rounded-control border border-border-subtle bg-surface px-2 text-xs text-ink">
+              className="h-9 rounded-control border border-border-subtle/85 bg-surface px-2.5 text-xs text-ink shadow-subtle focus:border-primary focus:outline-none">
               <option value="all">全部状态</option>
               {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>

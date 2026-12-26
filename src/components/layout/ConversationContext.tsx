@@ -54,7 +54,7 @@ export function ConversationContext() {
         <DialogTrigger asChild>
           <button type="button" aria-label={`本轮上下文，当前${mode?.name ?? '自定义'}`}
             title={`上下文 · ${mode?.name ?? '自定义'}`}
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 font-medium text-ink-secondary hover:bg-surface-hover data-[state=open]:bg-primary-soft data-[state=open]:text-primary-text">
+            className="flex h-6.5 shrink-0 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors hover:border-border-subtle/80 hover:bg-surface data-[state=open]:border-primary/25 data-[state=open]:bg-primary-soft data-[state=open]:text-primary-text">
             <Icon className="size-3.5" aria-hidden />
             上下文<ChevronDown className="size-3" aria-hidden />
           </button>
@@ -68,7 +68,7 @@ export function ConversationContext() {
         {references.filter((item) => !excluded.includes(item.id)).map(({ id, name, label, inherited }) => (
           <button key={id} type="button" title={inherited ? `本轮不沿用「${name}」` : `本轮不附加${label}「${name}」的资料，保留正文`}
             aria-label={`本轮不附加${label}「${name}」的资料`} onClick={() => setExcluded([...excluded, id])}
-            className={`flex h-6 shrink-0 items-center gap-1 rounded-chip px-2 hover:underline ${label === '角色卡' ? 'bg-iris-soft text-iris-text' : 'bg-primary-soft text-primary-text'}`}>
+            className={`flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 hover:underline ${label === '角色卡' ? 'bg-iris-soft text-iris-text' : 'bg-primary-soft text-primary-text'}`}>
             {label === '角色卡' ? <UserRound className="size-3" /> : <Palette className="size-3" />}
             <span className="max-w-36 truncate">{name}</span><X className="size-3" />
           </button>
@@ -193,13 +193,13 @@ function ContextDetails({ mode, hasPriorContext, references, close }: {
     <DialogContent data-conversation-context aria-describedby={undefined} className="flex max-h-[88vh] max-w-[560px] flex-col gap-0 overflow-hidden p-0">
       <DialogHeader className="px-6 pt-5 pb-4">
         <DialogTitle>这次想沿用什么？</DialogTitle>
-        <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-card bg-canvas p-1" role="group" aria-label="创作方式">
+        <div className="mt-2.5 grid grid-cols-2 gap-2" role="group" aria-label="创作方式">
           {modes.map(({ name, icon: Icon, excluded: preset, hint, inheritCards }) => (
             <button type="button" key={name} aria-label={name} aria-pressed={mode?.name === name}
               onClick={() => state.setExcludedContext([...preset], inheritCards ? lastCards ?? [] : [])}
-              className="flex flex-col items-center gap-1 rounded-control border border-transparent py-2.5 text-ink-secondary hover:bg-surface-subtle aria-pressed:border-border-strong aria-pressed:bg-primary-soft aria-pressed:text-primary-text">
+              className="flex flex-col items-start gap-1 rounded-card border border-border-subtle/80 bg-canvas/55 px-3 py-2.5 text-left text-ink-secondary transition-all hover:border-border-strong hover:bg-surface aria-pressed:border-primary/50 aria-pressed:bg-primary-soft/65 aria-pressed:text-primary-text aria-pressed:shadow-subtle">
               <span className="flex items-center gap-1.5 text-[13px] font-semibold"><Icon className="size-4" />{name}</span>
-              <span className="text-[11px]">{hint}</span>
+              <span className="text-[11px] leading-snug opacity-85">{hint}</span>
             </button>
           ))}
         </div>
@@ -246,7 +246,7 @@ function ContextDetails({ mode, hasPriorContext, references, close }: {
           <button type="button" onClick={() => { close(); state.openSettingsAt('memory'); }} className="mt-3 text-xs font-semibold text-primary-text hover:underline">管理偏好与雷区</button>
         </details>
       </div>
-      <div className="flex items-center justify-between gap-4 border-t border-border-subtle bg-canvas px-6 py-3">
+      <div className="flex items-center justify-between gap-4 border-t border-border-subtle/80 bg-canvas/75 px-6 py-3">
         <span className="text-xs leading-5 text-ink-secondary">
           {hasPriorContext
             ? '回复成功后恢复「延续创作」。出图设置和配方避让规则不变。'

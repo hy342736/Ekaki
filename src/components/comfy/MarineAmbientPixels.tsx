@@ -58,7 +58,7 @@ export function MarineAmbientPixels({
     const MAX_LINKS = 5;
 
     const palette = colors.variantPalettes[variant];
-    const baseOpacity = variant === 'subtle' ? 0.28 : 0.42;
+    const baseOpacity = variant === 'subtle' ? 0.16 : 0.25;
 
     let W = 0;
     let H = 0;

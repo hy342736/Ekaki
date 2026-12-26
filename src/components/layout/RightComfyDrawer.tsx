@@ -202,11 +202,11 @@ export function RightComfyDrawer() {
           });
         }}
         className={cn(
-          'flex h-14 flex-none items-center justify-between border-b pl-3.5 font-mono text-[12px]',
+          'flex h-13 flex-none items-center justify-between border-b pl-3.5 font-mono text-[12px]',
           isWinDesktop ? 'app-drag pr-0' : 'pr-3.5',
           comfyConnected
             ? 'border-primary-sky/20 bg-island-bar text-ink-on-dark'
-            : 'sky-diag-stripe border-border-subtle bg-primary-soft/75 text-ink',
+            : 'border-border-subtle/70 bg-canvas text-ink',
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -294,7 +294,7 @@ export function RightComfyDrawer() {
         ref={viewportRef}
         className={cn(
           'relative flex min-h-0 flex-1 flex-col items-center justify-center p-6 text-center',
-          !comfyConnected && 'sky-tech-grid',
+          !comfyConnected && 'bg-canvas/85',
         )}
       >
         {comfyConnected ? (
@@ -327,25 +327,25 @@ export function RightComfyDrawer() {
           <>
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-4 left-4 size-3.5 border-t-2 border-l-2 border-primary/45"
+              className="pointer-events-none absolute top-4 left-4 size-3 border-t border-l border-primary/30"
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-4 right-4 size-3.5 border-t-2 border-r-2 border-primary/45"
+              className="pointer-events-none absolute top-4 right-4 size-3 border-t border-r border-primary/30"
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-4 left-4 size-3.5 border-b-2 border-l-2 border-primary/45"
+              className="pointer-events-none absolute bottom-4 left-4 size-3 border-b border-l border-primary/30"
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute right-4 bottom-4 size-3.5 border-r-2 border-b-2 border-primary/45"
+              className="pointer-events-none absolute right-4 bottom-4 size-3 border-r border-b border-primary/30"
             />
 
-            <div className="grid size-11 place-items-center rounded-card border border-primary/30 bg-primary-soft text-primary">
+            <div className="grid size-11 place-items-center rounded-card border border-primary/20 bg-primary-soft/80 text-primary">
               <Plug className="size-4" aria-hidden="true" />
             </div>
-            <h2 className="mt-3 text-[15px] font-bold text-ink">
+            <h2 className="mt-3 text-[14.5px] font-bold text-ink">
               {comfyLaunching ? '正在启动本地 ComfyUI…' : '本地 ComfyUI 未连接'}
             </h2>
             <p className="mt-1.5 max-w-[260px] text-[12.5px] leading-relaxed text-ink-secondary">
@@ -356,7 +356,7 @@ export function RightComfyDrawer() {
                 type="button"
                 disabled={comfyLaunching}
                 onClick={() => void launchLocalComfy()}
-                className="p3-cut-btn mt-4 inline-flex h-8 items-center bg-primary px-4 text-[12.5px] font-bold text-ink-on-dark shadow-card transition-colors hover:bg-primary-hover disabled:opacity-50"
+                className="mt-4 inline-flex h-8 items-center rounded-control bg-primary px-4 text-[12.5px] font-semibold text-ink-on-dark shadow-btn-primary transition-all hover:bg-primary-hover active:scale-[0.985] disabled:opacity-50"
               >
                 {comfyLaunching ? '启动等待中…' : '启动 ComfyUI'}
               </button>

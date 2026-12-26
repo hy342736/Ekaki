@@ -21,7 +21,7 @@ import { useUpdateStore } from '@/stores/updateStore';
 
 function StudioIdentityMark() {
   return (
-    <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-card border border-primary/25 bg-surface shadow-card">
+    <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-card border border-primary/20 bg-primary-soft/50 shadow-subtle">
       <span className="relative flex h-5 w-5 -skew-x-12 flex-col justify-between pl-0.5">
         <span className="absolute inset-y-0 left-0 w-[3.5px] rounded-[1px] bg-primary" />
         <span className="h-[3.5px] w-full rounded-[1px] bg-primary" />
@@ -117,8 +117,8 @@ export function AboutSettingsSection() {
 
   return (
     <section id="settings-about" className="flex flex-col gap-4 pb-2">
-      <div className="overflow-hidden rounded-card border border-border-subtle bg-surface shadow-card">
-        <div className="sky-diag-stripe border-b border-border-subtle bg-primary-soft/65 px-6 py-5">
+      <div className="overflow-hidden rounded-card border border-border-subtle/85 bg-surface shadow-subtle">
+        <div className="border-b border-border-subtle/80 bg-surface px-6 py-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <StudioIdentityMark />
@@ -190,7 +190,7 @@ export function AboutSettingsSection() {
       </div>
 
       {/* Sibling Card: Software Updates */}
-      <div className="rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+      <div className="rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
           <div className="flex items-start gap-3">
             <span

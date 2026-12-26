@@ -85,11 +85,8 @@ export function SettingsView() {
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col px-5 pt-5 sm:px-8">
         <div className="mx-auto flex min-h-0 w-full max-w-[1040px] flex-1 flex-col gap-5">
-          <header className="flex shrink-0 flex-wrap items-end justify-between gap-4 border-b border-border-subtle pb-4">
-            <div className="flex flex-col gap-1.5">
-              <span className="p3-skew-tab w-fit bg-primary px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.16em] text-ink-on-dark">
-                <span className="p3-unskew">ATELIER // CONFIG</span>
-              </span>
+          <header className="flex shrink-0 flex-wrap items-end justify-between gap-4 border-b border-border-subtle/80 pb-4">
+            <div className="flex flex-col gap-1">
               <h1 className="font-serif text-[22px] font-bold tracking-tight text-ink">
                 工作台设置
               </h1>
@@ -100,9 +97,9 @@ export function SettingsView() {
 
             <div
               aria-label="运行状态遥测"
-              className="flex flex-wrap items-center gap-2 font-mono text-[11.5px]"
+              className="flex flex-wrap items-center gap-2 font-mono text-[11px]"
             >
-              <div className="flex items-center gap-2 rounded-control border border-border-subtle bg-surface px-3 py-1.5 shadow-card">
+              <div className="flex items-center gap-2 rounded-full border border-border-subtle/80 bg-surface px-3 py-1 shadow-subtle">
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -119,7 +116,7 @@ export function SettingsView() {
               </div>
 
               {(shortGpu || vramTotalGb) && (
-                <div className="flex items-center gap-2 rounded-control border border-border-subtle bg-surface px-3 py-1.5 shadow-card">
+                <div className="flex items-center gap-2 rounded-full border border-border-subtle/80 bg-surface px-3 py-1 shadow-subtle">
                   <Cpu className="size-3.5 shrink-0 text-primary-text" aria-hidden="true" />
                   <span className="max-w-36 truncate font-semibold text-ink">
                     {shortGpu ?? 'GPU'}
@@ -152,7 +149,7 @@ export function SettingsView() {
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 rounded-control border border-border-subtle bg-surface px-3 py-1.5 shadow-card">
+              <div className="flex items-center gap-1.5 rounded-full border border-border-subtle/80 bg-surface px-3 py-1 shadow-subtle">
                 <Globe
                   className={cn(
                     'size-3.5 shrink-0',
@@ -187,16 +184,16 @@ export function SettingsView() {
                     aria-current={active ? 'page' : undefined}
                     onClick={() => selectAnchor(item.id)}
                     className={cn(
-                      'group relative flex items-center gap-2.5 overflow-hidden rounded-control border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+                      'group relative flex items-center gap-2.5 overflow-hidden rounded-control border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                       active
-                        ? 'border-border-strong bg-surface text-ink shadow-card'
-                        : 'border-transparent text-ink-secondary hover:bg-surface/75 hover:text-ink',
+                        ? 'border-border-subtle/90 bg-surface text-ink shadow-subtle'
+                        : 'border-transparent text-ink-secondary hover:bg-surface/65 hover:text-ink',
                     )}
                   >
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-primary"
+                        className="absolute inset-y-2 left-0 w-[2.5px] rounded-full bg-primary"
                       />
                     )}
                     <span

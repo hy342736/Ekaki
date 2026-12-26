@@ -80,7 +80,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
       className="flex flex-col gap-4 pb-2"
     >
       {/* Panel 1: Connection & Process Management */}
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
@@ -227,7 +227,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
       />
 
       {/* Panel 3: Local Environment Inspection & Default Checkpoint */}
-      <div className="flex flex-col gap-4 rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+      <div className="flex flex-col gap-4 rounded-card border border-border-subtle/85 bg-surface p-5 shadow-subtle">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
@@ -276,7 +276,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
         </div>
 
         {!comfyConnected ? (
-          <div className="sky-diag-stripe rounded-control border border-dashed border-border-strong/70 bg-canvas px-4 py-4 text-[12px] text-ink-secondary">
+          <div className="rounded-card border border-dashed border-border-strong/60 bg-canvas/65 px-4 py-4 text-[12px] leading-relaxed text-ink-secondary">
             连接 ComfyUI 后，此处将实时展示本地 Checkpoints / UNET / LoRA 数量、FaceDetailer 与 ControlNet 安装状态及默认底模选择。
           </div>
         ) : comfyEnv ? (
