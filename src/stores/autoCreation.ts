@@ -1,6 +1,7 @@
 import { approveAgentAction, agentApprovalDenied } from '@/lib/agentPermissions';
 import { isLoopbackEndpoint } from '@/lib/comfyOutput';
-import { creativeMemoryInstructions } from '@/lib/creativeMemory';
+import { creativeMemoryInstructions, NEW_CREATION_EXCLUDED } from '@/lib/creativeMemory';
+import { updateSessionDraft } from '@/stores/draftImages';
 import { aestheticAdvice, aestheticInstructions, researchTaste } from '@/lib/aestheticMemory';
 import { webSearchCapability } from '@/lib/webSearch';
 import { getWebSearchMode, webSearchDecision } from '@/lib/webSearchMode';
@@ -455,8 +456,10 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       memoryInstructions.push(`本会话上一张成图的画风参考，仅在符合本轮需求时延续，不沿用旧主题或覆盖手选参数。\n${JSON.stringify(style)}`);
     }
     const recentRequests = state.excludedContext.includes('history') ? undefined : state.messages
-      .filter((message) => message.sessionId === session.id && message.role === 'user' && !/^(?:自动创作 · |\/search\s)/i.test(message.content))
-      .slice(-8).map((message) => message.content.slice(0, 600));
+      .filter((message) => message.sessionId === session.id && message.role === 'user' && !/^\/search(?:\s|$)/i.test(message.content))
+      .map((message) => message.content.replace(/^自动创作 · [^\n]*\n?/, '').trim().slice(0, 600))
+      .filter(Boolean)
+      .slice(-8);
     const dimensions = project?.pinnedContext?.dimensions;
     const width = options ? options.width : Number(state.composerOverridesDraft.width) || Number(dimensions?.width);
     const height = options ? options.height : Number(state.composerOverridesDraft.height) || Number(dimensions?.height);
@@ -488,6 +491,11 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     set((current) => ({
       ...(current.activeSessionId === session.id && current.autoCreationOpen && current.composerDraft.trim() === trimmed
         ? { composerDraft: '', autoCreationOpen: false } : {}),
+      ...updateSessionDraft(current, session.id, (draft) =>
+        draft.excludedContext.length === NEW_CREATION_EXCLUDED.length &&
+        NEW_CREATION_EXCLUDED.every((key) => draft.excludedContext.includes(key))
+          ? { excludedContext: [], inheritedCardIds: [], freshMix: undefined }
+          : {}),
       autoCreationRuns: [...current.autoCreationRuns, run],
       messages: [...current.messages,
         { id: `msg_user_${id}`, sessionId: session.id, role: 'user', content: `自动创作 · ${count === 'checklist' ? '按清单完成' : count === 'continuous' ? '持续生成' : `${count} 张`}\n${trimmed}`, timestamp: formatTimestamp() },

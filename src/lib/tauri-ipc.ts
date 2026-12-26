@@ -87,6 +87,10 @@ export interface ComfyHealth {
   managed_by_ekaki: boolean;
   comfy_version: string | null;
   error: string | null;
+  gpu_name?: string | null;
+  vram_total_mb?: number | null;
+  vram_used_mb?: number | null;
+  remote_os?: string | null;
 }
 
 export interface DrawerRect {

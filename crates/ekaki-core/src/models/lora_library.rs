@@ -398,12 +398,93 @@ fn training_trigger_requires_an_unambiguous_name_match() {
     assert_eq!(detect("invalid"), None);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RemoteFamily {
+    Krea2,
+    Anima,
+    Illustrious,
+    NoobAi,
+    Pony,
+    Flux,
+    Sdxl,
+    Sd15,
+}
+
+impl RemoteFamily {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Krea2 => "Krea 2",
+            Self::Anima => "Anima",
+            Self::Illustrious => "Illustrious",
+            Self::NoobAi => "NoobAI",
+            Self::Pony => "Pony",
+            Self::Flux => "Flux",
+            Self::Sdxl => "SDXL",
+            Self::Sd15 => "SD 1.5",
+        }
+    }
+}
+
+fn infer_family_from_text(text: &str) -> Option<RemoteFamily> {
+    let lower = text.to_ascii_lowercase();
+    let compact = lower.replace(['-', '_', ' ', '.'], "");
+    if compact.contains("krea2")
+        || lower.contains("k2_")
+        || lower.contains("_k2")
+        || lower.contains("-k2")
+    {
+        return Some(RemoteFamily::Krea2);
+    }
+    if lower.contains("anima") && !lower.contains("animagine") {
+        return Some(RemoteFamily::Anima);
+    }
+    if lower.contains("illustrious")
+        || lower.contains("ilxl")
+        || lower.contains("wai_nsfw")
+        || lower.contains("wai-nsfw")
+    {
+        return Some(RemoteFamily::Illustrious);
+    }
+    if lower.contains("noobai") || lower.contains("noob_xl") || lower.contains("noob-xl") {
+        return Some(RemoteFamily::NoobAi);
+    }
+    if lower.contains("pony") {
+        return Some(RemoteFamily::Pony);
+    }
+    if lower.contains("flux") {
+        return Some(RemoteFamily::Flux);
+    }
+    if lower.contains("sdxl") || lower.contains("animagine") {
+        return Some(RemoteFamily::Sdxl);
+    }
+    if lower.contains("sd15") || lower.contains("sd1.5") || lower.contains("sd_1_5") {
+        return Some(RemoteFamily::Sd15);
+    }
+    None
+}
+
 pub(super) fn scan_local_loras(
     model_id: String,
     install_path: Option<&str>,
     directories: Option<&HashMap<String, Vec<PathBuf>>>,
     files: Vec<String>,
 ) -> LoraInventory {
+    let has_local_lora_dir = if let Some(dirs) = directories {
+        dirs.get("loras")
+            .is_some_and(|paths| paths.iter().any(|path| path.is_dir()))
+    } else {
+        install_path
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .is_some_and(|path| std::path::Path::new(path).exists())
+    };
+    let remote_fs = !has_local_lora_dir;
+    let remote_target_family = model_id
+        .split_once("::")
+        .map(|(_, name)| name)
+        .unwrap_or(&model_id);
+    let remote_target_family = infer_family_from_text(remote_target_family);
+
     let header_for = |folders: &[&str], name: &str| {
         let path = if let Some(directories) = directories {
             let name = safetensors_relative_path(name)?;
@@ -450,31 +531,44 @@ pub(super) fn scan_local_loras(
                     .and_then(|title| purpose(title))
             })
             .or_else(|| purpose(basename));
-        let reason = match (&slots, &header) {
-            (_, None) => Some("unreadable_header"),
-            (None, _) => Some("unverified_model"),
-            (Some((family, slots)), Some(header)) => {
-                let matches = matches_weights(header, slots);
-                let declarations: Vec<_> = ["modelspec.architecture", "ss_base_model_version"]
-                    .into_iter()
-                    .filter_map(|key| metadata.and_then(|meta| meta.get(key)))
-                    .map(|value| value.trim().to_ascii_lowercase())
-                    .filter(|value| !value.is_empty())
-                    .collect();
-                let declared = declarations
-                    .iter()
-                    .any(|value| family.matches_declaration(value));
-                let foreign = declarations
-                    .iter()
-                    .any(|value| !family.matches_declaration(value));
-                if foreign && (matches || declared) {
-                    Some("conflicting_metadata")
-                } else if foreign {
-                    Some("other_model")
-                } else if !matches {
-                    Some("unverified_weights")
-                } else {
-                    None
+        let mut remote_declared_base = None;
+        let reason = if header.is_none() && remote_fs {
+            let lora_family = infer_family_from_text(&filename);
+            if let Some(fam) = lora_family {
+                remote_declared_base = Some(fam.label().to_owned());
+            }
+            match (remote_target_family, lora_family) {
+                (Some(target), Some(lora)) if target == lora => None,
+                (Some(_), Some(_)) => Some("other_model"),
+                _ => Some("remote_unverified"),
+            }
+        } else {
+            match (&slots, &header) {
+                (_, None) => Some("unreadable_header"),
+                (None, _) => Some("unverified_model"),
+                (Some((family, slots)), Some(header)) => {
+                    let matches = matches_weights(header, slots);
+                    let declarations: Vec<_> = ["modelspec.architecture", "ss_base_model_version"]
+                        .into_iter()
+                        .filter_map(|key| metadata.and_then(|meta| meta.get(key)))
+                        .map(|value| value.trim().to_ascii_lowercase())
+                        .filter(|value| !value.is_empty())
+                        .collect();
+                    let declared = declarations
+                        .iter()
+                        .any(|value| family.matches_declaration(value));
+                    let foreign = declarations
+                        .iter()
+                        .any(|value| !family.matches_declaration(value));
+                    if foreign && (matches || declared) {
+                        Some("conflicting_metadata")
+                    } else if foreign {
+                        Some("other_model")
+                    } else if !matches {
+                        Some("unverified_weights")
+                    } else {
+                        None
+                    }
                 }
             }
         };
@@ -485,6 +579,13 @@ pub(super) fn scan_local_loras(
                 detected_trigger_words = trigger.chars().take(600).collect();
             }
         }
+        let declared_base_model = if let Some(remote_base) = remote_declared_base {
+            remote_base
+        } else if base_version.is_empty() {
+            text("modelspec.architecture")
+        } else {
+            base_version
+        };
         let entry = LoraEntry {
             filename,
             category: category.unwrap_or(Category::Other),
@@ -492,11 +593,7 @@ pub(super) fn scan_local_loras(
             reason,
             detected_effect: text("modelspec.description"),
             detected_trigger_words,
-            declared_base_model: if base_version.is_empty() {
-                text("modelspec.architecture")
-            } else {
-                base_version
-            },
+            declared_base_model,
             profile: LoraProfile::default(),
         };
         if reason == Some("other_model") {
@@ -515,6 +612,63 @@ pub(super) fn scan_local_loras(
     inventory
 }
 
+fn has_profile_data(profile: &LoraProfile) -> bool {
+    !profile.effect.trim().is_empty()
+        || !profile.trigger_words.trim().is_empty()
+        || !profile.aliases.trim().is_empty()
+        || !profile.recommended_weights.is_empty()
+}
+
+fn find_profile<'a>(
+    all_profiles: &'a BTreeMap<String, BTreeMap<String, LoraProfile>>,
+    endpoint: &str,
+    filename: &str,
+) -> Option<&'a LoraProfile> {
+    let normalized = filename.replace('\\', "/");
+    if let Some(profile) = all_profiles
+        .get(endpoint)
+        .and_then(|profiles| profiles.get(&normalized))
+    {
+        return Some(profile);
+    }
+    let mut exact_fallback: Option<&'a LoraProfile> = None;
+    for (other_ep, profiles) in all_profiles {
+        if other_ep == endpoint {
+            continue;
+        }
+        if let Some(profile) = profiles.get(&normalized) {
+            if has_profile_data(profile) {
+                return Some(profile);
+            }
+            exact_fallback.get_or_insert(profile);
+        }
+    }
+    if exact_fallback.is_some() {
+        return exact_fallback;
+    }
+    let basename = normalized
+        .rsplit('/')
+        .next()
+        .unwrap_or(&normalized)
+        .to_ascii_lowercase();
+    let mut base_fallback: Option<&'a LoraProfile> = None;
+    for (other_ep, profiles) in all_profiles {
+        if other_ep == endpoint {
+            continue;
+        }
+        for (key, profile) in profiles {
+            let key_base = key.rsplit(['/', '\\']).next().unwrap_or(key);
+            if key_base.eq_ignore_ascii_case(&basename) {
+                if has_profile_data(profile) {
+                    return Some(profile);
+                }
+                base_fallback.get_or_insert(profile);
+            }
+        }
+    }
+    base_fallback
+}
+
 pub(crate) async fn list_comfy_loras(
     app: CoreContext,
     endpoint: String,
@@ -524,22 +678,38 @@ pub(crate) async fn list_comfy_loras(
     let endpoint = comfy::normalize_endpoint(&endpoint);
     let mut inventory = inspect_loras(&endpoint, install_path, model_id).await?;
     let settings = crate::settings::Settings::read(&app)?;
-    if let Some(profiles) = settings.lora_profiles.get(&endpoint) {
-        for entry in inventory
-            .groups
-            .character
-            .iter_mut()
-            .chain(&mut inventory.groups.style)
-            .chain(&mut inventory.groups.lighting)
-            .chain(&mut inventory.groups.other)
-            .chain(&mut inventory.pending)
-            .chain(&mut inventory.other_models)
-        {
-            if let Some(profile) = profiles.get(&entry.filename.replace('\\', "/")) {
-                entry.profile = profile.clone();
-            }
+    for entry in inventory
+        .groups
+        .character
+        .iter_mut()
+        .chain(&mut inventory.groups.style)
+        .chain(&mut inventory.groups.lighting)
+        .chain(&mut inventory.groups.other)
+        .chain(&mut inventory.pending)
+        .chain(&mut inventory.other_models)
+    {
+        if let Some(profile) = find_profile(&settings.lora_profiles, &endpoint, &entry.filename) {
+            entry.profile = profile.clone();
         }
     }
+    let target_model = inventory.model_id.clone();
+    let mut still_pending = Vec::with_capacity(inventory.pending.len());
+    for mut entry in inventory.pending.drain(..) {
+        if entry.reason == Some("remote_unverified")
+            && entry.profile.recommended_weights.contains_key(&target_model)
+        {
+            entry.reason = None;
+            match entry.category {
+                Category::Style => inventory.groups.style.push(entry),
+                Category::Character => inventory.groups.character.push(entry),
+                Category::Lighting => inventory.groups.lighting.push(entry),
+                Category::Other => inventory.groups.other.push(entry),
+            }
+        } else {
+            still_pending.push(entry);
+        }
+    }
+    inventory.pending = still_pending;
     Ok(inventory)
 }
 

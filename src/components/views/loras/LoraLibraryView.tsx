@@ -11,6 +11,7 @@ import { LORA_CATEGORIES, type LoraCategory } from '@/types/studio';
 const CATEGORY_LABEL: Record<LoraCategory, string> = { character: '角色', style: '画风', lighting: '光影', other: '其他' };
 const PENDING_REASON: Record<string, string> = {
   unreadable_header: '文件无法读取',
+  remote_unverified: '云端待确认',
   unverified_model: '底模暂无适配',
   conflicting_metadata: '元数据冲突',
   unverified_weights: '权重未匹配',

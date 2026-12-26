@@ -289,7 +289,7 @@ pub async fn install(
     }
     let base = endpoint.as_str().trim_end_matches('/');
     let stats = super::read_system_stats(base, 5).await?;
-    let root = install_root(Path::new(install_path.trim()), &stats.argv)?;
+    let root = install_root(Path::new(install_path.trim()), &stats.system.argv)?;
     let pkg = package(adapter);
     let env = api::inspect_environment(base, 5).await?;
     let info = env

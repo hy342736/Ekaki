@@ -501,6 +501,26 @@ def verify(page):
     page.wait_for_function("lastRun().status==='stopped'")
     print("PASS deduplicated recent context, live aesthetics, ratings/issues/weights, and no-preferences dedup history")
 
+    # Verify starting auto-creation from NEW_CREATION_EXCLUDED clears it and retains prior auto-creation request in recentRequests.
+    page.evaluate("""async () => {
+      const { NEW_CREATION_EXCLUDED } = await import('/src/lib/creativeMemory.ts');
+      store.setState({ excludedContext: [...NEW_CREATION_EXCLUDED], inheritedCardIds: [], freshMix: undefined });
+      await store.getState().createAutoCreation('云端持续创作第一轮', 2);
+    }""")
+    queued()
+    assert page.evaluate("store.getState().excludedContext.length === 0"), page.evaluate("store.getState().excludedContext")
+    page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
+    page.wait_for_function("lastRun().status==='stopped'")
+    page.evaluate("""() => store.getState().createAutoCreation('接着上一轮加多种 LoRA', 1)""")
+    queued()
+    assert page.evaluate("""(() => {
+      const reqs = lastRun().settings?.recentRequests ?? [];
+      return reqs.some((r) => r.includes('云端持续创作第一轮'));
+    })()"""), page.evaluate("lastRun().settings?.recentRequests")
+    page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
+    page.wait_for_function("lastRun().status==='stopped'")
+    print("PASS auto-creation exits NEW_CREATION_EXCLUDED and retains prior auto-creation request")
+
 
 if __name__ == "__main__":
     with sync_playwright() as p:

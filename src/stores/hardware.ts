@@ -91,16 +91,26 @@ export const createHardwareSlice: StudioSliceCreator<HardwareSlice> = (set, get)
           )
         : s.messages;
 
+      const useComfyGpu = Boolean(
+        health?.connected &&
+        health.vram_total_mb &&
+        health.vram_total_mb > 0 &&
+        (
+          (health.remote_os && health.remote_os !== 'nt') ||
+          !gpu?.available ||
+          (health.gpu_name && gpu.name &&
+            !gpu.name.toLowerCase().includes(health.gpu_name.toLowerCase()) &&
+            !health.gpu_name.toLowerCase().includes(gpu.name.toLowerCase()))
+        ),
+      );
       return {
-        gpuName: gpu?.available ? gpu.name : s.gpuName,
-        vramUsedGb:
-          gpu?.available && gpu.vram_used_mb !== null
-            ? Number((gpu.vram_used_mb / 1024).toFixed(1))
-            : s.vramUsedGb,
-        vramTotalGb:
-          gpu?.available && gpu.vram_total_mb !== null
-            ? Number((gpu.vram_total_mb / 1024).toFixed(1))
-            : s.vramTotalGb,
+        gpuName: useComfyGpu ? (health?.gpu_name ?? s.gpuName) : (gpu?.available ? gpu.name : s.gpuName),
+        vramUsedGb: useComfyGpu
+          ? (health?.vram_used_mb != null ? Number((health.vram_used_mb / 1024).toFixed(1)) : s.vramUsedGb)
+          : (gpu?.available && gpu.vram_used_mb !== null ? Number((gpu.vram_used_mb / 1024).toFixed(1)) : s.vramUsedGb),
+        vramTotalGb: useComfyGpu
+          ? Number((health!.vram_total_mb! / 1024).toFixed(1))
+          : (gpu?.available && gpu.vram_total_mb !== null ? Number((gpu.vram_total_mb / 1024).toFixed(1)) : s.vramTotalGb),
         comfyConnected: nextConnected,
         comfyManagedByEkaki: health
           ? health.managed_by_ekaki

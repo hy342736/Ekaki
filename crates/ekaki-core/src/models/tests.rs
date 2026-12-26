@@ -318,3 +318,36 @@ fn lists_krea2_loras_by_weight_mapping_and_rejects_a_mismatched_shape() {
     assert_eq!(result["pending"][0]["reason"], "unverified_weights");
     assert_eq!(result["pending"][1]["reason"], "conflicting_metadata");
 }
+
+#[test]
+fn classifies_remote_cloud_loras_by_family_when_lora_dir_is_not_local() {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    let directories = HashMap::from([(
+        "loras".into(),
+        vec![PathBuf::from("/data/krea/ComfyUI/models/loras")],
+    )]);
+    let result = super::lora_library::scan_local_loras(
+        "unet::krea2_turbo_fp8_scaled.safetensors".into(),
+        None,
+        Some(&directories),
+        vec![
+            "krea2/二次元画风/style_a.safetensors".into(),
+            "krea2/光影加强/light_b.safetensors".into(),
+            "krea2/增强/enh_c.safetensors".into(),
+            "anima/画风/foreign.safetensors".into(),
+            "misc/plain.safetensors".into(),
+        ],
+    );
+    let result = serde_json::to_value(result).unwrap();
+    assert_eq!(result["groups"]["style"].as_array().unwrap().len(), 1);
+    assert_eq!(result["groups"]["lighting"].as_array().unwrap().len(), 1);
+    assert_eq!(result["groups"]["other"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["other_models"][0]["filename"],
+        "anima/画风/foreign.safetensors"
+    );
+    assert_eq!(result["pending"][0]["filename"], "misc/plain.safetensors");
+    assert_eq!(result["pending"][0]["reason"], "remote_unverified");
+}

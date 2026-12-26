@@ -131,6 +131,10 @@ pub struct ComfyHealth {
     pub managed_by_ekaki: bool,
     pub comfy_version: Option<String>,
     pub error: Option<String>,
+    pub gpu_name: Option<String>,
+    pub vram_total_mb: Option<u64>,
+    pub vram_used_mb: Option<u64>,
+    pub remote_os: Option<String>,
 }
 
 pub fn normalize_endpoint(endpoint: &str) -> String {
@@ -148,13 +152,56 @@ pub fn normalize_endpoint(endpoint: &str) -> String {
 pub(super) struct SystemInfo {
     comfyui_version: Option<String>,
     #[serde(default)]
+    os: Option<String>,
+    #[serde(default)]
     argv: Vec<String>,
 }
 
-async fn read_system_stats(endpoint: &str, timeout_secs: u64) -> Result<SystemInfo, String> {
+#[derive(Deserialize)]
+pub(super) struct SystemDevice {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    vram_total: u64,
+    #[serde(default)]
+    vram_free: u64,
+}
+
+pub(super) struct RemoteStats {
+    system: SystemInfo,
+    gpu_name: Option<String>,
+    vram_total_mb: Option<u64>,
+    vram_used_mb: Option<u64>,
+}
+
+fn clean_gpu_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_prefix = if let Some((prefix, rest)) = trimmed.split_once(' ') {
+        if prefix.starts_with("cuda:") || prefix.starts_with("mps:") {
+            rest
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    let clean = without_prefix
+        .split(" : ")
+        .next()
+        .unwrap_or(without_prefix)
+        .trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+async fn read_system_stats(endpoint: &str, timeout_secs: u64) -> Result<RemoteStats, String> {
     #[derive(Deserialize)]
     struct SystemStats {
         system: SystemInfo,
+        #[serde(default)]
+        devices: Vec<SystemDevice>,
     }
     let client = crate::network::HttpClientFactory::local(timeout_secs)?;
     let url = format!("{}/system_stats", normalize_endpoint(endpoint));
@@ -165,7 +212,21 @@ async fn read_system_stats(endpoint: &str, timeout_secs: u64) -> Result<SystemIn
     }
 
     let stats: SystemStats = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(stats.system)
+    let device = stats.devices.first();
+    let gpu_name = device.and_then(|d| clean_gpu_name(&d.name));
+    let (vram_total_mb, vram_used_mb) = match device {
+        Some(d) if d.vram_total > 0 => (
+            Some(d.vram_total / (1024 * 1024)),
+            Some(d.vram_total.saturating_sub(d.vram_free) / (1024 * 1024)),
+        ),
+        _ => (None, None),
+    };
+    Ok(RemoteStats {
+        system: stats.system,
+        gpu_name,
+        vram_total_mb,
+        vram_used_mb,
+    })
 }
 
 pub(crate) async fn probe_system_stats(
@@ -174,6 +235,7 @@ pub(crate) async fn probe_system_stats(
 ) -> Result<Option<String>, String> {
     Ok(read_system_stats(endpoint, timeout_secs)
         .await?
+        .system
         .comfyui_version)
 }
 
@@ -210,24 +272,28 @@ pub async fn check_comfy_health(
         guard.output_probe_endpoint = target.cloned();
         (changed && target.is_some()).then(|| guard.managed_launch.clone())
     };
-    if let (Some(launch), Ok(system)) = (detection, &health) {
+    if let (Some(launch), Ok(stats)) = (detection, &health) {
         let work_dir = launch
             .as_ref()
             .filter(|(endpoint, _)| endpoint == &normalized)
             .map(|(_, work_dir)| work_dir.as_path());
         if let Err(error) =
-            output::remember_running_root(&app, &normalized, &system.argv, work_dir).await
+            output::remember_running_root(&app, &normalized, &stats.system.argv, work_dir).await
         {
             crate::logging::record("WARN", &format!("读取 ComfyUI 输出目录失败：{error}"));
         }
     }
     match health {
-        Ok(system) => Ok(ComfyHealth {
+        Ok(stats) => Ok(ComfyHealth {
             connected: true,
             endpoint: normalized,
             managed_by_ekaki,
-            comfy_version: system.comfyui_version,
+            comfy_version: stats.system.comfyui_version,
             error: None,
+            gpu_name: stats.gpu_name,
+            vram_total_mb: stats.vram_total_mb,
+            vram_used_mb: stats.vram_used_mb,
+            remote_os: stats.system.os,
         }),
         Err(err) => Ok(ComfyHealth {
             connected: false,
@@ -235,6 +301,10 @@ pub async fn check_comfy_health(
             managed_by_ekaki,
             comfy_version: None,
             error: Some(err),
+            gpu_name: None,
+            vram_total_mb: None,
+            vram_used_mb: None,
+            remote_os: None,
         }),
     }
 }
