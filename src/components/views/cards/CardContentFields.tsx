@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent } from 'react';
-import { encodeReferenceImage, encodeShotReference } from '@/lib/imageEncoding';
+import { encodeImageUrl, encodeReferenceImage, encodeShotReference } from '@/lib/imageEncoding';
 import { extractStyleCardDraft } from '@/lib/studioAgent';
 import { getLlmSettings } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
@@ -10,11 +10,7 @@ import type { CardLora, ShotItem } from '@/types/studio';
 
 async function coverImage(cover?: ShotItem | File | string) {
   if (!cover) return;
-  if (typeof cover === 'string') {
-    const response = await fetch(cover);
-    if (!response.ok) throw new Error('无法读取参考图');
-    cover = new File([await response.blob()], '参考图');
-  }
+  if (typeof cover === 'string') return encodeImageUrl(cover);
   return cover instanceof File ? encodeReferenceImage(cover) : encodeShotReference(cover);
 }
 

@@ -67,6 +67,7 @@ with sync_playwright() as pw:
     prompt = page.get_by_role("textbox",name="设定或提示词", exact=True)
     button("存为卡片").click()
     expect(prompt).to_be_in_viewport()
+    expect(page.get_by_placeholder("触发词（留空默认同名称）")).to_have_count(0)
     expect(page.get_by_placeholder("卡片名称（用于 @ 引用）")).to_have_value("watercolor 2")
     expect(prompt).to_have_value("watercolor, soft lighting, 薄涂")
     page.get_by_text("从原提示词补充").click()
@@ -89,6 +90,7 @@ with sync_playwright() as pw:
     expect(prompt).to_have_value("watercolor, blue ink")
     expect(weight("style")).to_have_value("0.48")
     button("角色卡").click()
+    expect(page.get_by_placeholder("触发词（留空默认同名称）")).to_be_visible()
     expect(weight("character")).to_have_value("0.9")
     expect(weight("style")).to_have_count(0)
     assert "silver hair" in prompt.input_value() and "watercolor" not in prompt.input_value()
@@ -114,10 +116,21 @@ with sync_playwright() as pw:
     assert page.evaluate("exported.appearance_tags") == result["appearance_tags"]
     assert page.evaluate("""async () => {
       const {resolveMentions}=await import('/src/lib/mentions.ts');
-      const {cards}=resolveMentions('@画风卡/watercolor 2 cat',store.getState().characters);
-      return cards.length===1 && cards[0].id===saved[0].id;
+      const {cards, references}=resolveMentions('@画风卡/watercolor 2 cat',store.getState().characters);
+      return cards.length===1 && cards[0].id===saved[0].id && !references[0].detail.includes('触发词');
     }""")
-    print("PASS late style terms, separate drafts, manual weights, failure recovery and export match")
+    page.evaluate("""() => {
+      store.getState().closeLightbox();
+      store.setState({navSection:'cards'});
+    }""")
+    page.get_by_role("button", name="查看卡片：watercolor 2").click()
+    card_dialog = page.get_by_role("dialog")
+    expect(card_dialog.get_by_text("对话引用", exact=True)).to_be_visible()
+    expect(card_dialog.get_by_text("@画风卡/watercolor 2", exact=True)).to_be_visible()
+    expect(card_dialog.get_by_text("触发词", exact=True)).to_have_count(0)
+    card_dialog.get_by_role("button", name="关闭").click()
+    page.evaluate("store.setState({navSection:'workspace'}); store.getState().openLightbox('shot')")
+    print("PASS late style terms, separate drafts, manual weights, failure recovery, export match and no style trigger UI")
     page.evaluate("store.getState().closeLightbox()")
     button("存为画风卡").click()
     expect(prompt).to_have_value("dry brush, sepia")

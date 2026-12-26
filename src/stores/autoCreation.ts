@@ -101,7 +101,7 @@ async function planChecklist(run: AutoCreationRun, get: () => StudioState, set: 
         公开技法参考: settings.researchBrief,
         ...(typeof count === 'number' && { targetCount: count }),
         characters: settings.cardSnapshot.map(({ name, kind, triggerWord, appearanceTags, negativeAvoid }) =>
-          ({ name, kind, triggerWord, appearanceTags, negativeAvoid })),
+          ({ name, kind, triggerWord: kind === 'style' ? '' : triggerWord, appearanceTags, negativeAvoid })),
       },
       controller.signal,
       (content) => set((current) => ({

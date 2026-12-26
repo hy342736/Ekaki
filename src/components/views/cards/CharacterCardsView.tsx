@@ -155,7 +155,7 @@ export function CharacterCardsView({
       const asset = await saveCardFromImage({
         ...original,
         schema_version: '1.0', id: editingId ?? crypto.randomUUID(), type: cardDraft.kind,
-        name, trigger_word: original?.trigger_word ?? name,
+        name, trigger_word: cardDraft.kind === 'style' ? name : (original?.trigger_word?.trim() || name),
         appearance_tags: prompt === original?.appearance_tags.join(', ') ? original.appearance_tags : cardDraft.source ? cardTerms(prompt) : prompt ? [prompt] : [],
         negative_avoid: original?.negative_avoid ?? [],
         loras: cardDraft.loras, reference_images: original?.reference_images ?? [],
@@ -273,9 +273,15 @@ export function CharacterCardsView({
                               {isStyle ? '画风' : '角色'}
                             </span>
                           </div>
-                          <p className="mt-1 truncate font-mono text-[11px] text-ink-muted" title={card.triggerWord}>
-                            {card.triggerWord}
-                          </p>
+                          {isStyle ? (
+                            <p className="mt-1 truncate font-mono text-[11px] text-ink-muted" title={`@画风卡/${card.name}`}>
+                              @画风卡/{card.name}
+                            </p>
+                          ) : card.triggerWord ? (
+                            <p className="mt-1 truncate font-mono text-[11px] text-ink-muted" title={card.triggerWord}>
+                              {card.triggerWord}
+                            </p>
+                          ) : null}
                           {card.loraName && card.loraName !== '无' && (
                             <p className="mt-1.5 truncate font-mono text-[10.5px] text-ink-secondary" title={card.loraName}>
                               LoRA · {card.loraName.split(/[\\/]/).pop()}
@@ -334,8 +340,17 @@ export function CharacterCardsView({
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-[12px]">
                 <dt className="text-ink-muted">类型</dt>
                 <dd className="text-ink">{selectedCard.kind === 'style' ? '画风卡' : '角色卡'}</dd>
-                <dt className="text-ink-muted">触发词</dt>
-                <dd className="break-all font-mono text-ink">{selectedCard.triggerWord}</dd>
+                {selectedCard.kind === 'style' ? (
+                  <>
+                    <dt className="text-ink-muted">对话引用</dt>
+                    <dd className="break-all font-mono text-ink">@画风卡/{selectedCard.name}</dd>
+                  </>
+                ) : selectedCard.triggerWord ? (
+                  <>
+                    <dt className="text-ink-muted">触发词</dt>
+                    <dd className="break-all font-mono text-ink">{selectedCard.triggerWord}</dd>
+                  </>
+                ) : null}
                 <dt className="text-ink-muted">推荐方言</dt>
                 <dd className="text-ink">{selectedCard.recommendedProfile}</dd>
               </dl>

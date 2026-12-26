@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Download,
   Ellipsis,
   Folder,
   FolderInput,
@@ -29,6 +30,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
 import { sessionHasDistillableContent } from '@/lib/creativeMemory';
+import type { DownloadTask } from '@/lib/modelHubApi';
 import { getDesktopPlatform, isDesktopRuntime } from '@/lib/desktop-ipc';
 import { isTauriRuntime, pickWorkspaceFolder } from '@/lib/tauri-ipc';
 import { useTheme } from '@/lib/theme';
@@ -124,6 +126,18 @@ export function LeftSidebar() {
   const comfyDrawerOpen = useStudioStore((s) => s.comfyDrawerOpen);
   const navSection = useStudioStore((s) => s.navSection);
   const setNavSection = useStudioStore((s) => s.setNavSection);
+  const openModelHub = useStudioStore((s) => s.openModelHub);
+  const activeDownloads = useStudioStore((s) => s.activeDownloads);
+  const runningDownloads = activeDownloads.filter((t: DownloadTask) => t.status === 'downloading' || t.status === 'queued');
+  const downloadPercents = runningDownloads.map((t) => t.percent).filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
+  const downloadSummary = runningDownloads.length
+    ? {
+        count: runningDownloads.length,
+        percent: downloadPercents.length
+          ? Math.round(downloadPercents.reduce((sum, p) => sum + p, 0) / downloadPercents.length)
+          : null,
+      }
+    : null;
 
   const projects = useStudioStore((s) => s.projects);
   const setProjectArchived = useStudioStore((s) => s.setProjectArchived);
@@ -266,6 +280,18 @@ export function LeftSidebar() {
         </div>
 
         <div className="flex flex-col items-center gap-1.5">
+          {downloadSummary && (
+            <button
+              type="button"
+              onClick={() => openModelHub({ tab: 'civitai' })}
+              aria-label={`查看下载队列（${downloadSummary.count} 项下载中）`}
+              title={`下载中 ${downloadSummary.count}${downloadSummary.percent !== null ? ` · ${downloadSummary.percent}%` : ''}`}
+              className="relative grid size-9 place-items-center rounded-control bg-primary-soft/75 text-primary-text transition-colors hover:bg-primary-soft"
+            >
+              <Download className="size-4" aria-hidden="true" />
+              <span aria-hidden="true" className="absolute top-1.5 right-1.5 size-1.5 animate-pulse rounded-full bg-primary" />
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleTheme}
@@ -638,6 +664,33 @@ export function LeftSidebar() {
           </button>
         ))}
       </nav>
+
+      {downloadSummary && (
+        <div className="mx-3 mb-1.5">
+          <button
+            type="button"
+            onClick={() => openModelHub({ tab: 'civitai' })}
+            aria-label={`查看下载队列（${downloadSummary.count} 项下载中）`}
+            className="flex w-full flex-col gap-1.5 rounded-control bg-primary-soft/75 px-2.5 py-2 text-left text-[11.5px] font-medium text-primary-text transition-colors hover:bg-primary-soft"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Download className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">下载中 {downloadSummary.count}</span>
+              </span>
+              {downloadSummary.percent !== null && (
+                <span className="shrink-0 font-mono text-[10.5px] tabular-nums">{downloadSummary.percent}%</span>
+              )}
+            </div>
+            <div className="h-0.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-150"
+                style={{ width: `${Math.max(6, downloadSummary.percent ?? 12)}%` }}
+              />
+            </div>
+          </button>
+        </div>
+      )}
 
       {/* Bottom Footer: Runtime Health & Settings */}
       <div className="flex flex-none items-center justify-between border-t border-border-subtle/50 bg-transparent px-3 py-2.5">

@@ -56,7 +56,7 @@ export function resolveMentions(promptBody: string, characters: StudioState['cha
       inherited: carriedCards.some((item) => item.id === card.id),
       detail: [
         `@${card.name}（${card.kind === 'style' ? '画风卡' : '角色'}）`,
-        card.triggerWord && (card.kind !== 'style' || card.triggerWord !== card.name) && `触发词：${card.triggerWord}`,
+        card.kind !== 'style' && card.triggerWord && `触发词：${card.triggerWord}`,
         card.appearanceTags.join(', '),
         card.portable?.loras?.length && `LoRA：${JSON.stringify(card.portable.loras)}`,
       ].filter(Boolean).join('\n'),

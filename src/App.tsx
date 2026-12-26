@@ -14,6 +14,7 @@ import {
   getDesktopWindowState,
   isDesktopRuntime,
 } from '@/lib/desktop-ipc';
+import { listDownloads, subscribeDownloadProgress } from '@/lib/modelHubApi';
 import { isTauriRuntime, subscribeComfyEvents } from '@/lib/tauri-ipc';
 import { initializeStudioLibrary } from '@/lib/studioLibrary';
 import { cn } from '@/lib/utils';
@@ -57,6 +58,51 @@ export function App() {
       onError: (ev) => useStudioStore.getState().handleComfyError(ev),
     });
   }, []);
+
+  // Track global background model downloads across all views
+  useEffect(() => {
+    if (!libraryReady || !isTauriRuntime()) return;
+    let active = true;
+    const notifiedCompleted = new Set<string>();
+    const notifiedFailed = new Set<string>();
+    void listDownloads().then(
+      (tasks) => {
+        if (!active) return;
+        for (const task of tasks) {
+          if (task.status === 'completed') notifiedCompleted.add(task.id);
+          if (task.status === 'failed') notifiedFailed.add(task.id);
+        }
+        useStudioStore.getState().setActiveDownloads(tasks);
+      },
+      () => undefined,
+    );
+    const unlisten = subscribeDownloadProgress((task) => {
+      const store = useStudioStore.getState();
+      store.upsertDownloadTask(task);
+      if (task.status === 'completed' && !notifiedCompleted.has(task.id)) {
+        notifiedCompleted.add(task.id);
+        store.showToast(
+          `已下载并归档 ${task.file_name}${task.profile_saved ? '（已自动填入 LoRA 档案）' : ''}`,
+          'keep',
+          { label: '查看本地 LoRA', onClick: () => useStudioStore.getState().setNavSection('loras') },
+        );
+        if (store.comfyConnected) {
+          void store.refreshComfyEnvironment();
+        }
+      } else if (task.status === 'failed' && !notifiedFailed.has(task.id)) {
+        notifiedFailed.add(task.id);
+        store.showToast(
+          `下载失败：${task.file_name}${task.error ? ` · ${task.error}` : ''}`,
+          'warn',
+          { label: '查看队列', onClick: () => useStudioStore.getState().openModelHub({ tab: 'civitai' }) },
+        );
+      }
+    });
+    return () => {
+      active = false;
+      unlisten();
+    };
+  }, [libraryReady]);
 
   // Global keyboard shortcuts
   useEffect(() => {

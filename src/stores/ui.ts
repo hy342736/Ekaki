@@ -1,5 +1,7 @@
+import type { DownloadTask } from '@/lib/modelHubApi';
 import type { StudioSliceCreator, UiSlice } from '@/stores/types';
 
+const ACTIVE_DOWNLOAD_STATUSES = new Set<DownloadTask['status']>(['queued', 'downloading', 'paused']);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const createUiSlice: StudioSliceCreator<UiSlice> = (set) => ({
@@ -14,6 +16,7 @@ export const createUiSlice: StudioSliceCreator<UiSlice> = (set) => ({
   modelHubLaunch: null,
   settingsAnchor: null,
   settingsOutputEndpoint: null,
+  activeDownloads: [],
 
   toggleLeftSidebar: () =>
     set((s) => ({ leftSidebarCollapsed: !s.leftSidebarCollapsed })),
@@ -56,5 +59,14 @@ export const createUiSlice: StudioSliceCreator<UiSlice> = (set) => ({
       navSection: 'settings',
       settingsAnchor: anchor,
       settingsOutputEndpoint: outputEndpoint ?? null,
+    }),
+  setActiveDownloads: (tasks) =>
+    set({ activeDownloads: tasks.filter((task) => ACTIVE_DOWNLOAD_STATUSES.has(task.status)) }),
+  upsertDownloadTask: (task) =>
+    set((s) => {
+      const rest = s.activeDownloads.filter((item) => item.id !== task.id);
+      return {
+        activeDownloads: ACTIVE_DOWNLOAD_STATUSES.has(task.status) ? [task, ...rest] : rest,
+      };
     }),
 });

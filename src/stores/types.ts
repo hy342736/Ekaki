@@ -1,6 +1,7 @@
 import type { ContextSource } from '@/lib/creativeMemory';
 import type { AutoCreationCount, AutoCreationCreateOptions, AutoCreationPlanItem, AutoCreationRun, AutoCreationSettingsSnapshot } from '@/types/autoCreation';
 import type { StateCreator } from 'zustand';
+import type { DownloadTask } from '@/lib/modelHubApi';
 import type { AgentPermissionMode } from '@/lib/agentPermissions';
 import type { GenerationDraft, GenerationOverrides } from '@/lib/generationOverrides';
 import type { PlannerReasoning } from '@/lib/llmReasoning';
@@ -86,6 +87,7 @@ export interface UiSlice {
   modelHubLaunch: ModelHubLaunchRequest | null;
   settingsAnchor: SettingsAnchor | null;
   settingsOutputEndpoint: string | null;
+  activeDownloads: DownloadTask[];
 
   toggleLeftSidebar: () => void;
   setNavSection: (section: NavSection) => void;
@@ -106,6 +108,8 @@ export interface UiSlice {
   consumeModelHubLaunch: () => void;
   setSettingsAnchor: (anchor: SettingsAnchor | null) => void;
   openSettingsAt: (anchor: SettingsAnchor, outputEndpoint?: string) => void;
+  setActiveDownloads: (tasks: DownloadTask[]) => void;
+  upsertDownloadTask: (task: DownloadTask) => void;
 }
 
 export interface HardwareSlice {

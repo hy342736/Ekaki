@@ -426,7 +426,7 @@ export function BottomAgentComposer() {
                             <img src={card.avatarUrl} alt="" className="size-7 shrink-0 rounded-chip object-cover" />
                             <div className="min-w-0 flex-1">
                               <div className="truncate font-semibold text-ink">{card.name}</div>
-                              <div className="truncate font-mono text-[10.5px] text-ink-muted">{card.triggerWord}</div>
+                              <div className="truncate font-mono text-[10.5px] text-ink-muted">{card.kind === 'style' ? `@画风卡/${card.name}` : card.triggerWord}</div>
                             </div>
                             <span className={`shrink-0 rounded-chip px-1.5 py-0.5 text-[10px] font-semibold ${card.kind === 'style' ? 'bg-primary-soft text-primary-text' : 'bg-iris-soft text-iris-text'}`}>
                               {card.kind === 'style' ? '画风' : '角色'}

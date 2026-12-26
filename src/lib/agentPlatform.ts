@@ -17,6 +17,7 @@ export interface AgentCapability {
     requiresApproval: boolean;
     previewOnly?: boolean;
     disabledReason?: string;
+    approvalParameters?: (args: unknown) => unknown;
     generationApproval?: (args: unknown) => AgentAction['generation'];
   }[];
 }
@@ -100,7 +101,7 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
         scope: entry.scope,
         session: turn.sessionTitle,
         requiresApproval: entry.requiresApproval,
-        parameters: args,
+        parameters: entry.approvalParameters ? entry.approvalParameters(args) : args,
         generation: entry.generationApproval?.(args),
       }, signal)) return;
       denied = true;

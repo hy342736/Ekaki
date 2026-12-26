@@ -181,7 +181,7 @@ export function ShotLightboxModal() {
       type: draft.kind,
       id: crypto.randomUUID(),
       name,
-      trigger_word: draft.trigger?.trim() || name,
+      trigger_word: draft.kind === 'style' ? name : (draft.trigger?.trim() || name),
       appearance_tags: cardTerms(draft.prompt),
       negative_avoid: [],
       loras: draft.loras,
@@ -474,12 +474,14 @@ export function ShotLightboxModal() {
                   placeholder="卡片名称（用于 @ 引用）"
                   className="h-8 w-full rounded-control border border-border-subtle bg-surface px-2 text-[12px] text-ink"
                 />
-                <input
-                  value={cardDraft.trigger}
-                  onChange={(e) => setCardDraft({ ...cardDraft, trigger: e.target.value })}
-                  placeholder="触发词（留空默认同名称）"
-                  className="h-8 w-full rounded-control border border-border-subtle bg-surface px-2 font-mono text-[12px] text-ink"
-                />
+                {cardDraft.kind === 'character' && (
+                  <input
+                    value={cardDraft.trigger}
+                    onChange={(e) => setCardDraft({ ...cardDraft, trigger: e.target.value })}
+                    placeholder="触发词（留空默认同名称）"
+                    className="h-8 w-full rounded-control border border-border-subtle bg-surface px-2 font-mono text-[12px] text-ink"
+                  />
+                )}
                 <CardContentFields cover={shot} draft={cardDraft} onChange={(patch) => setCardDraft({ ...cardDraft, ...patch })} />
                 <div className="flex flex-wrap justify-end gap-1.5">
                   <button type="button" onClick={closeCard} className="h-7 rounded-control px-2 text-[12px] text-ink-secondary hover:bg-surface">

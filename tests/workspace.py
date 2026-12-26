@@ -118,7 +118,7 @@ def verify(page):
     assert not page.evaluate("store.getState().draftAttachments.length")
     page.evaluate("""() => {
       const sessionId = original;
-      config.compaction_threshold = 6500;
+      config.compaction_threshold = 7200;
       store.setState(s => ({messages:[...s.messages,
         {id:'long', sessionId, role:'user',content:'旧轮长文本'.repeat(4500)},
         {id:'response', sessionId, role:'assistant',content:'旧轮回答'},
