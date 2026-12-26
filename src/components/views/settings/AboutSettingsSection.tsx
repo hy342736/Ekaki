@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowUpCircle,
   Check,
   CheckCircle2,
   Copy,
@@ -192,22 +191,14 @@ export function AboutSettingsSection() {
       {/* Sibling Card: Software Updates */}
       <div className="rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-soft text-primary-text"
-            >
-              <ArrowUpCircle className="size-4" />
-            </span>
-            <div>
+          <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[14.5px] font-bold text-ink">软件更新</h3>
+                <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">软件更新</h3>
                 {statusBadge}
               </div>
               <p className="mt-0.5 text-[12px] text-ink-secondary">
                 通过 GitHub Releases 检查正式版本，外网请求统一遵循「设置 → 网络」代理配置。
               </p>
-            </div>
           </div>
 
           <Button

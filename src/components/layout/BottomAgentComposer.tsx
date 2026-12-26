@@ -3,7 +3,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
 import { ArrowUp, AtSign, Check, FileUp, ChevronDown, Globe, ImagePlus, Layers, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Square, Terminal, X } from 'lucide-react';
 import { CompositionMenu } from '@/components/layout/CompositionMenu';
-import { ConversationContext } from '@/components/layout/ConversationContext';
+import { ConversationContext, ConversationContextChips } from '@/components/layout/ConversationContext';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { imageSource } from '@/lib/creativeMemory';
 import { ConversationModelMenu } from '@/components/layout/ConversationModelMenu';
@@ -298,8 +298,7 @@ export function BottomAgentComposer() {
 
   return (
     <div className="relative z-20 flex-none px-3 pt-1.5 pb-3 sm:px-5">
-      <div className="@container mx-auto max-w-[760px]">
-        {agentMode && <ConversationContext />}
+      <div className="@container mx-auto max-w-[740px]">
         <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(event) => {
           addReferences(event.target.files);
           event.target.value = '';
@@ -316,8 +315,9 @@ export function BottomAgentComposer() {
             setDragOver(false);
             if (agentMode) addReferences(event.dataTransfer.files);
           }}
-          className={`rounded-[24px] border bg-surface px-4 pt-3.5 pb-2.5 shadow-composer transition-all duration-150 focus-within:border-border-strong/85 focus-within:shadow-composer-focus ${dragOver ? 'border-primary ring-2 ring-primary/15' : 'border-border-subtle/75'}`}
+          className={`rounded-[24px] border bg-composer px-4 pt-3.5 pb-2.5 shadow-composer transition-all duration-150 focus-within:border-border-strong/90 focus-within:shadow-composer-focus ${dragOver ? 'border-primary ring-2 ring-primary/15' : 'border-border-subtle/75'}`}
         >
+          {agentMode && <ConversationContextChips />}
           {agentMode && draftAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {draftAttachments.map((attachment) => (
@@ -384,7 +384,7 @@ export function BottomAgentComposer() {
             placeholder={automatic ? '描述创作目标、要延续的画风，或粘贴素材清单…' : direct ? '输入完整提示词，直接提交 ComfyUI…'
               : includedImages.some((item) => item.revision) ? '想保留什么，改动哪里？' : '描述画面，或拖入参考图…'}
             aria-label={direct ? '本机 ComfyUI 提示词' : 'Ekaki 对话输入框'}
-            className="block max-h-36 min-h-11 [field-sizing:content] w-full resize-none bg-transparent px-1 text-[14.5px] leading-[1.6] text-ink placeholder:text-ink-muted/85 focus:shadow-none focus:outline-none"
+            className="block max-h-36 min-h-12 [field-sizing:content] w-full resize-none bg-transparent px-1 text-[14.5px] leading-[1.6] text-ink placeholder:text-ink-muted/85 focus:shadow-none focus:outline-none"
           />
 
           <div className="mt-1.5 flex min-w-0 items-center gap-1">
@@ -648,7 +648,8 @@ export function BottomAgentComposer() {
           </div>
         </div>
 
-        <fieldset disabled={agentMode && isAgentRunning} className="mt-2 flex min-w-0 flex-wrap items-center gap-1 px-2 text-[11.5px] text-ink-muted">
+        <fieldset disabled={agentMode && isAgentRunning} className="mt-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 px-1.5 text-[11.5px] text-ink-muted">
+              {agentMode && <ConversationContext inline />}
               <select aria-label="本机工作流" title={localSummary} value={selectedComfyWorkflow}
                 onChange={(event) => {
                   const id = event.target.value;
@@ -693,17 +694,24 @@ export function BottomAgentComposer() {
                 disabled={!pipelineEditable} title={pipelineEditable ? '二次采样，保持指定的成图尺寸' : '采样由工作流决定'}
                 onClick={() => setPipelineMode(twoStage ? 'single_pass' : 'two_stage_hires')}
                 className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 transition-colors hover:bg-app hover:text-ink aria-checked:text-primary-text disabled:text-ink-muted/60">
-                二采<span className={`flex h-3.5 w-6 items-center rounded-full px-0.5 ${twoStage ? 'justify-end bg-primary' : 'bg-border-strong'}`}><span className="size-2.5 rounded-full bg-surface" /></span>
+                二采<span className={`flex h-3.5 w-6 items-center rounded-full px-0.5 ${twoStage ? 'justify-end bg-primary' : 'bg-border-strong'}`}><span className="size-2.5 rounded-full bg-ink-on-dark" /></span>
               </button>}
               <CompositionMenu key={selectedComfyWorkflow} disabled={!canTune} plan={plan} quick={twoStage && !customWorkflowSelected} />
               {!automatic && !customWorkflowSelected && <select aria-label="生成数量" className="h-7 rounded-full border border-transparent bg-transparent px-2 transition-colors hover:bg-app hover:text-ink" value={editableDraft.batchCount || '1'}
                 onChange={(event) => setGenerationDraft({ ...generationDraft, batchCount: event.target.value })}>
                 {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count} 张</option>)}
               </select>}
-              {agentMode && <button type="button" aria-pressed={automatic} onClick={() => setAutomatic(!automatic)}
-                className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 transition-colors hover:bg-app hover:text-ink aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text">
-                <Sparkles className="size-3.5" aria-hidden="true" />自动创作
-              </button>}
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                {agentMode && <button type="button" aria-pressed={automatic} onClick={() => setAutomatic(!automatic)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 transition-colors hover:bg-app hover:text-ink aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text">
+                  <Sparkles className="size-3.5" aria-hidden="true" />自动创作
+                </button>}
+                {vramTotalGb !== null && vramUsedGb !== null && (
+                  <span className="hidden font-mono text-[10.5px] text-ink-muted tabular-nums @min-[540px]:inline">
+                    显存 {vramUsedGb.toFixed(1)}/{vramTotalGb.toFixed(1)}G
+                  </span>
+                )}
+              </div>
               {automatic && <div className="mt-1.5 flex w-full flex-wrap items-center gap-2 rounded-control border border-primary/25 bg-primary-soft/50 px-2.5 py-1.5">
                 <select aria-label="自动创作方式" className="h-7 rounded-control bg-app px-1 text-ink" value={autoMode}
                   onChange={(event) => {
@@ -746,17 +754,12 @@ export function BottomAgentComposer() {
               </div>}
         </fieldset>
 
-        {(leftSidebarCollapsed || (vramUsedGb !== null && vramTotalGb !== null)) && (
+        {leftSidebarCollapsed && (
           <div className="mt-1 flex items-center px-2.5 text-[10.5px] text-ink-muted">
-            {leftSidebarCollapsed && (
-              <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden="true" className={`size-1.5 rounded-full ${comfyConnected ? 'bg-keep' : 'bg-ink-muted'}`} />
-                ComfyUI {comfyConnected ? '在线' : '未连接'}
-              </span>
-            )}
-            {vramUsedGb !== null && vramTotalGb !== null && (
-              <span className="ml-auto font-mono tabular-nums">显存 {vramUsedGb.toFixed(1)} / {vramTotalGb.toFixed(1)} GB</span>
-            )}
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className={`size-1.5 rounded-full ${comfyConnected ? 'bg-keep' : 'bg-ink-muted'}`} />
+              ComfyUI {comfyConnected ? '在线' : '未连接'}
+            </span>
           </div>
         )}
       </div>

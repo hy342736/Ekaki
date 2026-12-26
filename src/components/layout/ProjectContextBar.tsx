@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { readCreationFile, type CreationFile } from '@/lib/creationFiles';
 import { WorkflowGuide } from './WorkflowGuide';
 import * as Popover from '@radix-ui/react-popover';
-import { ChevronDown, FileUp, Loader2, MessageSquarePlus, Network, RefreshCw, FolderOpen } from 'lucide-react';
+import { ChevronDown, FileUp, FolderOutput, Loader2, MessageSquarePlus, Network, RefreshCw } from 'lucide-react';
 import type { WorkflowTopology } from '@/types/studio';
 
 export interface ProjectContextBarProps {
@@ -42,7 +42,7 @@ function TopologySection({ title, children }: { title: string; children: React.R
 export function ProjectContextBar({
   canDistillSession,
   sessionDistilled,
-  carriedFromTitle,
+  carriedFromTitle: _carriedFromTitle,
   topology: selectedTopology,
   topologyLoading,
   comfyConnected,
@@ -96,7 +96,7 @@ export function ProjectContextBar({
   }
 
   return (
-    <div className="flex-none border-b border-border-subtle/35 bg-surface px-3 py-1 @min-[700px]:px-6">
+    <div className="flex min-w-0 items-center gap-0.5">
       <input
         ref={fileInput}
         type="file"
@@ -108,22 +108,21 @@ export function ProjectContextBar({
         }}
       />
 
-      <div className="flex min-w-0 items-center gap-1">
-        <Popover.Root open={topologyOpen} onOpenChange={handleTopologyOpenChange}>
+      <Popover.Root open={topologyOpen} onOpenChange={handleTopologyOpenChange}>
           <Popover.Trigger asChild>
             <button
               type="button"
               title={selectedTopology ? `${selectedTopology.title} · ${selectedTopology.nodeCount} 节点` : '工作流透视'}
               aria-label="工作流透视"
-              className={`flex h-6.5 min-w-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors ${selectedTopology ? 'border-primary/20 bg-primary-soft/75 text-primary-text' : 'border-transparent bg-transparent text-ink-muted hover:bg-app hover:text-ink'}`}
+              className={`flex h-8 min-w-0 items-center gap-1.5 rounded-control px-2 text-[12px] font-medium transition-colors ${selectedTopology ? 'bg-primary-soft/80 text-primary-text' : 'text-ink-muted hover:bg-app hover:text-ink'}`}
             >
               {topologyLoading
                 ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
                 : <Network className="size-3.5 shrink-0" aria-hidden="true" />}
-              <span className="max-w-56 truncate font-medium">
-                {selectedTopology ? `${selectedTopology.title} · ${selectedTopology.nodeCount} 节点` : '工作流透视'}
+              <span className="hidden max-w-36 truncate @min-[1060px]:inline">
+                {selectedTopology ? `${selectedTopology.title} · ${selectedTopology.nodeCount}` : '工作流透视'}
               </span>
-              <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+              <ChevronDown className="hidden size-3 shrink-0 @min-[1060px]:inline" aria-hidden="true" />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
@@ -275,19 +274,15 @@ export function ProjectContextBar({
           </Popover.Portal>
         </Popover.Root>
 
-        <button type="button" className={actionButton} onClick={onOutputPath} aria-label="复制输出目录" title="复制项目输出目录">
-          <FolderOpen className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden @min-[640px]:inline">输出目录</span>
+        <button
+          type="button"
+          onClick={onOutputPath}
+          aria-label="复制输出目录"
+          title="复制项目输出目录"
+          className="grid size-8 shrink-0 place-items-center rounded-control text-ink-muted transition-colors hover:bg-app hover:text-ink"
+        >
+          <FolderOutput className="size-3.5 shrink-0" aria-hidden="true" />
         </button>
-
-        {carriedFromTitle && (
-          <span
-            title={`承接自「${carriedFromTitle}」`}
-            className="hidden h-7 max-w-40 items-center truncate rounded-chip bg-surface-subtle px-2 text-[11px] font-medium text-ink-secondary @min-[540px]:inline-flex"
-          >
-            承接自「{carriedFromTitle}」
-          </span>
-        )}
 
         <button
           type="button"
@@ -301,15 +296,14 @@ export function ProjectContextBar({
                 ? '该对话已沉淀；点击可重新提炼并开启延续创作的新对话'
                 : '提炼当前对话的工作流、配方和保留图参考，开启延续创作的新对话'
           }
-          className="ml-auto flex h-6.5 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors hover:bg-app hover:text-primary-text disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-[12px] font-medium text-ink-secondary transition-colors hover:bg-app hover:text-primary-text disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
         >
           <MessageSquarePlus className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden @min-[420px]:inline">沉淀并开新对话</span>
+          <span className="hidden @min-[920px]:inline">沉淀并开新对话</span>
           {sessionDistilled && (
-            <span className="hidden rounded-chip bg-keep-soft px-1 @min-[720px]:inline py-0.5 text-[10px] font-semibold text-keep-text">已沉淀</span>
+            <span className="hidden rounded-full bg-keep-soft px-1.5 py-0.5 text-[10px] font-semibold text-keep-text @min-[1160px]:inline">已沉淀</span>
           )}
         </button>
-      </div>
     </div>
   );
 }

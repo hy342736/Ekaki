@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getPixelPalette } from '@/styles/pixelPalette';
 export {
   MarineAmbientPixels,
@@ -16,9 +16,20 @@ function seededRandom(seedInit: number) {
 /**
  * Top-right P3R diagonal water-caustic corner accent (remains quiet behind live outputs).
  */
+function useThemeTick() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const onChange = () => setTick((n) => n + 1);
+    window.addEventListener('ekaki-theme-change', onChange);
+    return () => window.removeEventListener('ekaki-theme-change', onChange);
+  }, []);
+  return tick;
+}
+
 export function MarineCornerHalftone() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const themeTick = useThemeTick();
 
   useEffect(() => {
     const host = hostRef.current;
@@ -88,7 +99,7 @@ export function MarineCornerHalftone() {
     const ro = new ResizeObserver(draw);
     ro.observe(host);
     return () => ro.disconnect();
-  }, []);
+  }, [themeTick]);
 
   return (
     <div
@@ -146,6 +157,7 @@ interface AmbientPixel {
 export function MarineBackdropCanvas() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const themeTick = useThemeTick();
 
   useEffect(() => {
     const host = hostRef.current;
@@ -507,7 +519,7 @@ export function MarineBackdropCanvas() {
       window.removeEventListener('pointerdown', onPointer);
       document.documentElement.removeEventListener('mouseleave', clearPointer);
     };
-  }, []);
+  }, [themeTick]);
 
   return (
     <div

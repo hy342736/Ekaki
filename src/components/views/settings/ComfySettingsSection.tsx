@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, CircleDashed, FolderOpen, FolderSearch, Play, RefreshCw, Server, Stethoscope } from 'lucide-react';
+import { CheckCircle2, CircleDashed, FolderOpen, FolderSearch, Play, RefreshCw } from 'lucide-react';
 import { ComfyOutputRootSettings } from '@/components/views/settings/ComfyOutputRootSettings';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -82,14 +82,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
       {/* Panel 1: Connection & Process Management */}
       <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
-            >
-              <Server className="size-4" />
-            </span>
-            <div>
+          <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                   本地 ComfyUI 连接与托管
@@ -101,7 +94,6 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
               <p className="mt-0.5 text-[12px] text-ink-muted">
                 设置本机 ComfyUI 服务地址与启动脚本，由工作台直接扫描或托管唤醒。
               </p>
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -140,7 +132,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
               type="text"
               value={comfyEndpoint}
               onChange={(e) => setComfyEndpoint(e.target.value)}
-              className="bg-canvas font-mono focus:bg-surface"
+              className="bg-surface font-mono"
             />
           </label>
           <label className="flex flex-col gap-1.5 text-[12.5px] font-medium text-ink-secondary">
@@ -229,14 +221,7 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
       {/* Panel 3: Local Environment Inspection & Default Checkpoint */}
       <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
-            >
-              <Stethoscope className="size-4" />
-            </span>
-            <div>
+          <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 本地环境体检（模型与关键节点）
               </h2>
@@ -247,7 +232,6 @@ export function ComfySettingsSection({ outputEndpoint }: { outputEndpoint: strin
                     : '已连接，等待体检结果…'
                   : '连接本地 ComfyUI 后自动执行节点与模型检查'}
               </p>
-            </div>
           </div>
 
           {comfyConnected ? (

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getPixelPalette, type AmbientBackdropVariant } from '@/styles/pixelPalette';
 
 export type { AmbientBackdropVariant };
@@ -43,6 +43,13 @@ export function MarineAmbientPixels({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [themeTick, setThemeTick] = useState(0);
+
+  useEffect(() => {
+    const onChange = () => setThemeTick((n) => n + 1);
+    window.addEventListener('ekaki-theme-change', onChange);
+    return () => window.removeEventListener('ekaki-theme-change', onChange);
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -246,7 +253,7 @@ export function MarineAmbientPixels({
       window.removeEventListener('pointerdown', onPointer);
       document.documentElement.removeEventListener('mouseleave', clearPointer);
     };
-  }, [variant]);
+  }, [variant, themeTick]);
 
   return (
     <div

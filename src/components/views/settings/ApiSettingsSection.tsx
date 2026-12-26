@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
 import {
   isTauriRuntime,
   listImageServices,
@@ -28,14 +27,7 @@ export function ApiSettingsSection({
     >
       <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
-            >
-              <Sparkles className="size-4" />
-            </span>
-            <div>
+          <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 {showImageApi ? '图片 API' : '对话 API'}
               </h2>
@@ -44,7 +36,6 @@ export function ApiSettingsSection({
                   ? '配置兼容 OpenAI Images 的外部出图服务参数。'
                   : '为主对话与底模方言编译分别指派本地或云端模型，密钥保存在系统凭据管理器中。'}
               </p>
-            </div>
           </div>
 
           {!showImageApi && (

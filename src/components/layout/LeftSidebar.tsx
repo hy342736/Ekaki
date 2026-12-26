@@ -13,6 +13,7 @@ import {
   ListTodo,
   MessageSquare,
   MessageSquarePlus,
+  Moon,
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,6 +21,7 @@ import {
   Plus,
   Settings,
   Sparkles,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -29,6 +31,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { sessionHasDistillableContent } from '@/lib/creativeMemory';
 import { getDesktopPlatform, isDesktopRuntime } from '@/lib/desktop-ipc';
 import { isTauriRuntime, pickWorkspaceFolder } from '@/lib/tauri-ipc';
+import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
 import type { NavSection } from '@/types/studio';
@@ -115,6 +118,7 @@ function AutoCreationTasksButton({ collapsed = false }: { collapsed?: boolean })
 
 export function LeftSidebar() {
   const collapsed = useStudioStore((s) => s.leftSidebarCollapsed);
+  const { resolved: resolvedTheme, toggle: toggleTheme } = useTheme();
   const isWinDesktop = isDesktopRuntime() && getDesktopPlatform() === 'win32';
   const toggleLeftSidebar = useStudioStore((s) => s.toggleLeftSidebar);
   const comfyDrawerOpen = useStudioStore((s) => s.comfyDrawerOpen);
@@ -261,20 +265,31 @@ export function LeftSidebar() {
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setNavSection('settings')}
-          aria-label="设置"
-          title="设置"
-          className={cn(
-            'grid size-9 place-items-center rounded-control transition-colors',
-            navSection === 'settings'
-              ? 'bg-primary-soft text-primary-text'
-              : 'text-ink-muted hover:bg-app hover:text-ink',
-          )}
-        >
-          <Settings className="size-4" aria-hidden="true" />
-        </button>
+        <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="切换浅色/深色主题"
+            title={resolvedTheme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+            className="grid size-9 place-items-center rounded-control text-ink-muted transition-colors hover:bg-surface/80 hover:text-ink"
+          >
+            {resolvedTheme === 'dark' ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNavSection('settings')}
+            aria-label="设置"
+            title="设置"
+            className={cn(
+              'grid size-9 place-items-center rounded-control transition-colors',
+              navSection === 'settings'
+                ? 'bg-surface text-ink shadow-subtle'
+                : 'text-ink-muted hover:bg-surface/80 hover:text-ink',
+            )}
+          >
+            <Settings className="size-4" aria-hidden="true" />
+          </button>
+        </div>
       </aside>
     );
   }
@@ -644,19 +659,30 @@ export function LeftSidebar() {
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setNavSection('settings')}
-          className={cn(
-            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-all',
-            navSection === 'settings'
-              ? 'bg-surface text-ink shadow-subtle'
-              : 'text-ink-secondary hover:bg-surface/80 hover:text-ink',
-          )}
-        >
-          <Settings className="size-3.5" aria-hidden="true" />
-          <span>设置</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="切换浅色/深色主题"
+            title={resolvedTheme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+            className="grid size-7 shrink-0 place-items-center rounded-control text-ink-secondary transition-colors hover:bg-surface/80 hover:text-ink"
+          >
+            {resolvedTheme === 'dark' ? <Sun className="size-3.5" aria-hidden="true" /> : <Moon className="size-3.5" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNavSection('settings')}
+            className={cn(
+              'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-all',
+              navSection === 'settings'
+                ? 'bg-surface text-ink shadow-subtle'
+                : 'text-ink-secondary hover:bg-surface/80 hover:text-ink',
+            )}
+          >
+            <Settings className="size-3.5" aria-hidden="true" />
+            <span>设置</span>
+          </button>
+        </div>
       </div>
       <Dialog open={showArchived} onOpenChange={setShowArchived}>
         <DialogContent aria-describedby={undefined}>

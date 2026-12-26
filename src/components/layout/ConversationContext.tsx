@@ -30,9 +30,32 @@ const modes: { name: string; hint: string; icon: typeof Layers3; inheritCards?: 
 
 type References = ReturnType<typeof resolveMentions>['references'];
 
-export function ConversationContext() {
+export function ConversationContextChips() {
   const excluded = useStudioStore((s) => s.excludedContext);
   const setExcluded = useStudioStore((s) => s.setExcludedContext);
+  const draft = useStudioStore((s) => s.composerDraft);
+  const characters = useStudioStore((s) => s.characters);
+  const inherited = useStudioStore((s) => s.inheritedCardIds);
+  const references = useMemo(() => draft.includes('@') || inherited.length
+    ? resolveMentions(draft, characters, inherited).references : [], [draft, characters, inherited]);
+  const visible = references.filter((item) => !excluded.includes(item.id));
+  if (visible.length === 0) return null;
+  return (
+    <div className="mb-2 flex min-w-0 flex-wrap gap-1.5">
+      {visible.map(({ id, name, label, inherited }) => (
+        <button key={id} type="button" title={inherited ? `本轮不沿用「${name}」` : `本轮不附加${label}「${name}」的资料，保留正文`}
+          aria-label={`本轮不附加${label}「${name}」的资料`} onClick={() => setExcluded([...excluded, id])}
+          className={`flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11.5px] hover:underline ${label === '角色卡' ? 'bg-iris-soft text-iris-text' : 'bg-primary-soft text-primary-text'}`}>
+          {label === '角色卡' ? <UserRound className="size-3" /> : <Palette className="size-3" />}
+          <span className="max-w-36 truncate">{name}</span><X className="size-3" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ConversationContext({ inline = false }: { inline?: boolean } = {}) {
+  const excluded = useStudioStore((s) => s.excludedContext);
   const draft = useStudioStore((s) => s.composerDraft);
   const characters = useStudioStore((s) => s.characters);
   const inherited = useStudioStore((s) => s.inheritedCardIds);
@@ -48,13 +71,13 @@ export function ConversationContext() {
   const mode = modes.find((item) => (item.inheritCards || !inherited.length) &&
     item.excluded.length === excluded.length && item.excluded.every((id) => excluded.includes(id)));
   const Icon = mode?.icon ?? Layers3;
-  return (
-    <div className="mb-1.5 flex min-w-0 items-center gap-2 px-2 text-xs">
+  const trigger = (
+    <>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
           <button type="button" aria-label={`本轮上下文，当前${mode?.name ?? '自定义'}`}
             title={`上下文 · ${mode?.name ?? '自定义'}`}
-            className="flex h-6.5 shrink-0 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-[11.5px] font-medium text-ink-muted transition-colors hover:bg-app hover:text-ink data-[state=open]:bg-primary-soft data-[state=open]:text-primary-text">
+            className="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-ink-muted transition-colors hover:bg-app hover:text-ink data-[state=open]:bg-primary-soft data-[state=open]:text-primary-text">
             <Icon className="size-3.5" aria-hidden />
             上下文<ChevronDown className="size-3" aria-hidden />
           </button>
@@ -62,18 +85,15 @@ export function ConversationContext() {
         {open && <ContextDetails mode={mode} hasPriorContext={hasPriorContext} references={references} close={() => setOpen(false)} />}
       </Dialog>
       {excluded.length > 0 && (hasPriorContext || mode?.name !== '新创作') && (
-        <span className="shrink-0 text-ink-secondary">仅本轮</span>
+        <span className="shrink-0 px-0.5 text-[11px] text-ink-muted">仅本轮</span>
       )}
-      <div className="flex min-w-0 gap-1.5 overflow-x-auto">
-        {references.filter((item) => !excluded.includes(item.id)).map(({ id, name, label, inherited }) => (
-          <button key={id} type="button" title={inherited ? `本轮不沿用「${name}」` : `本轮不附加${label}「${name}」的资料，保留正文`}
-            aria-label={`本轮不附加${label}「${name}」的资料`} onClick={() => setExcluded([...excluded, id])}
-            className={`flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 hover:underline ${label === '角色卡' ? 'bg-iris-soft text-iris-text' : 'bg-primary-soft text-primary-text'}`}>
-            {label === '角色卡' ? <UserRound className="size-3" /> : <Palette className="size-3" />}
-            <span className="max-w-36 truncate">{name}</span><X className="size-3" />
-          </button>
-        ))}
-      </div>
+    </>
+  );
+  if (inline) return trigger;
+  return (
+    <div className="mb-1.5 flex min-w-0 items-center gap-2 px-2 text-xs">
+      {trigger}
+      <ConversationContextChips />
     </div>
   );
 }

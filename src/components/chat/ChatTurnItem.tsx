@@ -513,7 +513,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
   if (msg.role === 'user') {
     return (
       <article className="group/user ekaki-enter ml-auto flex w-fit max-w-[86%] min-w-0 flex-col items-end gap-1">
-        <div className="w-fit max-w-full rounded-[22px] bg-app px-4.5 py-2.5">
+        <div className="w-fit max-w-full rounded-[22px] bg-user-bubble px-4.5 py-2.5">
           <div className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.65] text-ink">
             {renderInlineMarkdown(msg.content)}
           </div>

@@ -170,7 +170,7 @@ export function App() {
             role="status"
             aria-live="polite"
             className={cn(
-              'p3-cut-btn fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 border px-5 py-1.5 text-[12.5px] font-semibold shadow-float',
+              'fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border px-4 py-1.5 text-[12.5px] font-semibold shadow-float',
               toast.action ? 'pointer-events-auto' : 'pointer-events-none',
               toast.tone === 'keep'
                 ? 'border-keep bg-keep-soft text-keep-text'

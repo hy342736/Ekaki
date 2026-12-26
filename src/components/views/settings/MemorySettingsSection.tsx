@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { VisualProfile } from './VisualProfile';
-import { Brain, Download, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { Download, Plus, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -183,21 +183,13 @@ export function MemorySettingsSection() {
       {/* Panel 1: Preferences Form */}
       <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-iris-soft text-iris-text"
-            >
-              <Brain className="size-4" />
-            </span>
-            <div>
+          <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 创作记忆与默认画幅
               </h2>
               <p className="mt-0.5 text-[12px] text-ink-muted">
                 记录常用风格词、长期喜好与默认出图尺寸，对话与一键生图时按层级自动参考。
               </p>
-            </div>
           </div>
 
           <Button
@@ -387,13 +379,7 @@ export function MemorySettingsSection() {
       {/* Panel 2: Avoid Rules List */}
       <div className="flex flex-col gap-3.5 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-danger-soft text-danger-text"
-            >
-              <ShieldAlert className="size-4" />
-            </span>
+          <div className="flex items-center gap-2">
             <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
               雷区记忆列表
             </span>

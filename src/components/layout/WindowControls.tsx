@@ -55,7 +55,7 @@ export function WindowControls({ tone = 'light', className }: WindowControlsProp
 
   return (
     <div
-      className={cn('app-no-drag flex h-14 shrink-0 items-stretch', className)}
+      className={cn('app-no-drag flex h-12 shrink-0 items-stretch', className)}
       role="group"
       aria-label="窗口控制"
     >

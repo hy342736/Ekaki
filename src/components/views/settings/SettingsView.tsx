@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Brain, Cpu, Globe, Info, Server, Sparkles } from 'lucide-react';
+import { Brain, Cpu, Globe, Info, Monitor, Moon, Server, Sparkles, Sun } from 'lucide-react';
 import { AboutSettingsSection } from '@/components/views/settings/AboutSettingsSection';
 import { ApiSettingsSection } from '@/components/views/settings/ApiSettingsSection';
 import { ComfySettingsSection } from '@/components/views/settings/ComfySettingsSection';
 import { MemorySettingsSection } from '@/components/views/settings/MemorySettingsSection';
 import { NetworkSettingsSection } from '@/components/views/settings/NetworkSettingsSection';
+import { useTheme, type ThemeMode } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
 import { useUpdateStore } from '@/stores/updateStore';
@@ -37,6 +38,7 @@ export function SettingsView() {
   const networkSettings = useStudioStore((s) => s.networkSettings);
   const avoidRules = useStudioStore((s) => s.avoidRules);
   const updatePhase = useUpdateStore((s) => s.phase);
+  const { mode: themeMode, setTheme } = useTheme();
   const hasUpdate =
     updatePhase === 'available' || updatePhase === 'downloading' || updatePhase === 'ready';
 
@@ -158,6 +160,33 @@ export function SettingsView() {
                 >
                   {networkSettings.proxy_enabled ? '代理已开启' : '直连模式'}
                 </span>
+              </div>
+
+              <div role="group" aria-label="界面主题" className="inline-flex items-center gap-0.5 rounded-full border border-border-subtle/55 bg-app p-0.5 font-sans">
+                {([
+                  { id: 'light' as ThemeMode, label: '浅色', icon: Sun },
+                  { id: 'dark' as ThemeMode, label: '深色', icon: Moon },
+                  { id: 'system' as ThemeMode, label: '跟随系统', icon: Monitor },
+                ]).map(({ id, label, icon: ThemeIcon }) => {
+                  const active = themeMode === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setTheme(id)}
+                      className={cn(
+                        'inline-flex h-6.5 items-center gap-1 rounded-full px-2.5 text-[11px] transition-all',
+                        active
+                          ? 'bg-surface font-semibold text-ink shadow-pill'
+                          : 'font-medium text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      <ThemeIcon className="size-3" aria-hidden="true" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </header>

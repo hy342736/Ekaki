@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Globe, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -158,21 +158,13 @@ export function NetworkSettingsSection() {
       {/* Panel 1: Proxy Settings */}
       <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
-            >
-              <Globe className="size-4" />
-            </span>
-            <div>
+          <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 统一网络代理（HttpClientFactory）
               </h2>
               <p className="mt-0.5 text-[12px] text-ink-muted">
                 LLM 对话、Civitai 与 HuggingFace 下载统一从 Rust 守护进程读取此代理配置。
               </p>
-            </div>
           </div>
 
           <div className="flex items-center gap-2.5 rounded-control border border-border-subtle bg-canvas px-3 py-1.5">
@@ -207,7 +199,7 @@ export function NetworkSettingsSection() {
             }}
             onBlur={() => setValidationError(validateProxyUrl(urlInput, enabled))}
             placeholder="http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080"
-            className="min-w-[260px] flex-1 bg-canvas font-mono focus:bg-surface"
+            className="min-w-[260px] flex-1 bg-surface font-mono"
           />
           <Button
             variant="soft"
@@ -268,21 +260,13 @@ export function NetworkSettingsSection() {
       {/* Panel 2: Connectivity & Latency Diagnostics */}
       <div className="flex flex-col gap-4 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft/80 text-primary-text"
-            >
-              <Activity className="size-4" />
-            </span>
-            <div>
+          <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 通道连通性与延迟诊断
               </h2>
               <p className="mt-0.5 text-[12px] text-ink-muted">
                 保存后可按目标单独测试或一键全测，核对当前代理对各外网服务的实际延迟。
               </p>
-            </div>
           </div>
 
           <Button

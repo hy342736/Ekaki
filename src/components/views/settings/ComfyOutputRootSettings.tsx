@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { FolderOpen } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -77,18 +76,11 @@ export function ComfyOutputRootSettings({
   const sourceMeta = ROOT_SOURCE_META[effectiveRoot?.source ?? 'unknown'];
 
   return (
-    <div className="flex flex-col gap-3 rounded-card border border-border-subtle bg-surface p-5 shadow-card">
+    <div className="flex flex-col gap-3 rounded-card border border-border-subtle/60 bg-surface p-5 shadow-none">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-start gap-3">
-          <span
-            aria-hidden="true"
-            className="grid size-8 shrink-0 place-items-center rounded-control bg-primary-soft text-primary-text"
-          >
-            <FolderOpen className="size-4" />
-          </span>
-          <div>
+        <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-serif text-[16px] font-bold text-ink">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 本机输出目录（离线回看原图）
               </h2>
               {isLocal ? (
@@ -109,13 +101,12 @@ export function ComfyOutputRootSettings({
                 ? '停止 ComfyUI 后，Ekaki 直接从以下输出目录按相对路径读取原图，不重复拷贝文件。'
                 : '远程端点继续通过原 ComfyUI HTTP 服务查看原图，无需设置本机目录。'}
             </p>
-          </div>
         </div>
       </div>
 
       {isLocal ? (
         <>
-          <div className="flex flex-wrap items-center gap-2 rounded-control border border-border-subtle bg-canvas px-3 py-2 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2 rounded-control border border-border-subtle/55 bg-app/45 px-3 py-2 text-[12px]">
             <span className="shrink-0 font-medium text-ink-muted">当前生效目录</span>
             <code className="min-w-0 flex-1 truncate font-mono text-ink">
               {effectiveRoot?.path ?? '尚未定位（连接过该端点一次或手动填写绝对路径）'}
@@ -137,7 +128,7 @@ export function ComfyOutputRootSettings({
                   ? `留空沿用：${effectiveRoot.path}`
                   : '填写绝对路径，如 D:\\ComfyUI_windows_portable\\ComfyUI\\output'
               }
-              className="min-w-[260px] flex-1 bg-canvas font-mono focus:bg-surface"
+              className="min-w-[260px] flex-1 bg-surface font-mono"
             />
             <Button
               variant="soft"

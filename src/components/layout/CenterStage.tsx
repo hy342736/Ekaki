@@ -20,6 +20,7 @@ import {
   isDesktopRuntime,
 } from '@/lib/desktop-ipc';
 import { getComfyOutputRoot } from '@/lib/tauri-ipc';
+import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useStudioStore } from '@/stores/studioStore';
 import type { SessionTab } from '@/types/studio';
@@ -70,6 +71,7 @@ export function CenterStage() {
   const files = useCreationFiles(activeSession?.projectId, saveCard);
   const fileInput = useRef<HTMLInputElement>(null);
   const isWinDesktop = isDesktopRuntime() && getDesktopPlatform() === 'win32';
+  const { resolved: resolvedTheme } = useTheme();
   async function viewOutputPath() {
     const state = useStudioStore.getState();
     try {
@@ -184,9 +186,19 @@ export function CenterStage() {
         )}
       >
         <div className="flex min-w-0 flex-1 flex-col justify-center @min-[700px]:flex-row @min-[700px]:items-center @min-[700px]:justify-start @min-[700px]:gap-5">
-          <h1 title={headerTitle} className="min-w-0 truncate pt-1 text-[13.5px] font-semibold tracking-[-0.01em] text-ink @min-[700px]:pt-0 @min-[700px]:text-[15px]">
-            {headerTitle}
-          </h1>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 title={headerTitle} className="min-w-0 truncate pt-1 text-[13.5px] font-semibold tracking-[-0.01em] text-ink @min-[700px]:pt-0 @min-[700px]:text-[15px]">
+              {headerTitle}
+            </h1>
+            {navSection === 'workspace' && activeSession?.carryOver?.sourceSessionTitle && (
+              <span
+                title={`承接自「${activeSession.carryOver.sourceSessionTitle}」`}
+                className="hidden h-5 max-w-32 shrink-0 items-center truncate rounded-full bg-app px-2 text-[10.5px] font-medium text-ink-muted @min-[540px]:inline-flex"
+              >
+                承接自「{activeSession.carryOver.sourceSessionTitle}」
+              </span>
+            )}
+          </div>
 
           {navSection === 'workspace' ? (
             <nav aria-label="会话视图切换" className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-border-subtle/45 bg-app/90 p-0.5">
@@ -221,17 +233,34 @@ export function CenterStage() {
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1">
           {navSection === 'workspace' && <>
+            <ProjectContextBar
+              canDistillSession={sessionHasDistillableContent(activeSessionId, messages, shots)}
+              sessionDistilled={Boolean(activeSession?.distilledAt)}
+              carriedFromTitle={activeSession?.carryOver?.sourceSessionTitle}
+              topology={activeWorkflowTopology}
+              topologyLoading={topologyLoading}
+              comfyConnected={comfyConnected}
+              onOutputPath={() => void viewOutputPath()}
+              onInspectLiveWorkflow={() => void refreshActiveWorkflowTopology(false)}
+              onInspectWorkflowFile={inspectWorkflowFromFile}
+              onOpenFile={files.showFile}
+              onCarryOverNewSession={() => createCarryOverSession(activeSessionId)}
+              onOverlayChange={(open) => {
+                if (open) pushOverlay();
+                else popOverlay();
+              }}
+            />
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-subtle/70" />
             <input ref={fileInput} type="file" accept="image/*,.json,application/json" hidden onChange={event => {
               const file = event.target.files?.[0];
               if (file) void files.openFile(file);
               event.target.value = '';
             }} />
             <button type="button" aria-label="打开创作文件" title="打开配方、工作流或图片" onClick={() => fileInput.current?.click()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-transparent bg-transparent px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-app hover:text-ink">
-              <FolderOpen className="size-3.5" />
-              <span className="hidden @min-[570px]:inline">打开文件</span>
+              className="grid size-8 shrink-0 place-items-center rounded-control text-ink-muted transition-colors hover:bg-app hover:text-ink">
+              <FolderOpen className="size-3.5" aria-hidden="true" />
             </button>
           </>}
           <button
@@ -253,10 +282,10 @@ export function CenterStage() {
               <PanelRight className="size-3.5" aria-hidden="true" />
             )}
             {comfyConnected && <span aria-label="已连接" className="size-1.5 rounded-full bg-keep" />}
-            <span className="hidden @min-[480px]:inline">ComfyUI 画布</span>
+            <span className="hidden @min-[820px]:inline">ComfyUI 画布</span>
           </button>
           {isWinDesktop && !comfyDrawerOpen ? (
-            <WindowControls tone="light" className="ml-1 self-start" />
+            <WindowControls tone={resolvedTheme === 'dark' ? 'dark' : 'light'} className="ml-1 self-start" />
           ) : null}
         </div>
       </header>
@@ -276,30 +305,13 @@ export function CenterStage() {
           <SettingsView />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ProjectContextBar
-              canDistillSession={sessionHasDistillableContent(activeSessionId, messages, shots)}
-              sessionDistilled={Boolean(activeSession?.distilledAt)}
-              carriedFromTitle={activeSession?.carryOver?.sourceSessionTitle}
-              topology={activeWorkflowTopology}
-              topologyLoading={topologyLoading}
-              comfyConnected={comfyConnected}
-              onOutputPath={() => void viewOutputPath()}
-              onInspectLiveWorkflow={() => void refreshActiveWorkflowTopology(false)}
-              onInspectWorkflowFile={inspectWorkflowFromFile}
-              onOpenFile={files.showFile}
-              onCarryOverNewSession={() => createCarryOverSession(activeSessionId)}
-              onOverlayChange={(open) => {
-                if (open) pushOverlay();
-                else popOverlay();
-              }}
-            />
             {sessionTab === 'gallery' ? (
               <ComfyOutputStage />
             ) : sessionTab === 'trace' ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {traceMessages.length > 0 || projectPresets.length > 0 ? (
                   <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
-                    <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4">
+                    <div className="mx-auto flex w-full max-w-[740px] flex-col gap-4">
                       {projectPresets.length > 0 && (
                         <section aria-labelledby="project-presets-heading">
                           <h2 id="project-presets-heading" className="pb-2 text-[14px] font-bold text-ink">项目配方预设</h2>
@@ -364,7 +376,7 @@ export function CenterStage() {
                     <MarineCornerHalftone />
                     <MarineBackdropCanvas />
                     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 hidden justify-center px-3 @min-[540px]:flex sm:px-5">
-                      <div className="pointer-events-auto grid w-full max-w-[760px] grid-cols-2 gap-2 @min-[760px]:grid-cols-4">
+                      <div className="pointer-events-auto grid w-full max-w-[740px] grid-cols-2 gap-2 @min-[740px]:grid-cols-4">
                         {([
                           {
                             title: '设计 3 版方案',
@@ -416,7 +428,7 @@ export function CenterStage() {
                       onScroll={handleScroll}
                       className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-6 @min-[680px]:px-6"
                     >
-                      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-7">
+                      <div className="mx-auto flex w-full max-w-[740px] flex-col gap-8">
                         {sessionMessages.map((msg) => (
                           <ChatTurnItem key={msg.id} msg={msg} onSaveCard={saveCard} />
                         ))}

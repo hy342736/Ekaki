@@ -24,7 +24,7 @@ export interface PixelPalette {
 export function getPixelPalette(): PixelPalette {
   const primary = cssVar('--color-primary', '#1B95F2');
   const sky = cssVar('--color-primary-sky', '#38C6FF');
-  const white = cssVar('--color-surface', '#FFFFFF');
+  const white = cssVar('--color-pixel-highlight', '#FFFFFF');
   const marine = cssVar('--color-pixel-marine', '#184F9C');
   const soft = cssVar('--color-pixel-soft', '#6BC4FF');
   const link = cssVar('--color-pixel-link', '#1452E0');
