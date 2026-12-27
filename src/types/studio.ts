@@ -161,7 +161,7 @@ export type ShotStatus = 'neutral' | 'kept' | 'dropped' | 'generating';
 
 export type OutputViewMode = 'asymmetric' | 'grid';
 
-export type OutputFilter = 'all' | 'kept' | 'generating';
+export type OutputFilter = 'all' | 'five_star' | 'kept' | 'generating';
 
 export interface ReferenceAttachment {
   id: string;

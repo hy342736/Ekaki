@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
-import { aspectLabel, selectVisualProfileSamples, visualProfileCandidates } from '@/lib/aestheticMemory';
+import { aspectLabel, fiveStarVisualCandidates, planFiveStarLearningBatches, selectVisualProfileSamples, visualProfileCandidates } from '@/lib/aestheticMemory';
 import { analyzeVisualTaste } from '@/lib/studioAgent';
 import { getLlmSettings, type LlmSettings } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
@@ -27,6 +27,7 @@ export function VisualProfile() {
   const [mode, setMode] = useState<'pick' | 'edit'>();
 
   const candidateCount = visualProfileCandidates(shots).length;
+  const fiveStarCount = fiveStarVisualCandidates(shots).length;
   const newRatedDelta = Math.max(0, candidateCount - savedRatedCount);
   const showSuggestBanner = saved ? newRatedDelta >= 5 : candidateCount >= 3;
   const updatedLabel = formatUpdatedAt(updatedAt);
@@ -36,6 +37,11 @@ export function VisualProfile() {
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto flex min-w-0 flex-wrap items-baseline gap-2">
           <h4 className="font-semibold text-ink">视觉审美档案</h4>
+          {fiveStarCount > 0 && (
+            <span className="font-mono text-[11px] text-primary-text tabular-nums">
+              5 星标杆 {fiveStarCount} 张
+            </span>
+          )}
           {updatedLabel && (
             <span className="font-mono text-[11px] text-ink-muted tabular-nums">
               更新于 {updatedLabel}
@@ -84,7 +90,9 @@ function ProfileDialog({ saved, picking, close }: { saved?: string; picking: boo
   const [route, setRoute] = useState<LlmSettings>();
   const [error, setError] = useState('');
   const [running, setRunning] = useState<AbortController>();
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number; coveredFiveStars: number; totalFiveStars: number }>();
   const candidates = visualProfileCandidates(shots);
+  const fiveStarCandidates = fiveStarVisualCandidates(shots);
   const chosen = candidates.filter((shot) => selected.includes(shot.id));
 
   useEffect(() => {
@@ -109,6 +117,45 @@ function ProfileDialog({ saved, picking, close }: { saved?: string; picking: boo
     } catch (failure) {
       if (!controller.signal.aborted) setError('分析失败，请检查原图和模型的看图能力。' + String(failure));
     } finally {
+      setRunning(undefined);
+    }
+  }
+
+  async function analyzeAllFiveStars(model: LlmSettings) {
+    const batches = planFiveStarLearningBatches(shots, 6);
+    if (!batches.length) return;
+    const controller = new AbortController();
+    setRunning(controller);
+    setError('');
+    const totalFiveStars = fiveStarCandidates.length;
+    let currentProfile = saved && analysisMode === 'merge' ? saved : undefined;
+    let coveredFiveStars = 0;
+    try {
+      for (let i = 0; i < batches.length; i += 1) {
+        controller.signal.throwIfAborted();
+        const batch = batches[i];
+        setBatchProgress({
+          current: i + 1,
+          total: batches.length,
+          coveredFiveStars,
+          totalFiveStars,
+        });
+        currentProfile = await analyzeVisualTaste(model, batch, controller.signal, {
+          existingProfile: currentProfile,
+          mode: currentProfile ? 'merge' : 'replace',
+          batchInfo: { current: i + 1, total: batches.length, totalFiveStars },
+        });
+        coveredFiveStars += batch.filter((shot) => shot.rating === 5).length;
+      }
+      if (!controller.signal.aborted && currentProfile) {
+        setDraft(currentProfile);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError('分批分析失败，请检查原图和模型的看图能力。' + String(failure));
+      }
+    } finally {
+      setBatchProgress(undefined);
       setRunning(undefined);
     }
   }
@@ -150,6 +197,17 @@ function ProfileDialog({ saved, picking, close }: { saved?: string; picking: boo
             {candidates.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-canvas px-3 py-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
+                  {fiveStarCandidates.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!route || !!running}
+                      onClick={() => route && void analyzeAllFiveStars(route)}
+                    >
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                      <span>学习全部 5★ 图（{fiveStarCandidates.length} 张）</span>
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="soft"
@@ -195,9 +253,16 @@ function ProfileDialog({ saved, picking, close }: { saved?: string; picking: boo
               </div>
             )}
 
+            {batchProgress && (
+              <div role="status" className="rounded-control border border-primary/35 bg-primary-soft px-3 py-2 text-[12px] text-primary-text tabular-nums">
+                正在分批学习全部 5★ 作品：第 {batchProgress.current}/{batchProgress.total} 批（已完成 {batchProgress.coveredFiveStars}/{batchProgress.totalFiveStars} 张 5 星标杆）…
+              </div>
+            )}
+
             <div className="grid max-h-[45vh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
               {candidates.map((shot) => {
                 const checked = selected.includes(shot.id);
+                const isFiveStar = shot.rating === 5;
                 const isPositive = (shot.rating ?? 0) >= 4;
                 const aspect = aspectLabel(shot.width, shot.height);
                 return (
@@ -214,12 +279,14 @@ function ProfileDialog({ saved, picking, close }: { saved?: string; picking: boo
                       <span
                         className={cn(
                           'block rounded-chip border px-1.5 py-0.5 text-[10px] font-semibold',
-                          isPositive
-                            ? 'border-keep/50 bg-keep-soft text-keep-text'
-                            : 'border-danger/50 bg-danger-soft text-danger-text',
+                          isFiveStar
+                            ? 'border-primary/50 bg-primary-soft text-primary-text'
+                            : isPositive
+                              ? 'border-keep/50 bg-keep-soft text-keep-text'
+                              : 'border-danger/50 bg-danger-soft text-danger-text',
                         )}
                       >
-                        {isPositive ? '正例' : '反例'}
+                        {isFiveStar ? '5★ 标杆' : isPositive ? '4★ 正例' : '反例'}
                       </span>
                     </span>
                     <img loading="lazy" className="aspect-square w-full object-contain" src={shot.imageUrl} alt="" />

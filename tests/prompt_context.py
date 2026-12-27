@@ -291,6 +291,224 @@ def verify(page):
     print("PASS chat, daily and automatic creation do not query Exa or Civitai")
     print("PASS daily and new automatic tasks use long-term preferences, rescoring updates the next plan")
 
+    # Test #11a: 5-star weighting, 5-star LoRA ranking, preferred aspect, sample priority, and batch planning.
+    assert page.evaluate("""async () => {
+      const {
+        aestheticAdvice, aestheticTasteSignals, selectVisualProfileSamples, planFiveStarLearningBatches,
+      } = await import('/src/lib/aestheticMemory.ts');
+      const base = beforePicking[0];
+      const mkShot = (id, patch) => ({
+        ...base, id, status: 'neutral', sessionId: patch.sessionId || 's_'+id,
+        width: patch.width || 1920, height: patch.height || 1080, round: patch.round || 1,
+        recipe: {
+          ...base.recipe,
+          positive: patch.positive || '',
+          loras: patch.lora ? [{ filename: patch.lora, category: 'style', enabled: true, weight: 0.7 }] : [],
+        },
+        ...patch,
+      });
+      // 3 five-star portrait shots vs 4 four-star landscape shots -> preferredAspect follows 5-star portrait!
+      // lora_five has 2 five-star (avg 5.0); lora_four has 3 four-star (avg 4.0) -> lora_five ranks first!
+      const setShots = [
+        mkShot('f1', { rating: 5, width: 832, height: 1216, round: 10, positive: 'impasto', lora: 'lora_five.safetensors' }),
+        mkShot('f2', { rating: 5, width: 832, height: 1216, round: 11, positive: 'impasto', lora: 'lora_five.safetensors' }),
+        mkShot('f3', { rating: 5, width: 832, height: 1216, round: 12, positive: 'impasto' }),
+        mkShot('f4', { rating: 5, width: 1920, height: 1080, round: 13 }),
+        mkShot('f5', { rating: 5, width: 1920, height: 1080, round: 14 }),
+        mkShot('f6', { rating: 5, width: 1920, height: 1080, round: 15 }),
+        mkShot('f7', { rating: 5, width: 1920, height: 1080, round: 16 }),
+        mkShot('f8', { rating: 5, width: 1920, height: 1080, round: 17 }),
+        mkShot('g1', { rating: 4, width: 1920, height: 1080, round: 1, positive: 'cel shading', lora: 'lora_four.safetensors' }),
+        mkShot('g2', { rating: 4, width: 1920, height: 1080, round: 2, positive: 'cel shading', lora: 'lora_four.safetensors' }),
+        mkShot('g3', { rating: 4, width: 1920, height: 1080, round: 3, positive: 'cel shading', lora: 'lora_four.safetensors' }),
+        mkShot('g4', { rating: 4, width: 1920, height: 1080, round: 4, positive: 'cel shading' }),
+        mkShot('n1', { rating: 1, width: 1920, height: 1080, round: 20, issues: ['画风'], positive: 'sketch' }),
+        mkShot('n2', { rating: 2, width: 832, height: 1216, round: 21, issues: ['光影'], positive: 'sketch' }),
+        mkShot('n3', { rating: 2, width: 1024, height: 1024, round: 22, issues: ['构图'], positive: 'sketch' }),
+      ];
+      // Make 5-star majority portrait (5 portrait vs 3 landscape) while adding enough 4-star landscape to test aspect rule.
+      const aspectTest = [
+        mkShot('a1', { rating: 5, width: 832, height: 1216, positive: 'impasto', lora: 'lora_five.safetensors' }),
+        mkShot('a2', { rating: 5, width: 832, height: 1216, positive: 'impasto', lora: 'lora_five.safetensors' }),
+        mkShot('a3', { rating: 5, width: 832, height: 1216, positive: 'impasto' }),
+        mkShot('a4', { rating: 4, width: 1920, height: 1080, positive: 'cel shading', lora: 'lora_four.safetensors' }),
+        mkShot('a5', { rating: 4, width: 1920, height: 1080, positive: 'cel shading', lora: 'lora_four.safetensors' }),
+        mkShot('a6', { rating: 4, width: 1920, height: 1080, positive: 'cel shading', lora: 'lora_four.safetensors' }),
+        mkShot('a7', { rating: 4, width: 1920, height: 1080, positive: 'cel shading' }),
+      ];
+      const sig = aestheticTasteSignals(aspectTest);
+      const adv = aestheticAdvice(aspectTest).join(' ');
+      const picked = selectVisualProfileSamples(setShots, 8);
+      const batches = planFiveStarLearningBatches(setShots, 6);
+      return sig.fiveStarCount === 3
+        && sig.fiveStarLiveCount === 3
+        && sig.preferredAspect?.label === '竖屏'
+        && sig.topStyleLoras[0]?.name === 'lora_five'
+        && sig.topStyleLoras[0]?.fiveStarCount === 2
+        && adv.indexOf('厚涂') < adv.indexOf('赛璐璐')
+        && picked.length === 8
+        && picked.filter(s => s.rating === 5).length === 6
+        && picked.filter(s => s.rating <= 2).length === 2
+        && batches.length === 2
+        && batches[0].filter(s => s.rating === 5).length === 6
+        && batches[0].filter(s => s.rating <= 2).length === 2
+        && batches[1].length === 2
+        && batches[1].every(s => s.rating === 5);
+    }""")
+    print("PASS #11a 5-star weighting, LoRA/aspect priority, contrast sampling, and batch planning")
+
+    # Test #11b: cross-session five_star / gallery queries, archived tasteMemories, view cap (8), and opt-out.
+    assert page.evaluate("""async () => {
+      const { createComfyCapability } = await import('/src/stores/comfyCapability.ts');
+      const { resolveMentions } = await import('/src/lib/mentions.ts');
+      const curSid = store.getState().activeSessionId;
+      const base = beforePicking[0];
+      const crossShots = Array.from({ length: 9 }, (_, i) => ({
+        ...base, id: 'star_' + i, sessionId: 'other_sess', title: '五星图' + i,
+        rating: 5, status: 'kept', round: 10 + i, likedAs: ['光影'],
+        output: { filename: 'star_' + i + '.png', subfolder: '' },
+        recipe: { ...base.recipe, positive: 'golden hour ' + i },
+      }));
+      const lowShot = {
+        ...base, id: 'low_cross', sessionId: 'other_sess', title: '三星对照',
+        rating: 3, status: 'neutral', round: 5,
+        output: { filename: 'low_cross.png', subfolder: '' },
+        recipe: { ...base.recipe, positive: 'flat light' },
+      };
+      const droppedFive = {
+        ...base, id: 'drop_five', sessionId: 'other_sess', title: '弃用五星',
+        rating: 5, status: 'dropped', round: 30,
+        output: { filename: 'drop_five.png', subfolder: '' },
+        recipe: { ...base.recipe, positive: 'ignored' },
+      };
+      const archived = [{
+        id: 'arch_star', recordedAt: '2026-12-27T00:00:00Z', status: 'kept', rating: 5,
+        likedAs: ['画风'], width: 1024, height: 1024, checkpoint: 'krea2.safetensors',
+        positiveSnippet: 'archived masterpiece', loras: [{ filename: 'arch_style.safetensors', weight: 0.6, category: 'style', enabled: true }],
+      }];
+      store.setState({
+        sessions: [...store.getState().sessions.filter(s => s.id === curSid), { id: 'other_sess', projectId: 'default', title: '历史会话甲', updatedLabel: '昨天' }],
+        shots: [...crossShots, lowShot, droppedFive],
+        tasteMemories: archived,
+        excludedContext: [],
+        comfyEndpoint: 'http://127.0.0.1:8188',
+      });
+      const makeTools = () => createComfyCapability({
+        state: store.getState(), get: store.getState, set: store.setState, sessionId: curSid,
+        activeProjectId: 'default', promptBody: '学习五星', mentions: resolveMentions('学习五星', []), updateMessage: () => {},
+      }).agentTools(null).tools;
+      const tools = makeTools();
+      const call = (list, name, args) => list.find(t => t.tool.name === name).tool.execute('t', args);
+
+      const fiveList = JSON.parse((await call(tools, 'list_session_images', { scope: 'five_star' })).content[0].text);
+      const lowList = JSON.parse((await call(tools, 'list_session_images', { scope: 'gallery', maxRating: 3 })).content[0].text);
+      const archRecipe = JSON.parse((await call(tools, 'inspect_image_recipe', { artifactId: 'arch_star' })).content[0].text);
+      const archView = (await call(tools, 'view_session_image', { artifactId: 'arch_star' })).content[0].text;
+      let viewed = 0;
+      for (let i = 0; i < 8; i++) {
+        const res = await call(tools, 'view_session_image', { artifactId: 'star_' + i });
+        if (res.content.some(p => p.type === 'image')) viewed += 1;
+      }
+      const ninth = (await call(tools, 'view_session_image', { artifactId: 'star_8' })).content[0].text;
+
+      // Opt-out checks
+      store.setState({ excludedContext: ['preferences'] });
+      const noPrefTools = makeTools();
+      store.setState({ excludedContext: ['outputs'] });
+      const noOutTools = makeTools();
+      store.setState({ excludedContext: ['history', 'preferences'] });
+      const blankTools = makeTools();
+      store.setState({ excludedContext: [] });
+
+      return fiveList.length === 10
+        && fiveList[0].total === 10
+        && fiveList.every(x => x.artifactId !== 'drop_five')
+        && fiveList.some(x => x.artifactId === 'arch_star' && x.hasImage === false && x.archived === true)
+        && fiveList.some(x => x.artifactId === 'star_0' && x.sessionTitle === '历史会话甲' && x.hasImage === true)
+        && lowList.length === 1 && lowList[0].artifactId === 'low_cross'
+        && archRecipe.archived === true && archRecipe.positive === 'archived masterpiece'
+        && archView.includes('inspect_image_recipe')
+        && viewed === 8 && ninth.includes('单轮看图上限')
+        && !noPrefTools.some(t => t.tool.name === 'save_visual_profile')
+        && !noOutTools.some(t => t.tool.name === 'view_session_image')
+        && !blankTools.some(t => t.tool.name === 'list_session_images' || t.tool.name === 'save_visual_profile');
+    }""")
+    print("PASS #11b cross-session 5-star/contrast tools, archived taste lookup, 8-image cap, and privacy opt-outs")
+
+    # Test #11c: save_visual_profile approval dialog renders readable multi-line Chinese text and persists.
+    page.evaluate("""async () => {
+      const { approveAgentAction } = await import('/src/lib/agentPermissions.ts');
+      const { createComfyCapability } = await import('/src/stores/comfyCapability.ts');
+      const { resolveMentions } = await import('/src/lib/mentions.ts');
+      const curSid = store.getState().activeSessionId;
+      const cap = createComfyCapability({
+        state: store.getState(), get: store.getState, set: store.setState, sessionId: curSid,
+        activeProjectId: 'default', promptBody: '保存审美档案', mentions: resolveMentions('保存审美档案', []), updateMessage: () => {},
+      }).agentTools(null).tools;
+      const entry = cap.find(t => t.tool.name === 'save_visual_profile');
+      const args = { mode: 'merge', summary: '汇总五星标杆', profile: '- 画风质感\\n偏爱细腻半厚涂与克制轮廓光。' };
+      window.profileSavePromise = approveAgentAction('ask', {
+        label: entry.tool.label, scope: entry.scope, session: '测试会话', requiresApproval: entry.requiresApproval,
+        parameters: entry.approvalParameters(args),
+      }).then(async (ok) => {
+        if (ok) await entry.tool.execute('save', args);
+        return ok;
+      });
+    }""")
+    approval_dialog = page.get_by_role('dialog', name='更新个人审美档案')
+    approval_dialog.wait_for()
+    pre_text = approval_dialog.locator('pre').inner_text()
+    assert '更新方式：增量更新档案' in pre_text and '偏爱细腻半厚涂' in pre_text and '\\n' not in pre_text, pre_text
+    approval_dialog.get_by_role('button', name='仅允许这次', exact=True).click()
+    assert page.evaluate("window.profileSavePromise") is True
+    assert page.evaluate("store.getState().visualProfile.includes('偏爱细腻半厚涂')")
+    print("PASS #11c save_visual_profile approval renders readable text and updates profile")
+
+    # Test #11d: VisualProfile "学习全部 5★ 图（8 张）" runs 2 sequential batches with merge on batch 2.
+    page.evaluate("""() => {
+      mode = 'vision';
+      window.batchCalls = [];
+      const baseInvoke = __TAURI_INTERNALS__.invoke;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'fetch_llm_completion') {
+          batchCalls.push(args.request.body);
+          const idx = batchCalls.length;
+          const text = idx === 1 ? '第一批五星总结：逆光剪影。' : '全量五星总结：逆光剪影与厚涂质感。';
+          const chunk = {id:'b'+idx,object:'chat.completion.chunk',created:1,model:args.request.body.model,
+            choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'t'+idx,type:'function',
+              function:{name:'visual_taste',arguments:JSON.stringify({profile:text})}}]},finish_reason:'tool_calls'}]};
+          args.channel.onmessage({type:'headers',status:200,content_type:'text/event-stream'});
+          args.channel.onmessage({type:'chunk',bytes:new TextEncoder().encode('data: '+JSON.stringify(chunk)+'\\n\\ndata: [DONE]\\n\\n')});
+          args.channel.onmessage({type:'done'});
+          return;
+        }
+        return baseInvoke(cmd, args);
+      };
+      const base = beforePicking[0];
+      store.setState({
+        visualProfile: undefined,
+        shots: Array.from({ length: 8 }, (_, i) => ({
+          ...base, id: 'five_' + i, sessionId: 's_' + i, title: '五星' + i,
+          rating: 5, status: 'kept', round: 1 + i, likedAs: ['光影'],
+          output: { filename: 'five_' + i + '.png', subfolder: '' },
+        })),
+      });
+      store.getState().openSettingsAt('memory');
+    }""")
+    page.get_by_role('button', name='从评分图分析').click()
+    batch_dialog = page.get_by_role('dialog', name='选择评分图（正反对比）')
+    batch_dialog.get_by_role('button', name='学习全部 5★ 图（8 张）').click()
+    review_area = page.get_by_label('审美档案内容')
+    review_area.wait_for()
+    assert review_area.input_value() == '全量五星总结：逆光剪影与厚涂质感。'
+    assert page.evaluate("""() => batchCalls.length === 2
+      && JSON.stringify(batchCalls[0]).includes('第 1/2 批')
+      && JSON.stringify(batchCalls[1]).includes('第 2/2 批')
+      && JSON.stringify(batchCalls[1]).includes('第一批五星总结：逆光剪影。')""")
+    page.get_by_role('button', name='保存档案').click()
+    assert page.evaluate("store.getState().visualProfile === '全量五星总结：逆光剪影与厚涂质感。'")
+    print("PASS #11d full 5-star multi-batch UI merges batch 1 into batch 2 and saves profile")
+
 
 if __name__ == "__main__":
     with sync_playwright() as pw:

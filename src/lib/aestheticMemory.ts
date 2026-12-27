@@ -94,35 +94,65 @@ export function visualProfileCandidates(shots: ShotItem[]): ShotItem[] {
   });
 }
 
+export function fiveStarVisualCandidates(shots: ShotItem[]): ShotItem[] {
+  return visualProfileCandidates(shots)
+    .filter((shot) => shot.rating === 5)
+    .sort((a, b) => b.round - a.round);
+}
+
+function pickDiverseShots(pool: ShotItem[], maxCount: number): ShotItem[] {
+  const chosen: ShotItem[] = [];
+  const seenSessions = new Set<string>();
+  const seenAspects = new Set<string>();
+  for (const pass of [0, 1]) {
+    for (const shot of pool) {
+      if (chosen.length >= maxCount || chosen.includes(shot)) continue;
+      const aspect = aspectLabel(shot.width, shot.height);
+      if (pass === 0 && seenSessions.has(shot.sessionId) && seenAspects.has(aspect)) continue;
+      chosen.push(shot);
+      seenSessions.add(shot.sessionId);
+      seenAspects.add(aspect);
+    }
+  }
+  return chosen;
+}
+
+export function planFiveStarLearningBatches(shots: ShotItem[], batchSize = 6): ShotItem[][] {
+  const size = Math.max(1, Math.floor(batchSize));
+  const fiveStars = fiveStarVisualCandidates(shots);
+  if (!fiveStars.length) return [];
+  const negatives = visualProfileCandidates(shots)
+    .filter((shot) => (shot.rating ?? 0) <= 2)
+    .sort((a, b) => (a.rating ?? 5) - (b.rating ?? 5) || b.round - a.round);
+  const contrastNegs = pickDiverseShots(negatives, Math.min(2, negatives.length));
+  const batches: ShotItem[][] = [];
+  for (let i = 0; i < fiveStars.length; i += size) {
+    batches.push(fiveStars.slice(i, i + size));
+  }
+  if (contrastNegs.length) {
+    batches[0] = [...batches[0], ...contrastNegs];
+  }
+  return batches;
+}
+
 export function selectVisualProfileSamples(shots: ShotItem[], limit = 8): ShotItem[] {
   const candidates = visualProfileCandidates(shots);
-  const positives = candidates
-    .filter((shot) => (shot.rating ?? 0) >= 4)
-    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || b.round - a.round);
+  const fiveStars = candidates
+    .filter((shot) => shot.rating === 5)
+    .sort((a, b) => b.round - a.round);
+  const fourStars = candidates
+    .filter((shot) => shot.rating === 4)
+    .sort((a, b) => b.round - a.round);
   const negatives = candidates
     .filter((shot) => (shot.rating ?? 0) <= 2)
     .sort((a, b) => (a.rating ?? 5) - (b.rating ?? 5) || b.round - a.round);
 
-  const pickDiverse = (pool: ShotItem[], maxCount: number) => {
-    const chosen: ShotItem[] = [];
-    const seenSessions = new Set<string>();
-    const seenAspects = new Set<string>();
-    for (const pass of [0, 1]) {
-      for (const shot of pool) {
-        if (chosen.length >= maxCount || chosen.includes(shot)) continue;
-        const aspect = aspectLabel(shot.width, shot.height);
-        if (pass === 0 && seenSessions.has(shot.sessionId) && seenAspects.has(aspect)) continue;
-        chosen.push(shot);
-        seenSessions.add(shot.sessionId);
-        seenAspects.add(aspect);
-      }
-    }
-    return chosen;
-  };
-
   const maxNeg = Math.min(2, negatives.length, Math.max(0, limit - 1));
-  const pickedPos = pickDiverse(positives, limit - maxNeg);
-  const pickedNeg = pickDiverse(negatives, limit - pickedPos.length);
+  const posQuota = limit - maxNeg;
+  const pickedFive = pickDiverseShots(fiveStars, posQuota);
+  const pickedFour = pickedFive.length < posQuota ? pickDiverseShots(fourStars, posQuota - pickedFive.length) : [];
+  const pickedPos = [...pickedFive, ...pickedFour];
+  const pickedNeg = pickDiverseShots(negatives, limit - pickedPos.length);
   return [...pickedPos, ...pickedNeg].slice(0, limit);
 }
 
@@ -202,7 +232,8 @@ export function aestheticAdvice(shots: ShotItem[], tasteMemories: TasteMemoryEnt
       for (const [term, pattern] of Object.entries(vocabulary[axis])) {
         if (!pattern.test(prompt)) continue;
         const item = features.get(term) ?? { axis, score: 0, likes: 0, dislikes: 0 };
-        item.score += (rating - 3) * (axes?.length ? 2 : 1);
+        const ratingWeight = rating === 5 ? 3 : rating === 4 ? 1 : rating - 3;
+        item.score += ratingWeight * (axes?.length ? 2 : 1);
         if (positive) item.likes++;
         else item.dislikes++;
         features.set(term, item);
@@ -241,12 +272,14 @@ export function aestheticAdvice(shots: ShotItem[], tasteMemories: TasteMemoryEnt
 
 export interface AestheticTasteSignals {
   promptTrends: string[];
-  topStyleLoras: Array<{ name: string; count: number; avgRating: number }>;
+  topStyleLoras: Array<{ name: string; count: number; fiveStarCount: number; avgRating: number }>;
   avoidStyleLoras: Array<{ name: string; count: number; avgRating: number }>;
   preferredAspect?: { label: '横屏' | '竖屏' | '方图'; count: number; ratio: number };
   ratedCount: number;
   liveRatedCount: number;
   archivedCount: number;
+  fiveStarCount: number;
+  fiveStarLiveCount: number;
 }
 
 export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMemoryEntry[] = []): AestheticTasteSignals {
@@ -254,9 +287,13 @@ export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMem
   const archivedCount = tasteMemories.filter((entry) => !liveIds.has(entry.id)).length;
   const combined = combinedTasteShots(shots, tasteMemories);
   const promptTrends = aestheticAdvice(shots, tasteMemories);
-  const loraStats = new Map<string, { name: string; count: number; ratingSum: number; lowCount: number; lowSum: number; highCount: number }>();
+  const loraStats = new Map<string, { name: string; count: number; fiveStarCount: number; ratingSum: number; lowCount: number; lowSum: number; highCount: number }>();
   const aspectCounts = new Map<'横屏' | '竖屏' | '方图', number>();
+  const fiveStarAspectCounts = new Map<'横屏' | '竖屏' | '方图', number>();
   let positiveTotal = 0;
+  let fiveStarCount = 0;
+  let fiveStarLiveCount = 0;
+  let fiveStarAspectTotal = 0;
   let ratedCount = 0;
   let liveRatedCount = 0;
 
@@ -266,6 +303,14 @@ export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMem
     if (shot.sessionId !== '__taste_memory__') liveRatedCount += 1;
     const isNegative = shot.rating <= 2 && Boolean(shot.issues?.some((issue) => issue !== '局部瑕疵' && issue !== '构图'));
     const isPositive = shot.rating >= 4 && shot.status !== 'dropped';
+    const isFiveStar = shot.rating === 5 && shot.status !== 'dropped';
+    if (isFiveStar) {
+      fiveStarCount += 1;
+      if (shot.sessionId !== '__taste_memory__') fiveStarLiveCount += 1;
+      fiveStarAspectTotal += 1;
+      const aspect = aspectLabel(shot.width, shot.height);
+      fiveStarAspectCounts.set(aspect, (fiveStarAspectCounts.get(aspect) ?? 0) + 1);
+    }
     if (isPositive) {
       positiveTotal += 1;
       const aspect = aspectLabel(shot.width, shot.height);
@@ -275,11 +320,12 @@ export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMem
     for (const lora of shot.recipe?.loras ?? []) {
       if (!lora.enabled || lora.weight === 0 || lora.category === 'character') continue;
       const name = shortLoraName(lora.filename);
-      const prev = loraStats.get(name) ?? { name, count: 0, ratingSum: 0, lowCount: 0, lowSum: 0, highCount: 0 };
+      const prev = loraStats.get(name) ?? { name, count: 0, fiveStarCount: 0, ratingSum: 0, lowCount: 0, lowSum: 0, highCount: 0 };
       if (isPositive) {
         prev.count += 1;
         prev.ratingSum += shot.rating;
         prev.highCount += 1;
+        if (isFiveStar) prev.fiveStarCount += 1;
       } else {
         prev.lowCount += 1;
         prev.lowSum += shot.rating;
@@ -293,9 +339,10 @@ export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMem
     .map((entry) => ({
       name: entry.name,
       count: entry.count,
+      fiveStarCount: entry.fiveStarCount,
       avgRating: Math.round((entry.ratingSum / entry.count) * 10) / 10,
     }))
-    .sort((a, b) => b.count - a.count || b.avgRating - a.avgRating)
+    .sort((a, b) => b.fiveStarCount - a.fiveStarCount || b.avgRating - a.avgRating || b.count - a.count)
     .slice(0, 5);
 
   const avoidStyleLoras = [...loraStats.values()]
@@ -309,18 +356,31 @@ export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMem
     .slice(0, 5);
 
   let preferredAspect: AestheticTasteSignals['preferredAspect'];
-  if (positiveTotal >= 3) {
-    const top = [...aspectCounts.entries()].sort((a, b) => b[1] - a[1])[0];
-    if (top && top[1] / positiveTotal >= 0.6) {
+  const aspectSource = fiveStarAspectTotal >= 3
+    ? { counts: fiveStarAspectCounts, total: fiveStarAspectTotal }
+    : { counts: aspectCounts, total: positiveTotal };
+  if (aspectSource.total >= 3) {
+    const top = [...aspectSource.counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] / aspectSource.total >= 0.6) {
       preferredAspect = {
         label: top[0],
         count: top[1],
-        ratio: Math.round((top[1] / positiveTotal) * 100),
+        ratio: Math.round((top[1] / aspectSource.total) * 100),
       };
     }
   }
 
-  return { promptTrends, topStyleLoras, avoidStyleLoras, preferredAspect, ratedCount, liveRatedCount, archivedCount };
+  return {
+    promptTrends,
+    topStyleLoras,
+    avoidStyleLoras,
+    preferredAspect,
+    ratedCount,
+    liveRatedCount,
+    archivedCount,
+    fiveStarCount,
+    fiveStarLiveCount,
+  };
 }
 
 export function aestheticInstructions(
@@ -333,7 +393,7 @@ export function aestheticInstructions(
   if (!advice.length && !signals.avoidStyleLoras.length && !visualProfile) return [];
   return [[
     '[个人审美建议]',
-    '本轮要求、项目设定和手动偏好优先。仅参考符合当前场景的审美特征，单张信号仅供尝试。',
+    '本轮要求、项目设定和手动偏好优先。优先以 5 星作品的画风、构图、光影与质感作为质量标杆，仅参考符合当前场景的特征，单张信号仅供尝试。',
     visualProfile && '用户确认的视觉审美档案（优先于提示词统计）\n' + visualProfile,
     advice.length > 0 && '高区分度评分特征统计\n' + advice.join('\n'),
     signals.avoidStyleLoras.length > 0 &&

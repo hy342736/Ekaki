@@ -130,13 +130,18 @@ def verify(page):
       await store.getState().sendChatPrompt('再看看图');
     }""")
     assert page.evaluate("reads===1 && store.getState().messages.at(-1).isError")
-    for key in ("outputs","history"):
-        page.evaluate("""async (key) => {
-          window.viewId=null;window.noPlan=true;store.setState({excludedContext:[key]});
+    for excluded in (["outputs"], ["history", "preferences"]):
+        page.evaluate("""async (excluded) => {
+          window.viewId=null;window.noPlan=true;store.setState({excludedContext:excluded});
           await store.getState().sendChatPrompt('这张图是什么？');
-        }""",key)
+        }""", excluded)
         assert page.evaluate("!calls.at(-1).tools.some(t=>t.function.name==='view_session_image') && reads===1")
-    page.evaluate("store.setState({shots:[],messages:[]})")
+    page.evaluate("""async () => {
+      window.viewId='current';window.turnStep=0;window.noPlan=false;store.setState({excludedContext:['history']});
+      await store.getState().sendChatPrompt('再看看当前图');
+    }""")
+    assert page.evaluate("reads===1 && store.getState().messages.at(-1).isError")
+    page.evaluate("window.viewId=null;window.noPlan=true;store.setState({shots:[],messages:[]})")
     print("PASS generated image pixels, no transcript image, cross-session rejection and context switches")
 
     page.evaluate(r"""() => {

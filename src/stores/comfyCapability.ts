@@ -15,7 +15,7 @@ import { canInpaintShot } from '@/stores/gallery';
 import { isCustomWorkflow, listCustomWorkflows, prepareCustomWorkflow, type WorkflowChanges } from '@/lib/customWorkflows';
 import { samplingLimits, type GenerationOverrides } from '@/lib/generationOverrides';
 import { listLocalModels, selectLocalModel } from '@/lib/localModels';
-import { aestheticDirection } from '@/lib/aestheticMemory';
+import { aestheticDirection, visualProfileCandidates } from '@/lib/aestheticMemory';
 import { sessionImagePage } from '@/lib/sessionImagePage';
 import { activeStack, loraFeedback, preferredStyleMixes, ratedLoraMixes, retainedLoraRuns } from '@/lib/loraEvidence';
 import { loraTriggers, syncLoraTriggers } from '@/lib/loraTriggers';
@@ -1088,14 +1088,34 @@ export function createComfyCapability({
           return { content: [{ type: 'text', text: summary }], details: undefined };
         },
       };
-      const imagePage = Type.Object({ offset: Type.Optional(Type.Integer({ minimum: 0 })) }, { additionalProperties: false });
+      const imagePage = Type.Object({
+        scope: Type.Optional(Type.Union([
+          Type.Literal('session'),
+          Type.Literal('five_star'),
+          Type.Literal('gallery'),
+        ])),
+        minRating: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 })),
+        maxRating: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 })),
+        offset: Type.Optional(Type.Integer({ minimum: 0 })),
+      }, { additionalProperties: false });
       const listImages: AgentTool<typeof imagePage> = {
         name: 'list_session_images',
-        label: '查找会话成图',
-        description: '每页至多 12 张会话成图，附件和选中图优先。需要更多时将末项 nextOffset 传入 offset。',
+        label: '查找成图与 5 星作品',
+        description: '默认查本会话（每页至多 12 张，附件和选中图优先）；传 scope="five_star" 跨会话查全部 5 星标杆，传 scope="gallery" 可按 minRating/maxRating 查高低分对照。',
         parameters: imagePage,
-        execute: async (_id, { offset }) => ({
-          content: [{ type: 'text', text: JSON.stringify(sessionImagePage(get().shots, state, sessionId, offset)) }],
+        execute: async (_id, { scope, minRating, maxRating, offset }) => ({
+          content: [{
+            type: 'text',
+            text: JSON.stringify(sessionImagePage(get().shots, state, sessionId, offset, {
+              scope,
+              minRating,
+              maxRating,
+              sessions: get().sessions,
+              tasteMemories: get().tasteMemories,
+              allowSession: useHistory,
+              allowGallery: useGalleryTaste,
+            })),
+          }],
           details: undefined,
         }),
       };
@@ -1117,18 +1137,95 @@ export function createComfyCapability({
           return { content: [{ type: 'text', text: '已发起重绘工具检查。缺少工具时请用户决定是否安装，通过检查后再涂抹、补全并确认。尚未生成图片。' }], details: undefined };
         },
       };
+      const findReadableShot = (artifactId: string) => {
+        const shot = get().shots.find((item) => item.id === artifactId);
+        if (!shot) return undefined;
+        if (shot.sessionId === sessionId) {
+          if (!useHistory) throw new Error('本轮已停用会话历史，无法读取当前会话成图。');
+        } else {
+          if (!useGalleryTaste) {
+            throw new Error('本轮已停用个人偏好上下文，无法跨会话查阅其他会话成图。');
+          }
+          if (shot.rating === undefined) {
+            throw new Error('跨会话仅允许查阅已评分作品（如 5 星标杆或高低分对照图），无法读取其他会话的未评分成图。');
+          }
+        }
+        if (!shot.output || !shot.recipe) throw new Error('这张图没有可用的 ComfyUI 成图和配方。');
+        return { shot, recipe: shot.recipe, crossSession: shot.sessionId !== sessionId };
+      };
+      let viewedImagesCount = 0;
+      const MAX_TURN_VIEW_IMAGES = 8;
       const viewImage: AgentTool<typeof artifactParameters> = {
         name: 'view_session_image',
         label: '查看成图画面',
-        description: '读取本会话已完成的 ComfyUI 成图并返回画面。评价、验证或比较成图时使用。图片引用来自 list_session_images。',
+        description: '读取本会话或跨会话评分图库中的成图画面（单轮最多 8 张），用于评价、对比高低分作品与学习 5 星审美。引用来自 list_session_images。',
         parameters: artifactParameters,
         execute: async (_id, { artifactId }, signal) => {
-          const { shot } = savedImage(artifactId);
-          const encoded = await encodeShotReference(shot);
+          if (viewedImagesCount >= MAX_TURN_VIEW_IMAGES) {
+            return {
+              content: [{
+                type: 'text',
+                text: `本轮已读取 ${MAX_TURN_VIEW_IMAGES} 张成图，已达单轮看图上限。请先基于已看画面总结；如需学透全部 5 星作品，可建议用户前往「设置 → 记忆与偏好 → 视觉审美档案」使用「学习全部 5★ 图」分批训练。`,
+              }],
+              details: undefined,
+            };
+          }
+          const found = findReadableShot(artifactId);
+          if (!found) {
+            const archived = useGalleryTaste ? get().tasteMemories.find((entry) => entry.id === artifactId) : undefined;
+            if (archived) {
+              return {
+                content: [{
+                  type: 'text',
+                  text: `这张作品（${artifactId}）的原图已删除，仅保留评分与配方记忆；请改用 inspect_image_recipe 查看其参数与 LoRA 权重。`,
+                }],
+                details: undefined,
+              };
+            }
+            throw new Error('未找到对应的成图记录。');
+          }
+          const { shot, crossSession } = found;
+          if (crossSession && (!shot.output || shot.output.source || !shot.comfyEndpoint || !isLoopbackEndpoint(shot.comfyEndpoint))) {
+            return {
+              content: [{
+                type: 'text',
+                text: '原图暂不可读（来源端点可能未连接或文件已移走），可改用 inspect_image_recipe 查看其配方与 LoRA 权重。',
+              }],
+              details: undefined,
+            };
+          }
+          let encoded: Awaited<ReturnType<typeof encodeShotReference>>;
+          try {
+            encoded = await encodeShotReference(shot);
+          } catch (error) {
+            if (crossSession) {
+              return {
+                content: [{
+                  type: 'text',
+                  text: '原图暂不可读（来源端点可能未连接或文件已移走），可改用 inspect_image_recipe 查看其配方与 LoRA 权重。',
+                }],
+                details: undefined,
+              };
+            }
+            throw error;
+          }
           signal?.throwIfAborted();
+          viewedImagesCount += 1;
+          const sessionTitle = crossSession
+            ? (get().sessions.find((item) => item.id === shot.sessionId)?.title ?? '其他会话')
+            : '';
+          const feedback = [
+            shot.rating ? `${shot.rating} 星` : '',
+            shot.width > 0 && shot.height > 0 ? `${shot.width}×${shot.height}` : '',
+            shot.likedAs?.length ? `喜欢：${shot.likedAs.join('、')}` : '',
+            shot.issues?.length ? `不满意：${shot.issues.join('、')}` : '',
+          ].filter(Boolean).join(' · ');
           return {
             content: [
-              { type: 'text', text: `本会话成图《${shot.title}》 · ${shot.id}（画面仅本轮可见）` },
+              {
+                type: 'text',
+                text: `${crossSession ? `跨会话图库（${sessionTitle}）` : '本会话成图'}《${shot.title}》 · ${shot.id}${feedback ? ` · ${feedback}` : ''}（画面仅本轮可见）`,
+              },
               { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType },
             ],
             details: undefined,
@@ -1138,12 +1235,63 @@ export function createComfyCapability({
       const inspectImage: AgentTool<typeof artifactParameters> = {
         name: 'inspect_image_recipe',
         label: '读取成图配方',
-        description: '按图片引用查找实际配方，读取正向、反向提示词及采样参数。',
+        description: '按图片引用查找本会话、跨会话评分图库或已删图记忆中的实际配方、正向/反向提示词及 LoRA 权重。',
         parameters: artifactParameters,
         execute: async (_id, { artifactId }) => {
-          const { recipe } = savedImage(artifactId);
-          const { workflowJson: _graph, ...params } = recipe;
-          return { content: [{ type: 'text', text: JSON.stringify(params) }], details: undefined };
+          const found = findReadableShot(artifactId);
+          if (found) {
+            const { workflowJson: _graph, ...params } = found.recipe;
+            return { content: [{ type: 'text', text: JSON.stringify(params) }], details: undefined };
+          }
+          const archived = useGalleryTaste ? get().tasteMemories.find((entry) => entry.id === artifactId) : undefined;
+          if (archived) {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  archived: true,
+                  rating: archived.rating,
+                  status: archived.status,
+                  likedAs: archived.likedAs,
+                  issues: archived.issues,
+                  width: archived.width,
+                  height: archived.height,
+                  checkpoint: archived.checkpoint,
+                  modelKind: archived.modelKind,
+                  style: archived.stylePrompt,
+                  positive: archived.positiveSnippet,
+                  loras: archived.loras,
+                  secondPass: archived.secondPass,
+                }),
+              }],
+              details: undefined,
+            };
+          }
+          throw new Error('这张图没有可用的 ComfyUI 成图和配方。');
+        },
+      };
+      const visualProfileParameters = Type.Object({
+        profile: Type.String({ minLength: 10, maxLength: 1200, pattern: '\\S', description: '待保存的个人审美档案正文（<=1200字）' }),
+        mode: Type.Optional(Type.Union([Type.Literal('merge'), Type.Literal('replace')], { description: 'merge 增量更新或 replace 覆盖，默认 merge' })),
+        summary: Type.Optional(Type.String({ maxLength: 160, description: '简短修改摘要' })),
+      }, { additionalProperties: false });
+      const saveVisualProfile: AgentTool<typeof visualProfileParameters> = {
+        name: 'save_visual_profile',
+        label: '更新个人审美档案',
+        description: '将总结好的 5 星审美标准与避坑规律写入永久视觉审美档案（需用户确认）。',
+        parameters: visualProfileParameters,
+        execute: async (_id, { profile }) => {
+          const trimmed = profile.trim();
+          set({
+            visualProfile: trimmed,
+            visualProfileUpdatedAt: new Date().toISOString(),
+            visualProfileRatedCount: visualProfileCandidates(get().shots).length,
+          });
+          get().showToast('已更新个人视觉审美档案', 'keep');
+          return {
+            content: [{ type: 'text', text: '已保存个人视觉审美档案，后续对话与自动创作将按此 5 星质量标杆参考。' }],
+            details: undefined,
+          };
         },
       };
       let revisionEdits: Pick<GenerationOverrides, 'steps' | 'cfg'> = {};
@@ -1192,8 +1340,13 @@ export function createComfyCapability({
       const endpoint = `ComfyUI（${state.comfyEndpoint}）`;
       const submitScope = `向 ${endpoint} 提交推理，并保存成图。`;
       const useHistory = !state.excludedContext.includes('history');
-      const allowViewImages = useHistory && !state.excludedContext.includes('outputs');
+      const useGalleryTaste = !state.excludedContext.includes('preferences');
+      const allowViewImages = (useHistory || useGalleryTaste) && !state.excludedContext.includes('outputs');
       const hasSessionShots = state.shots.some((shot) => shot.sessionId === sessionId && shot.output && shot.recipe);
+      const hasGalleryShots = state.shots.some((shot) =>
+        shot.status !== 'generating' && shot.rating !== undefined && shot.output && !shot.output.source && shot.recipe &&
+        shot.comfyEndpoint && isLoopbackEndpoint(shot.comfyEndpoint));
+      const hasReadableShots = (useHistory && hasSessionShots) || (useGalleryTaste && hasGalleryShots);
       const canInspectTopology = local && !state.excludedContext.includes('workflow');
       const noGeneration = asksNotToGenerate(promptBody);
       const blockGenerationReason = wantsProposal
@@ -1215,7 +1368,19 @@ export function createComfyCapability({
           ? '本轮要求仅使用本地资源，不要联网搜索或下载远程 LoRA。'
           : undefined;
       const tools: AgentCapability['tools'] = [
-        ...(useHistory ? [listImages, inspectImage] : []).map((tool) => ({ tool, requiresApproval: false, scope: '读取本会话保存的成图与配方。' })),
+        ...(useHistory || useGalleryTaste ? [listImages, inspectImage] : []).map((tool) => ({ tool, requiresApproval: false, scope: '读取本会话或跨会话评分图库的成图与配方。' })),
+        ...(useGalleryTaste ? [{
+          tool: saveVisualProfile,
+          requiresApproval: true,
+          approvalParameters: (args: unknown) => {
+            const { profile, mode, summary } = args as Static<typeof visualProfileParameters>;
+            const lines = [`更新方式：${mode === 'replace' ? '覆盖原有档案' : '增量更新档案'}`];
+            if (summary?.trim()) lines.push(`修改摘要：${summary.trim()}`);
+            lines.push('', profile.trim());
+            return lines.join('\n');
+          },
+          scope: '将总结的 5 星审美标准与避坑规律写入永久视觉审美档案。',
+        }] : []),
         ...(state.excludedContext.includes('workflow') ? [customList] : [customList, inspectCustom]).map((tool) => ({ tool, requiresApproval: false, scope: '读取本机已保存的工作流和已开放的字段。' })),
         ...(canInspectTopology ? [{ tool: explainTopology, requiresApproval: false, scope: '直接解析当前工作流结构与参数槽位。' }] : []),
         { tool: proposeVariants, requiresApproval: false, previewOnly: true, scope: '在对话流展示可一键试跑与对比的多版配方卡片。' },
@@ -1263,8 +1428,8 @@ export function createComfyCapability({
       if (allowViewImages) tools.push({
         tool: viewImage,
         requiresApproval: false,
-        disabledReason: hasSessionShots ? undefined : '当前会话暂无已完成的成图可供查看。',
-        scope: '读取当前会话中指定成图的缩略图，发送给本轮对话模型查看。',
+        disabledReason: hasReadableShots ? undefined : '当前暂无已完成的成图可供查看。',
+        scope: '读取本会话或跨会话评分图库中指定成图的缩略图，发送给本轮对话模型查看。',
       });
       if (useHistory) tools.push({
         tool: revise, requiresApproval: true, disabledReason: blockGenerationReason, scope: submitScope,
@@ -1335,7 +1500,7 @@ export function createComfyCapability({
           compiler && !wantsProposal
             ? '已配置提示词编译模型，给 generate_image 填完整画面描述。'
             : designing && defaultCompilerRules,
-          allowViewImages && !hasSessionShots && '当前会话暂无已完成的成图，暂勿调用 view_session_image。',
+          allowViewImages && !hasReadableShots && '当前暂无已完成的成图，暂勿调用 view_session_image。',
           local && useHistory && !canOpenInpaint && '本轮不要调用 open_local_inpaint。',
           useHistory && !canAdjustWeights && '本轮不要调用 adjust_lora_weights。',
           `当前出图档位：${state.composition ? compositionLabel(state.composition) : (generationOverrides?.pipelineMode ?? state.pipelineMode) === 'two_stage_hires' ? '双采直出' : '单采直出'}。严格沿用输入舱设置，忽略历史方案中的尺寸和采样档位。固定工作流以实际分支为准。`,
@@ -1359,6 +1524,7 @@ export function createComfyCapability({
         ].filter(Boolean).join('\n'),
         instructions: [
           allowViewImages && '评价或对比成图时，先 list_session_images 再 view_session_image（优先 selected，其次最新）；已附图无需重读，配方不能代替画面。区分观察与推测，缺图说明，只提问不生图。',
+          useGalleryTaste && '跨会话查阅 5 星标杆或做高低分对照时，调用 list_session_images(scope="five_star" 或 scope="gallery", maxRating=3)，按需用 view_session_image（单轮最多 8 张）与 inspect_image_recipe；需沉淀长期标准时调用 save_visual_profile（经用户确认保存）。',
           local && useHistory
             ? '局部修复已有成图（修手/脸/眼等）时，先 list_session_images 再 open_local_inpaint（优先 attached，其次 selected），勿改用整图生成；不可用时提示按 E 涂抹。'
             : '需要局部重绘时，可在本机成图上按 E 涂抹。',

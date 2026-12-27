@@ -386,4 +386,28 @@ with sync_playwright() as pw:
     expect(region.get_by_text('已删图长期记忆 0 条')).to_be_visible()
     print('PASS #10 deleted rated shots persist in tasteMemories, feed aesthetics/LoRA evidence, and can be cleared')
 
+    # Regression check for #11: gallery "5 星" filter shows only non-dropped 5-star shots.
+    page.evaluate("""() => {
+      const sid = store.getState().activeSessionId;
+      const base = {
+        sessionId: sid, modelShort: 'krea2', width: 1024, height: 1024, durationSec: 1,
+        imageUrl: '/atelier-cover.webp', comfyEndpoint: 'http://127.0.0.1:8188',
+        recipe: { positive: 'test', negative: '', steps: 8, cfg: 1, width: 1024, height: 1024, loras: [], checkpoint: 'krea2.safetensors', supportsNegative: false },
+      };
+      store.setState({
+        navSection: 'workspace', sessionTab: 'gallery', outputView: 'grid', outputFilter: 'all',
+        shots: [
+          { ...base, id: 'five_ok', title: '五星佳作', round: 1, status: 'neutral', rating: 5, output: { filename: 'f1.png', subfolder: '' } },
+          { ...base, id: 'five_drop', title: '五星已弃用', round: 2, status: 'dropped', rating: 5, output: { filename: 'f2.png', subfolder: '' } },
+          { ...base, id: 'four_keep', title: '四星保留', round: 3, status: 'kept', rating: 4, output: { filename: 'f3.png', subfolder: '' } },
+        ],
+      });
+    }""")
+    five_btn = page.get_by_role('button', name='5 星 1', exact=True)
+    expect(five_btn).to_be_visible()
+    five_btn.click()
+    expect(page.locator('[data-gallery-shot]')).to_have_count(1)
+    expect(page.locator('[data-gallery-shot="five_ok"]')).to_be_visible()
+    print('PASS #11 gallery 5-star filter isolates non-dropped 5-star shots')
+
     browser.close()

@@ -233,7 +233,7 @@ export function MemorySettingsSection() {
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="font-medium text-ink">个人审美建议</h4>
             <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-              当前图库评分 {tasteSignals.liveRatedCount} 条 · 已删图长期记忆 {tasteSignals.archivedCount} 条
+              {tasteSignals.fiveStarCount > 0 ? `5 星标杆 ${tasteSignals.fiveStarCount} 张 · ` : ''}当前图库评分 {tasteSignals.liveRatedCount} 条 · 已删图长期记忆 {tasteSignals.archivedCount} 条
             </span>
             {tasteMemories.length > 0 && (
               <Button

@@ -278,15 +278,17 @@ export function ComfyOutputStage() {
 
   const searchedShots = scopedShots.filter(matchesSearch);
   const droppedInScope = scopedShots.filter((shot) => shot.status === 'dropped');
+  const fiveStar = searchedShots.filter((shot) => shot.rating === 5 && shot.status !== 'dropped');
   const kept = searchedShots.filter((shot) => shot.status === 'kept');
   const generating = searchedShots.filter((shot) => shot.status === 'generating');
-  const visible = filter === 'kept' ? kept : filter === 'generating' ? generating : searchedShots;
+  const visible = filter === 'five_star' ? fiveStar : filter === 'kept' ? kept : filter === 'generating' ? generating : searchedShots;
   const hero = visible.find((shot) => shot.id === heroShotId) ?? visible[0];
   const multiple = visible.length > 1;
   const effectiveView = task || scope === 'all' || selectMode ? 'grid' : outputView;
 
   const filters: { id: OutputFilter; label: string; count: number }[] = [
     { id: 'all', label: '全部', count: searchedShots.length },
+    { id: 'five_star', label: '5 星', count: fiveStar.length },
     { id: 'kept', label: '已保留', count: kept.length },
     { id: 'generating', label: '生成中', count: generating.length },
   ];

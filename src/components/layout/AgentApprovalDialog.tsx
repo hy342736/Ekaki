@@ -35,9 +35,12 @@ function ApprovalForm({ request }: { request: ReturnType<typeof useAgentApproval
   const visibleDraft = { ...generation?.draft, ...draft };
   const { values, errors } = readGenerationDraft(visibleDraft, !!source?.customWorkflow);
   const hasErrors = Object.values(errors).some(Boolean);
-  const parameters = JSON.stringify(generation && request.parameters && typeof request.parameters === 'object'
-    ? Object.fromEntries(Object.entries(request.parameters).filter(([key]) => !['positive', 'negative', 'steps', 'cfg', 'width', 'height', 'batchCount'].includes(key)))
-    : request.parameters, null, 2);
+  const isTextParameters = typeof request.parameters === 'string';
+  const parameters: string = typeof request.parameters === 'string'
+    ? request.parameters
+    : JSON.stringify(generation && request.parameters && typeof request.parameters === 'object'
+      ? Object.fromEntries(Object.entries(request.parameters).filter(([key]) => !['positive', 'negative', 'steps', 'cfg', 'width', 'height', 'batchCount'].includes(key)))
+      : request.parameters, null, 2);
 
   const edits = generation ? {
     ...(draft.positive !== undefined && values.positive ? { positive: values.positive } : {}),
@@ -97,7 +100,7 @@ function ApprovalForm({ request }: { request: ReturnType<typeof useAgentApproval
           </div>
         )}
         {!revision && parameters && parameters !== '{}' && (
-          <pre className="max-h-40 overflow-auto rounded-chip bg-app p-2.5 font-mono text-[12px] whitespace-pre-wrap wrap-anywhere text-ink-secondary">
+          <pre className={`${isTextParameters ? 'max-h-60' : 'max-h-40'} overflow-auto rounded-chip bg-app p-2.5 font-mono text-[12px] whitespace-pre-wrap wrap-anywhere text-ink-secondary`}>
             {parameters}
           </pre>
         )}
