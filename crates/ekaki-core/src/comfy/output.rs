@@ -314,6 +314,100 @@ fn local_shot_file(
     image.local_file(&root)
 }
 
+#[derive(Deserialize)]
+pub struct DeleteShotFileTarget {
+    pub endpoint: Option<String>,
+    pub subfolder: String,
+    pub filename: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DeleteShotFilesResult {
+    pub deleted: usize,
+    pub missing: usize,
+    pub skipped_remote_or_unknown: usize,
+    pub failed: usize,
+}
+
+fn is_deletable_image_filename(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    lower.ends_with(".png")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+}
+
+fn delete_shot_files_sync(
+    settings: &Settings,
+    default_endpoint: Option<&str>,
+    targets: Vec<DeleteShotFileTarget>,
+) -> DeleteShotFilesResult {
+    let mut result = DeleteShotFilesResult::default();
+    for target in targets {
+        if !is_deletable_image_filename(&target.filename) {
+            result.failed += 1;
+            continue;
+        }
+        let Some(image) = ImageRef::new(target.subfolder, target.filename) else {
+            result.failed += 1;
+            continue;
+        };
+        let raw_endpoint = match target.endpoint.as_deref().or(default_endpoint) {
+            Some(ep) if !ep.trim().is_empty() => ep,
+            _ => {
+                result.skipped_remote_or_unknown += 1;
+                continue;
+            }
+        };
+        let Ok(endpoint) = endpoint_url(raw_endpoint) else {
+            result.skipped_remote_or_unknown += 1;
+            continue;
+        };
+        if !is_loopback(&endpoint) {
+            result.skipped_remote_or_unknown += 1;
+            continue;
+        }
+        let Some(root) = selected_root(settings, &endpoint).path else {
+            result.skipped_remote_or_unknown += 1;
+            continue;
+        };
+        match image.local_file(&root) {
+            Ok(file) => match fs::remove_file(&file) {
+                Ok(()) => result.deleted += 1,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => result.missing += 1,
+                Err(_) => result.failed += 1,
+            },
+            Err(OutputProblem::Missing) => result.missing += 1,
+            Err(OutputProblem::Unavailable | OutputProblem::UnknownRoot) => {
+                result.skipped_remote_or_unknown += 1;
+            }
+        }
+    }
+    result
+}
+
+pub async fn delete_shot_files(
+    app: CoreContext,
+    targets: Vec<DeleteShotFileTarget>,
+) -> Result<DeleteShotFilesResult, String> {
+    if targets.is_empty() {
+        return Ok(DeleteShotFilesResult::default());
+    }
+    let default_endpoint = app
+        .comfy_state
+        .lock()
+        .map_err(|_| "无法读取当前 ComfyUI 地址")?
+        .endpoint
+        .clone();
+    tokio::task::spawn_blocking(move || {
+        let settings = Settings::read(&app)?;
+        let fallback = (!default_endpoint.trim().is_empty()).then_some(default_endpoint.as_str());
+        Ok(delete_shot_files_sync(&settings, fallback, targets))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 pub(crate) async fn read_shot_png(
     app: &CoreContext,
     endpoint: Option<String>,
@@ -821,5 +915,87 @@ mod tests {
             .unwrap()
             .manual = None;
         assert_eq!(selected_root(&settings, &first).path, Some("first".into()));
+    }
+
+    #[test]
+    fn delete_shot_files_removes_only_safe_local_images() {
+        let root = std::env::temp_dir().join(format!("ekaki-delete-{}", uuid::Uuid::new_v4()));
+        let out_dir = root.join("output").join("ekaki");
+        fs::create_dir_all(&out_dir).unwrap();
+        let outside_secret = root.join("secret.png");
+        fs::write(&outside_secret, b"keep-me").unwrap();
+        let png_path = out_dir.join("a.png");
+        let webp_path = out_dir.join("b.webp");
+        let json_path = out_dir.join("workflow.json");
+        fs::write(&png_path, b"png").unwrap();
+        fs::write(&webp_path, b"webp").unwrap();
+        fs::write(&json_path, b"{}").unwrap();
+
+        let local_ep = endpoint_url("http://127.0.0.1:8188").unwrap();
+        let mut settings = Settings::default();
+        settings.comfy_output_roots.insert(
+            endpoint_key(&local_ep).to_owned(),
+            RootBinding {
+                detected: None,
+                manual: Some(root.join("output")),
+            },
+        );
+
+        let result = delete_shot_files_sync(
+            &settings,
+            Some("http://127.0.0.1:8188"),
+            vec![
+                DeleteShotFileTarget {
+                    endpoint: Some("http://127.0.0.1:8188".into()),
+                    subfolder: "ekaki".into(),
+                    filename: "a.png".into(),
+                },
+                DeleteShotFileTarget {
+                    endpoint: Some("http://127.0.0.1:8188".into()),
+                    subfolder: "ekaki".into(),
+                    filename: "b.webp".into(),
+                },
+                DeleteShotFileTarget {
+                    endpoint: Some("http://127.0.0.1:8188".into()),
+                    subfolder: "..".into(),
+                    filename: "secret.png".into(),
+                },
+                DeleteShotFileTarget {
+                    endpoint: Some("http://127.0.0.1:8188".into()),
+                    subfolder: "ekaki".into(),
+                    filename: "workflow.json".into(),
+                },
+                DeleteShotFileTarget {
+                    endpoint: Some("http://127.0.0.1:8188".into()),
+                    subfolder: "ekaki".into(),
+                    filename: "missing.png".into(),
+                },
+                DeleteShotFileTarget {
+                    endpoint: Some("http://127.0.0.1:8189".into()),
+                    subfolder: "ekaki".into(),
+                    filename: "remote.png".into(),
+                },
+                DeleteShotFileTarget {
+                    endpoint: Some("https://example.invalid".into()),
+                    subfolder: "ekaki".into(),
+                    filename: "remote2.png".into(),
+                },
+            ],
+        );
+
+        assert_eq!(
+            result,
+            DeleteShotFilesResult {
+                deleted: 2,
+                missing: 1,
+                skipped_remote_or_unknown: 2,
+                failed: 2,
+            }
+        );
+        assert!(!png_path.exists());
+        assert!(!webp_path.exists());
+        assert!(outside_secret.exists());
+        assert!(json_path.exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }

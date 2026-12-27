@@ -4,11 +4,13 @@ import { deleteAvoidRule } from '@/lib/s1Api';
 import { applyRecipeAvoids, loadProjectAvoids } from '@/lib/recipeAvoids';
 import {
   compileModelRecipe,
+  deleteShotFiles,
   interruptComfy,
   isTauriRuntime,
   queueRefinement,
   queueTxt2Img,
   recoverComfyJobs,
+  type DeleteShotFileTarget,
 } from '@/lib/tauri-ipc';
 import {
   formatTimestamp,
@@ -673,9 +675,33 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
     );
   },
 
-  removeShots: (ids) => {
+  removeShots: async (ids, options) => {
     if (!ids.length) return;
-    const removed = new Set(ids);
+    const requested = new Set(ids);
+    const snapshot = get().shots;
+    const removable = snapshot.filter((shot) => requested.has(shot.id) && shot.status !== 'generating');
+    if (!removable.length) return;
+    const removed = new Set(removable.map((shot) => shot.id));
+    const remainingShots = snapshot.filter((shot) => !removed.has(shot.id));
+
+    const fileKey = (shot: ShotItem) =>
+      shot.output && !shot.output.source
+        ? `${normalizeEndpointKey(shot.comfyEndpoint ?? '')}|${shot.output.subfolder}|${shot.output.filename}`
+        : null;
+    const stillReferenced = new Set(remainingShots.map(fileKey).filter((key): key is string => Boolean(key)));
+    const targetsByKey = new Map<string, DeleteShotFileTarget>();
+    if (options?.deleteLocalFiles) {
+      for (const shot of removable) {
+        const key = fileKey(shot);
+        if (!key || !shot.output || stillReferenced.has(key) || targetsByKey.has(key)) continue;
+        targetsByKey.set(key, {
+          endpoint: shot.comfyEndpoint ?? null,
+          subfolder: shot.output.subfolder,
+          filename: shot.output.filename,
+        });
+      }
+    }
+
     set((s) => {
       const remaining = s.shots.filter((shot) => !removed.has(shot.id));
       const nextHero = s.heroShotId && removed.has(s.heroShotId)
@@ -691,9 +717,46 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
             ? { ...message, shotIds: message.shotIds.filter((shotId) => !removed.has(shotId)) }
             : message,
         ),
+        autoCreationRuns: s.autoCreationRuns.map((run) =>
+          run.shotIds.some((shotId) => removed.has(shotId))
+            ? { ...run, shotIds: run.shotIds.filter((shotId) => !removed.has(shotId)) }
+            : run,
+        ),
       };
     });
-    get().showToast(`已从图库移出 ${ids.length} 张成图（本地原文件未删除）`, 'info');
+
+    if (!options?.deleteLocalFiles) {
+      get().showToast(`已从图库移出 ${removed.size} 张成图（本地原文件未删除）`, 'info');
+      return;
+    }
+    if (!isTauriRuntime()) {
+      get().showToast(`已从图库移出 ${removed.size} 张成图（当前环境无法删除本地原图）`, 'info');
+      return;
+    }
+    const targets = [...targetsByKey.values()];
+    if (!targets.length) {
+      get().showToast(`已从图库移出 ${removed.size} 张成图（无需要删除的独立本机原图）`, 'info');
+      return;
+    }
+    try {
+      const result = await deleteShotFiles(targets);
+      const notes: string[] = [];
+      if (result.skipped_remote_or_unknown > 0) {
+        notes.push(`${result.skipped_remote_or_unknown} 张云端或未定位目录的原图仅移出图库记录`);
+      }
+      if (result.missing > 0) notes.push(`${result.missing} 张原图已不存在`);
+      if (result.failed > 0) notes.push(`${result.failed} 张原图删除失败`);
+      if (notes.length === 0) {
+        get().showToast(`已清理 ${removed.size} 张成图，并删除 ${result.deleted} 个本机原图文件`, 'keep');
+      } else {
+        get().showToast(
+          `已清理 ${removed.size} 张成图（删除 ${result.deleted} 个本机原图，${notes.join('，')}）`,
+          result.failed > 0 ? 'warn' : 'info',
+        );
+      }
+    } catch (error) {
+      get().showToast(`已移出 ${removed.size} 张图库记录，但删除本机原图失败：${String(error)}`, 'warn');
+    }
   },
 
   retryShotImage: (shotId) => {

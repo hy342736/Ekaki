@@ -269,4 +269,55 @@ with sync_playwright() as pw:
     }""")
     print('PASS #4 chat message navigator displays, filters, jumps and highlights target user bubble')
 
+    # Regression check for #9: one-click dropped cleanup (default delete local files) & batch removal (default keep local files).
+    page.evaluate("""() => {
+      window.deletedPayloads = [];
+      const origInvoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'delete_shot_files') {
+          window.deletedPayloads.push(args.targets);
+          return { deleted: args.targets.length, missing: 0, skipped_remote_or_unknown: 0, failed: 0 };
+        }
+        return origInvoke(cmd, args);
+      };
+      const s = store.getState();
+      const sid = s.activeSessionId;
+      const base = s.shots[0];
+      store.setState({
+        sessionTab: 'gallery',
+        outputView: 'grid',
+        shots: [
+          { ...base, id: 'keep_1', sessionId: sid, status: 'kept', output: { filename: 'keep_1.png', subfolder: 'ekaki' } },
+          { ...base, id: 'drop_1', sessionId: sid, status: 'dropped', output: { filename: 'drop_1.png', subfolder: 'ekaki' } },
+          { ...base, id: 'drop_2', sessionId: sid, status: 'dropped', output: { filename: 'drop_2.png', subfolder: 'ekaki' } },
+          { ...base, id: 'shared_drop', sessionId: sid, status: 'dropped', output: { filename: 'keep_1.png', subfolder: 'ekaki' } },
+        ],
+      });
+    }""")
+    cleanup_btn = page.get_by_role('button', name='清理已弃用 (3)', exact=True)
+    expect(cleanup_btn).to_be_visible()
+    cleanup_btn.click()
+    cleanup_dialog = page.get_by_role('dialog', name='清理已弃用成图')
+    chk = cleanup_dialog.get_by_role('checkbox')
+    expect(chk).to_be_checked()
+    cleanup_dialog.get_by_role('button', name='确认清理并删原图', exact=True).click()
+    page.wait_for_function("store.getState().shots.length === 1")
+    assert page.evaluate("""() => {
+      const files = (deletedPayloads[0] || []).map(x => x.filename).sort();
+      return store.getState().shots[0].id === 'keep_1'
+        && files.length === 2
+        && files[0] === 'drop_1.png' && files[1] === 'drop_2.png';
+    }"""), page.evaluate("deletedPayloads")
+    expect(page.get_by_role('button', name='清理已弃用', exact=False)).to_have_count(0)
+
+    page.get_by_role('button', name='批量管理', exact=True).click()
+    page.get_by_role('button', name='选中成图', exact=True).click()
+    page.get_by_role('button', name='移出 (1)', exact=True).click()
+    batch_dialog = page.get_by_role('dialog', name='移出选中成图')
+    expect(batch_dialog.get_by_role('checkbox')).not_to_be_checked()
+    batch_dialog.get_by_role('button', name='仅移出图库记录', exact=True).click()
+    page.wait_for_function("store.getState().shots.length === 0")
+    assert page.evaluate("deletedPayloads.length === 1")
+    print('PASS #9 one-click dropped cleanup deletes unreferenced local files and batch remove defaults to keeping files')
+
     browser.close()

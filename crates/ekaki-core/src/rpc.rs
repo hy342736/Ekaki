@@ -105,6 +105,10 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
             args!(endpoint: Option<String>, subfolder: String, filename: String);
             json(comfy::output::reveal_shot_file(ctx, endpoint, subfolder, filename).await?)
         }
+        "delete_shot_files" => {
+            args!(targets: Vec<comfy::output::DeleteShotFileTarget>);
+            json(comfy::output::delete_shot_files(ctx, targets).await?)
+        }
         "scan_local_comfy_paths" => {
             args!();
             let paths = tokio::task::spawn_blocking(comfy::scan_local_comfy_paths)

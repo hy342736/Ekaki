@@ -887,6 +887,25 @@ export function revealShotFile(params: {
   return invoke('reveal_shot_file', params);
 }
 
+export interface DeleteShotFileTarget {
+  endpoint: string | null;
+  subfolder: string;
+  filename: string;
+}
+
+export interface DeleteShotFilesResult {
+  deleted: number;
+  missing: number;
+  skipped_remote_or_unknown: number;
+  failed: number;
+}
+
+export function deleteShotFiles(
+  targets: DeleteShotFileTarget[],
+): Promise<DeleteShotFilesResult> {
+  return invoke('delete_shot_files', { targets });
+}
+
 export function subscribeComfyEvents(
   handlers: ComfyEventHandlers,
 ): () => void {

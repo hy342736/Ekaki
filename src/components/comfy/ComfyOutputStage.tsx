@@ -19,6 +19,15 @@ import {
   X,
 } from 'lucide-react';
 import { ShotImageFrame } from '@/components/comfy/ShotImageFrame';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { canInpaintShot, canRefineShot } from '@/stores/gallery';
 import { useStudioStore } from '@/stores/studioStore';
@@ -250,6 +259,9 @@ export function ComfyOutputStage() {
   const [modelFilter, setModelFilter] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<{ mode: 'dropped' | 'selected'; ids: string[] } | null>(null);
+  const [deleteLocalFiles, setDeleteLocalFiles] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
 
   const taskIds = task && new Set(task.shotIds);
   const scopedShots = taskIds ? allShots.filter((shot) => taskIds.has(shot.id))
@@ -265,6 +277,7 @@ export function ComfyOutputStage() {
   };
 
   const searchedShots = scopedShots.filter(matchesSearch);
+  const droppedInScope = scopedShots.filter((shot) => shot.status === 'dropped');
   const kept = searchedShots.filter((shot) => shot.status === 'kept');
   const generating = searchedShots.filter((shot) => shot.status === 'generating');
   const visible = filter === 'kept' ? kept : filter === 'generating' ? generating : searchedShots;
@@ -282,12 +295,34 @@ export function ComfyOutputStage() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
+  const openDroppedCleanup = () => {
+    if (!droppedInScope.length) return;
+    setDeleteLocalFiles(true);
+    setPendingDelete({ mode: 'dropped', ids: droppedInScope.map((shot) => shot.id) });
+  };
+
   const handleBatchRemove = () => {
     if (!selectedIds.length) return;
-    if (!window.confirm(`从图库移出选中的 ${selectedIds.length} 张成图？（本机 ComfyUI 输出文件夹中的原 PNG 不会被删除）`)) return;
-    removeShots(selectedIds);
-    setSelectedIds([]);
-    setSelectMode(false);
+    setDeleteLocalFiles(false);
+    setPendingDelete({ mode: 'selected', ids: [...selectedIds] });
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete || cleaning) return;
+    setCleaning(true);
+    try {
+      await removeShots(pendingDelete.ids, { deleteLocalFiles });
+      if (pendingDelete.mode === 'selected') {
+        setSelectedIds([]);
+        setSelectMode(false);
+      } else {
+        const removed = new Set(pendingDelete.ids);
+        setSelectedIds((prev) => prev.filter((id) => !removed.has(id)));
+      }
+      setPendingDelete(null);
+    } finally {
+      setCleaning(false);
+    }
   };
 
   return (
@@ -363,6 +398,17 @@ export function ComfyOutputStage() {
                     <option key={model} value={model}>{model}</option>
                   ))}
                 </select>
+              )}
+
+              {!selectMode && droppedInScope.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openDroppedCleanup}
+                  className="inline-flex h-8 items-center gap-1 rounded-control border border-danger/30 bg-danger-soft/75 px-2.5 text-[12px] font-medium text-danger-text shadow-subtle transition-colors hover:bg-danger hover:text-ink-on-dark"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  <span>清理已弃用 ({droppedInScope.length})</span>
+                </button>
               )}
 
               {visible.some((shot) => shot.status !== 'generating') && (
@@ -526,6 +572,47 @@ export function ComfyOutputStage() {
           </div>
         )}
       </div>
+
+      <Dialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open && !cleaning) setPendingDelete(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {pendingDelete?.mode === 'dropped' ? '清理已弃用成图' : '移出选中成图'}
+            </DialogTitle>
+            <DialogDescription>
+              将从图库移出 {pendingDelete?.ids.length ?? 0} 张成图记录（不影响保留图和正在生成的任务）。
+            </DialogDescription>
+          </DialogHeader>
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-border-subtle bg-canvas px-3 py-2.5 text-[12.5px] text-ink">
+            <input
+              type="checkbox"
+              checked={deleteLocalFiles}
+              disabled={cleaning}
+              onChange={(event) => setDeleteLocalFiles(event.target.checked)}
+              className="mt-0.5 size-4 shrink-0 accent-danger"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">同时删除本机 ComfyUI 输出目录中的原图文件（不可恢复）</span>
+              <span className="text-[11.5px] text-ink-muted">
+                仅删除已定位到本机输出目录的图片文件；云主机或未定位目录的原图仅移出图库记录。
+              </span>
+            </span>
+          </label>
+          <DialogFooter>
+            <Button variant="ghost" disabled={cleaning} onClick={() => setPendingDelete(null)}>
+              取消
+            </Button>
+            <Button variant="danger" disabled={cleaning} onClick={() => void confirmDelete()}>
+              {cleaning ? '清理中…' : deleteLocalFiles ? '确认清理并删原图' : '仅移出图库记录'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

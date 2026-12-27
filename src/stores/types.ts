@@ -221,7 +221,7 @@ export interface GallerySlice {
   closeInpaint: () => void;
   submitInpaint: (shotId: string, prompt: string, maskPng: string, denoise?: number, workflow?: string | Omit<RecipeData, 'id'>, options?: import('@/lib/tauri-ipc').InpaintOptions) => Promise<GenerationResult>;
   upscaleShot: (shotId: string, denoise?: number) => Promise<GenerationResult>;
-  removeShots: (ids: string[]) => void;
+  removeShots: (ids: string[], options?: { deleteLocalFiles?: boolean }) => Promise<void>;
   retryShotImage: (shotId: string) => void;
   bumpEndpointShotsReload: (endpoint: string) => void;
 }
