@@ -1,4 +1,5 @@
 import { CardContentFields } from '@/components/views/cards/CardContentFields';
+import { combinedTasteShots } from '@/lib/aestheticMemory';
 import { shotMixRating } from '@/lib/loraEvidence';
 import { cardTerms, draftFromRecipe, switchCardKind, type CardDraft } from '@/lib/cardDraft';
 import { SaveTemplate } from '@/components/comfy/SaveTemplate';
@@ -70,8 +71,9 @@ export function ShotLightboxModal() {
     };
   }, [lightboxShotId]);
 
+  const tasteMemories = useStudioStore((s) => s.tasteMemories);
   const shot = shots.find((s) => s.id === lightboxShotId);
-  const mix = useMemo(() => shot && shotMixRating(shot, shots), [shot, shots]);
+  const mix = useMemo(() => shot && shotMixRating(shot, combinedTasteShots(shots, tasteMemories)), [shot, shots, tasteMemories]);
   const task = useStudioStore((s) => s.navSection === 'auto-tasks'
     ? s.autoCreationRuns.find((run) => run.messageId === shot?.messageId)
     : s.sessionTab === 'gallery' && s.autoCreationRuns.find((run) => run.id === s.galleryRunId));

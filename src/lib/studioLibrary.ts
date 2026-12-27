@@ -68,10 +68,11 @@ function snapshot(state: State, galleryUnchanged: boolean) {
     pendingComfy,
     recipePresets: state.recipePresets,
     autoCreationRuns: state.autoCreationRuns,
+    tasteMemories: state.tasteMemories,
   };
 }
 
-type StudioLibrary = Omit<ReturnType<typeof snapshot>, 'gallery' | 'messages' | 'pendingComfy' | 'recipePresets' | 'autoCreationRuns'> & {
+type StudioLibrary = Omit<ReturnType<typeof snapshot>, 'gallery' | 'messages' | 'pendingComfy' | 'recipePresets' | 'autoCreationRuns' | 'tasteMemories'> & {
   preferences: Omit<ReturnType<typeof preferences>, 'agentPermissionMode' | 'pipelineMode'> & {
     agentPermissionMode?: State['agentPermissionMode'];
     pipelineMode?: State['pipelineMode'];
@@ -86,6 +87,7 @@ type StudioLibrary = Omit<ReturnType<typeof snapshot>, 'gallery' | 'messages' | 
   pendingComfy?: PendingComfyShot[];
   recipePresets?: RecipePreset[];
   autoCreationRuns?: AutoCreationRun[];
+  tasteMemories?: State['tasteMemories'];
 };
 let initialization: Promise<void> | undefined;
 let activeFlush: (() => Promise<void>) | null = null;
@@ -274,6 +276,7 @@ export function initializeStudioLibrary(): Promise<void> {
           excludedContext: draftDefaults.excludedContext,
           freshMix: draftDefaults.freshMix,
           recipePresets: library.recipePresets ?? [],
+          tasteMemories: library.tasteMemories ?? [],
           heroShotId: shots.find((shot) => shot.sessionId === library.activeSessionId)?.id ?? null,
         });
         useStudioStore.getState().restoreAutoCreationRuns(savedRuns);
@@ -345,6 +348,7 @@ export function initializeStudioLibrary(): Promise<void> {
           state.activeSessionId === previous.activeSessionId && sameGallery(state.shots, previous.shots) &&
           state.messages === previous.messages && state.recipePresets === previous.recipePresets &&
           state.autoCreationRuns === previous.autoCreationRuns &&
+          state.tasteMemories === previous.tasteMemories &&
           state.networkSettings === previous.networkSettings && state.setupState === previous.setupState &&
           JSON.stringify(preferences(state)) === JSON.stringify(preferences(previous))) return;
       pending = state;

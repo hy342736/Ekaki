@@ -432,3 +432,23 @@ export type DialectProfileSummary = NamedDialectProfile | {
   syntax: 'auto';
   summary: string;
 };
+
+export interface TasteMemoryEntry {
+  id: string;
+  recordedAt: string;
+  status: Exclude<ShotStatus, 'generating'>;
+  rating?: 1 | 2 | 3 | 4 | 5;
+  likedAs?: ShotLike[];
+  issues?: (typeof SHOT_ISSUES[number])[];
+  width: number;
+  height: number;
+  comfyEndpoint?: string;
+  checkpoint?: string;
+  modelKind?: 'checkpoint' | 'unet';
+  stylePrompt?: string;
+  positiveSnippet?: string;
+  injectedTriggers?: string[];
+  loras?: Array<Pick<LoraSelection, 'filename' | 'weight' | 'clipWeight' | 'category' | 'enabled'>>;
+  secondPass?: boolean;
+  source?: 'comfy' | 'image-api';
+}

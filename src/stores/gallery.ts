@@ -18,7 +18,45 @@ import {
   shortCheckpointName,
 } from '@/stores/comfyWorkflowResolver';
 import type { GallerySlice, StudioSliceCreator, StudioState } from '@/stores/types';
-import type { RecipeData, ShotItem } from '@/types/studio';
+import type { RecipeData, ShotItem, TasteMemoryEntry } from '@/types/studio';
+
+const MAX_TASTE_MEMORIES = 1500;
+
+function archiveTasteEntries(removable: ShotItem[], existing: TasteMemoryEntry[]): { entries: TasteMemoryEntry[]; added: number } {
+  const newEntries: TasteMemoryEntry[] = [];
+  for (const shot of removable) {
+    if (shot.status === 'generating' || shot.recipe?.refinement) continue;
+    const hasSignal = shot.rating !== undefined || shot.status === 'kept' || Boolean(shot.likedAs?.length) || Boolean(shot.issues?.length);
+    if (!hasSignal) continue;
+    newEntries.push({
+      id: shot.id,
+      recordedAt: new Date().toISOString(),
+      status: shot.status,
+      rating: shot.rating,
+      likedAs: shot.likedAs?.length ? shot.likedAs : undefined,
+      issues: shot.issues?.length ? shot.issues : undefined,
+      width: shot.width,
+      height: shot.height,
+      comfyEndpoint: shot.comfyEndpoint,
+      checkpoint: shot.recipe?.checkpoint || undefined,
+      modelKind: shot.recipe?.modelKind,
+      stylePrompt: shot.recipe?.style?.slice(0, 300) || undefined,
+      positiveSnippet: shot.recipe?.positive?.slice(0, 400) || shot.imageRequest?.prompt?.slice(0, 400) || undefined,
+      injectedTriggers: shot.recipe?.injectedTriggers?.length ? shot.recipe.injectedTriggers : undefined,
+      loras: shot.recipe?.loras?.length
+        ? shot.recipe.loras.map(({ filename, weight, clipWeight, category, enabled }) => ({
+            filename, weight, clipWeight, category, enabled,
+          }))
+        : undefined,
+      secondPass: Boolean(shot.recipe?.composition?.second?.model || shot.recipe?.composition?.second?.loras) || undefined,
+      source: shot.output?.source === 'image-api' ? 'image-api' : 'comfy',
+    });
+  }
+  if (!newEntries.length) return { entries: existing, added: 0 };
+  const addedIds = new Set(newEntries.map((entry) => entry.id));
+  const merged = [...newEntries, ...existing.filter((entry) => !addedIds.has(entry.id))].slice(0, MAX_TASTE_MEMORIES);
+  return { entries: merged, added: newEntries.length };
+}
 
 let checkingComfyJobs = false;
 const savingRejections = new Set<string>();
@@ -702,6 +740,7 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
       }
     }
 
+    const archived = archiveTasteEntries(removable, get().tasteMemories);
     set((s) => {
       const remaining = s.shots.filter((shot) => !removed.has(shot.id));
       const nextHero = s.heroShotId && removed.has(s.heroShotId)
@@ -709,6 +748,7 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
         : s.heroShotId;
       return {
         shots: remaining,
+        tasteMemories: archived.entries,
         draftAttachments: s.draftAttachments.filter((item) => !item.shotId || !removed.has(item.shotId)),
         heroShotId: nextHero,
         lightboxShotId: s.lightboxShotId && removed.has(s.lightboxShotId) ? null : s.lightboxShotId,
@@ -725,17 +765,18 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
       };
     });
 
+    const archiveNote = archived.added > 0 ? `，已归档 ${archived.added} 条长期审美记忆` : '';
     if (!options?.deleteLocalFiles) {
-      get().showToast(`已从图库移出 ${removed.size} 张成图（本地原文件未删除）`, 'info');
+      get().showToast(`已从图库移出 ${removed.size} 张成图（本地原文件未删除${archiveNote}）`, 'info');
       return;
     }
     if (!isTauriRuntime()) {
-      get().showToast(`已从图库移出 ${removed.size} 张成图（当前环境无法删除本地原图）`, 'info');
+      get().showToast(`已从图库移出 ${removed.size} 张成图（当前环境无法删除本地原图${archiveNote}）`, 'info');
       return;
     }
     const targets = [...targetsByKey.values()];
     if (!targets.length) {
-      get().showToast(`已从图库移出 ${removed.size} 张成图（无需要删除的独立本机原图）`, 'info');
+      get().showToast(`已从图库移出 ${removed.size} 张成图（无需要删除的独立本机原图${archiveNote}）`, 'info');
       return;
     }
     try {
@@ -747,15 +788,15 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
       if (result.missing > 0) notes.push(`${result.missing} 张原图已不存在`);
       if (result.failed > 0) notes.push(`${result.failed} 张原图删除失败`);
       if (notes.length === 0) {
-        get().showToast(`已清理 ${removed.size} 张成图，并删除 ${result.deleted} 个本机原图文件`, 'keep');
+        get().showToast(`已清理 ${removed.size} 张成图，并删除 ${result.deleted} 个本机原图文件${archiveNote}`, 'keep');
       } else {
         get().showToast(
-          `已清理 ${removed.size} 张成图（删除 ${result.deleted} 个本机原图，${notes.join('，')}）`,
+          `已清理 ${removed.size} 张成图（删除 ${result.deleted} 个本机原图，${notes.join('，')}${archiveNote}）`,
           result.failed > 0 ? 'warn' : 'info',
         );
       }
     } catch (error) {
-      get().showToast(`已移出 ${removed.size} 张图库记录，但删除本机原图失败：${String(error)}`, 'warn');
+      get().showToast(`已移出 ${removed.size} 张图库记录，但删除本机原图失败：${String(error)}${archiveNote}`, 'warn');
     }
   },
 

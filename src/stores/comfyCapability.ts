@@ -481,7 +481,12 @@ export function createComfyCapability({
       const previous = autoContext || state.excludedContext.some((key) => key === 'preferences' || key === 'history' || key === 'outputs')
         ? [] : state.shots.filter((shot) => shot.sessionId === sessionId && shot.status === 'kept' && shot.recipe && !shot.issues?.length).slice(0, 5);
       const styleMixes = (modelId: string, entries: LoraEntry[]) =>
-        preferredStyleMixes(loraFeedback({ shots: get().shots, excludedContext: state.excludedContext }), state.comfyEndpoint, modelId, entries);
+        preferredStyleMixes(
+          loraFeedback({ shots: get().shots, tasteMemories: get().tasteMemories, excludedContext: state.excludedContext }),
+          state.comfyEndpoint,
+          modelId,
+          entries,
+        );
       const memoryInstructions = autoContext?.memoryInstructions?.map((section) =>
         section.startsWith('[当前工作流白盒透视]') ? withoutWorkflowPrompts(section) : section
       ) ?? creativeMemoryInstructions(state, activeProjectId, state.excludedContext, sessionId);

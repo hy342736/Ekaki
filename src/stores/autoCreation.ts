@@ -37,7 +37,9 @@ function getApprovedMissingCardLoras(runId: string) {
 
 function currentMemory(settings: AutoCreationSettingsSnapshot, state: StudioState) {
   const saved = settings.memoryInstructions ?? [];
-  return settings.excludedContext.includes('preferences') ? saved : [...saved, ...aestheticInstructions(state.shots, state.visualProfile)];
+  return settings.excludedContext.includes('preferences')
+    ? saved
+    : [...saved, ...aestheticInstructions(state.shots, state.visualProfile, state.tasteMemories)];
 }
 
 function buildRecentContext(
@@ -332,7 +334,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           onRetry: (content) => updateMessage((message) => ({ ...message, content })),
           memoryInstructions: settings?.memoryInstructions,
           aestheticInstructions: settings && !settings.excludedContext.includes('preferences')
-            ? aestheticInstructions(state.shots, state.visualProfile)
+            ? aestheticInstructions(state.shots, state.visualProfile, state.tasteMemories)
             : undefined,
           recentRequests: settings?.recentRequests,
           researchBrief: settings?.researchBrief,
@@ -548,7 +550,7 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       let brief = '';
       let found = false;
       const taste = state.excludedContext.includes('preferences') ? [] : [
-        ...aestheticAdvice(state.shots), researchTaste(state.shots, state.messages),
+        ...aestheticAdvice(state.shots, state.tasteMemories), researchTaste(state.shots, state.messages),
       ].filter(Boolean);
       try {
         const { runAgentTurn } = await import('@/lib/agentPlatform');

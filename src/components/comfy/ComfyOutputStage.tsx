@@ -585,7 +585,7 @@ export function ComfyOutputStage() {
               {pendingDelete?.mode === 'dropped' ? '清理已弃用成图' : '移出选中成图'}
             </DialogTitle>
             <DialogDescription>
-              将从图库移出 {pendingDelete?.ids.length ?? 0} 张成图记录（不影响保留图和正在生成的任务）。
+              将从图库移出 {pendingDelete?.ids.length ?? 0} 张成图记录（不影响保留图和正在生成的任务）。已打分或标注过偏好的成图会自动保留为轻量长期审美记忆，删除图片不会丢失 AI 学到的偏好与避坑经验。
             </DialogDescription>
           </DialogHeader>
           <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-border-subtle bg-canvas px-3 py-2.5 text-[12.5px] text-ink">

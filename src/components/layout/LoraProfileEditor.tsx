@@ -3,6 +3,7 @@ import { ArrowLeft, Upload } from 'lucide-react';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import { encodeReferenceImage } from '@/lib/imageEncoding';
 import { LoraCivitaiNameLookup } from '@/components/layout/LoraCivitaiNameLookup';
+import { combinedTasteShots } from '@/lib/aestheticMemory';
 import { ratedLoraMixes, retainedLoraRuns } from '@/lib/loraEvidence';
 import { getLlmSettings, lookupLoraCivitai, readLoraReference, readShotReference, saveLoraProfile, storeLoraReference, type LoraEntry, type LoraProfile } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
@@ -57,10 +58,12 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
   const detectedTriggerWords = entry.detected_trigger_words.trim();
   const fillable = (!!detectedEffect && !profile.effect.trim()) || (!!detectedTriggerWords && !profile.trigger_words.trim());
   const shots = useStudioStore((state) => state.shots);
-  const rated = useMemo(() => ratedLoraMixes(shots, endpoint, modelId)
-    .filter((mix) => mix.filenames.includes(entry.filename)), [shots, endpoint, modelId, entry.filename]);
-  const keptRuns = useMemo(() => retainedLoraRuns(shots, endpoint, modelId).get(entry.filename) ?? [],
-    [shots, endpoint, modelId, entry.filename]);
+  const tasteMemories = useStudioStore((state) => state.tasteMemories);
+  const evidenceShots = useMemo(() => combinedTasteShots(shots, tasteMemories), [shots, tasteMemories]);
+  const rated = useMemo(() => ratedLoraMixes(evidenceShots, endpoint, modelId)
+    .filter((mix) => mix.filenames.includes(entry.filename)), [evidenceShots, endpoint, modelId, entry.filename]);
+  const keptRuns = useMemo(() => retainedLoraRuns(evidenceShots, endpoint, modelId).get(entry.filename) ?? [],
+    [evidenceShots, endpoint, modelId, entry.filename]);
   const examples = shots.filter((shot) => shot.output && shot.comfyEndpoint === endpoint && (
     shot.recipe?.loras?.some((lora) => lora.enabled && lora.filename === entry.filename)
     || (shot.recipe?.loraName === entry.filename && shot.recipe.loraWeight > 0)

@@ -53,7 +53,10 @@ function formatRuleTime(iso: string): string {
 
 export function MemorySettingsSection() {
   const shots = useStudioStore((s) => s.shots);
-  const tasteSignals = aestheticTasteSignals(shots);
+  const tasteMemories = useStudioStore((s) => s.tasteMemories);
+  const clearTasteMemories = useStudioStore((s) => s.clearTasteMemories);
+  const tasteSignals = aestheticTasteSignals(shots, tasteMemories);
+  const [confirmClearTaste, setConfirmClearTaste] = useState(false);
   const userPreferences = useStudioStore((s) => s.userPreferences);
   const setUserPreferences = useStudioStore((s) => s.setUserPreferences);
   const avoidRules = useStudioStore((s) => s.avoidRules);
@@ -227,7 +230,22 @@ export function MemorySettingsSection() {
         <VisualProfile />
 
         <section aria-label="个人审美建议" className="space-y-1.5 text-xs leading-5 text-ink-secondary">
-          <h4 className="font-medium text-ink">个人审美建议</h4>
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="font-medium text-ink">个人审美建议</h4>
+            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+              当前图库评分 {tasteSignals.liveRatedCount} 条 · 已删图长期记忆 {tasteSignals.archivedCount} 条
+            </span>
+            {tasteMemories.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmClearTaste(true)}
+                className="ml-auto h-6 px-2 text-[11.5px] text-danger-text hover:text-danger-text"
+              >
+                清空已删图记忆
+              </Button>
+            )}
+          </div>
           {tasteSignals.preferredAspect && (
             <p>
               画幅倾向 · 偏好 {tasteSignals.preferredAspect.label}（{tasteSignals.preferredAspect.count} 张，占比 {tasteSignals.preferredAspect.ratio}%）
@@ -238,13 +256,44 @@ export function MemorySettingsSection() {
               高分风格搭配 · {tasteSignals.topStyleLoras.map((item) => `${item.name}（均分 ${item.avgRating}，${item.count} 张）`).join('、')}
             </p>
           )}
+          {tasteSignals.avoidStyleLoras.length > 0 && (
+            <p className="text-danger-text">
+              低分避坑搭配 · {tasteSignals.avoidStyleLoras.map((item) => `${item.name}（低分 ${item.count} 张，均分 ${item.avgRating}）`).join('、')}
+            </p>
+          )}
           {tasteSignals.promptTrends.map((line) => <p key={line}>{line}</p>)}
           <p className="text-ink-muted">
-            {tasteSignals.promptTrends.length || tasteSignals.topStyleLoras.length || tasteSignals.preferredAspect
-              ? '已过滤模板通用词与偶发噪点，仅展示高区分度信号。完整品味请以上方「视觉审美档案」为准。'
-              : '积累更多正反对比评分后，此处会自动提炼画幅倾向、高分风格搭配与高区分度特征。'}
+            {tasteSignals.promptTrends.length || tasteSignals.topStyleLoras.length || tasteSignals.avoidStyleLoras.length || tasteSignals.preferredAspect
+              ? '已过滤模板通用词与偶发噪点，删除废图后评分与 LoRA 经验仍会自动保留在此。完整品味请以上方「视觉审美档案」为准。'
+              : '积累更多正反对比评分后，此处会自动提炼画幅倾向、高分/避坑风格搭配与高区分度特征；删图不会丢失已记录偏好。'}
           </p>
         </section>
+
+        <Dialog open={confirmClearTaste} onOpenChange={setConfirmClearTaste}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>清空已删图的长期审美记忆？</DialogTitle>
+              <DialogDescription>
+                将清空 {tasteMemories.length} 条已从图库删除成图的归档评分与 LoRA 避坑记录（不会影响当前图库中的图片评分、视觉审美档案和手动雷区）。
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="secondary" size="md" onClick={() => setConfirmClearTaste(false)}>
+                取消
+              </Button>
+              <Button
+                variant="danger"
+                size="md"
+                onClick={() => {
+                  clearTasteMemories();
+                  setConfirmClearTaste(false);
+                }}
+              >
+                确认清空
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <div className="flex flex-col gap-1.5">
           <span className="text-[12px] font-medium text-ink-secondary">默认画幅预设</span>

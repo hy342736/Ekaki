@@ -44,7 +44,7 @@ export function withoutWorkflowPrompts(digest: string) {
 }
 
 export function memorySections(
-  state: Pick<StudioState, 'userPreferences' | 'visualProfile' | 'projects' | 'sessions' | 'avoidRules' | 'activeWorkflowTopology' | 'shots'>,
+  state: Pick<StudioState, 'userPreferences' | 'visualProfile' | 'projects' | 'sessions' | 'avoidRules' | 'activeWorkflowTopology' | 'shots'> & { tasteMemories?: StudioState['tasteMemories'] },
   projectId: string | null,
   sessionId?: string,
   options?: { includeAesthetic?: boolean },
@@ -70,7 +70,7 @@ export function memorySections(
     preferences: [
       preferred_style.trim() && `[常用画风]\n${preferred_style.trim()}`,
       liked_elements.trim() && `[长期喜好]\n${liked_elements.trim()}`,
-      ...(includeAesthetic ? aestheticInstructions(state.shots, state.visualProfile) : []),
+      ...(includeAesthetic ? aestheticInstructions(state.shots, state.visualProfile, state.tasteMemories) : []),
     ].filter(Boolean).join('\n'),
     system: system_prompt.trim() && `[用户系统提示词]\n${system_prompt.trim()}`,
     avoid: [

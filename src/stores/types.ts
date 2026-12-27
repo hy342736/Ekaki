@@ -33,6 +33,7 @@ import type {
   RecipePreset,
   RecipeProposalVariant,
   ReferenceAttachment,
+  TasteMemoryEntry,
   SessionTab,
   ShotItem,
   ShotLike,
@@ -160,6 +161,7 @@ export interface SettingsSlice {
   visualProfile?: string;
   visualProfileUpdatedAt?: string;
   visualProfileRatedCount?: number;
+  tasteMemories: TasteMemoryEntry[];
   avoidRules: AvoidRule[];
   setupState: SetupState;
 
@@ -178,6 +180,7 @@ export interface SettingsSlice {
   setNetworkSettings: (settings: NetworkSettings) => void;
   setUserPreferences: (preferences: UserPreferences) => void;
   setAvoidRules: (rules: AvoidRule[]) => void;
+  clearTasteMemories: () => void;
   setSetupStateLocal: (state: SetupState) => void;
 }
 

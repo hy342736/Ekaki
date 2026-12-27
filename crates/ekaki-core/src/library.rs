@@ -57,6 +57,8 @@ pub struct StudioLibrary {
     gallery: Vec<GalleryEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     auto_creation_runs: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    taste_memories: Vec<Value>,
 }
 
 fn open_database(path: PathBuf) -> Result<Connection, String> {
@@ -1004,5 +1006,43 @@ mod tests {
         fs::remove_file(path).unwrap();
         assert!(collision.contains("已有文件"));
         assert_eq!(contents, r#"{"old":true}"#);
+    }
+
+    #[test]
+    fn taste_memories_round_trip_and_export_without_gallery_rows() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).unwrap();
+        let library = serde_json::from_value(json!({
+            "projects": [],
+            "sessions": [{"id": "s1"}],
+            "activeSessionId": "s1",
+            "preferences": {},
+            "recipes": [],
+            "tasteMemories": [{
+                "id": "shot_deleted_1",
+                "recordedAt": "2026-12-27T15:35:00Z",
+                "status": "dropped",
+                "rating": 1,
+                "issues": ["构图"],
+                "width": 1920,
+                "height": 1080,
+                "comfyEndpoint": "http://127.0.0.1:8188",
+                "checkpoint": "krea2_turbo_fp8_scaled.safetensors",
+                "modelKind": "unet",
+                "loras": [{"filename": "krea2/style.safetensors", "weight": 0.65, "category": "style", "enabled": true}]
+            }]
+        }))
+        .unwrap();
+        save_library(&mut connection, library, None).unwrap();
+        let transaction = connection.transaction().unwrap();
+        let loaded = read_library(&transaction).unwrap().unwrap();
+        drop(transaction);
+        assert!(loaded.gallery.is_empty());
+        assert_eq!(loaded.taste_memories.len(), 1);
+        assert_eq!(loaded.taste_memories[0]["id"], "shot_deleted_1");
+        assert_eq!(loaded.taste_memories[0]["rating"], 1);
+
+        let exported = export_document(&mut connection, Utc::now()).unwrap();
+        assert_eq!(exported["library"]["tasteMemories"][0]["issues"][0], "构图");
     }
 }

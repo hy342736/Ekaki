@@ -320,4 +320,70 @@ with sync_playwright() as pw:
     assert page.evaluate("deletedPayloads.length === 1")
     print('PASS #9 one-click dropped cleanup deletes unreferenced local files and batch remove defaults to keeping files')
 
+    # Regression check for #10: deleting rated shots archives lightweight tasteMemories across reload.
+    page.evaluate("""() => {
+      store.setState({
+        tasteMemories: [],
+        shots: [
+          {
+            id: 'arch_pos', sessionId: store.getState().activeSessionId, title: '高分删图',
+            modelShort: 'krea2', width: 1920, height: 1080, round: 1, durationSec: 1,
+            imageUrl: '/atelier-cover.webp', comfyEndpoint: 'http://127.0.0.1:8188',
+            status: 'kept', rating: 5, likedAs: ['光影'],
+            output: { filename: 'arch_pos.png', subfolder: 'ekaki' },
+            recipe: {
+              id: 'rp', checkpoint: 'krea2.safetensors', modelKind: 'unet',
+              positive: 'cinematic rim lighting night harbor', negative: '', steps: 8, cfg: 1,
+              sampler: 'euler', width: 1920, height: 1080, seed: 1, loraName: '', loraWeight: 0,
+              loras: [{ filename: 'krea2/good_style.safetensors', weight: 0.7, category: 'style', enabled: true }],
+            },
+          },
+          {
+            id: 'arch_neg', sessionId: store.getState().activeSessionId, title: '低分删图',
+            modelShort: 'krea2', width: 1920, height: 1080, round: 2, durationSec: 1,
+            imageUrl: '/atelier-cover.webp', comfyEndpoint: 'http://127.0.0.1:8188',
+            status: 'dropped', rating: 1, issues: ['画风'],
+            output: { filename: 'arch_neg.png', subfolder: 'ekaki' },
+            recipe: {
+              id: 'rn', checkpoint: 'krea2.safetensors', modelKind: 'unet',
+              positive: 'flat muted lighting', negative: '', steps: 8, cfg: 1,
+              sampler: 'euler', width: 1920, height: 1080, seed: 2, loraName: '', loraWeight: 0,
+              loras: [{ filename: 'krea2/bad_style.safetensors', weight: 0.8, category: 'style', enabled: true }],
+            },
+          },
+        ],
+      });
+    }""")
+    page.evaluate("store.getState().removeShots(['arch_pos', 'arch_neg'], { deleteLocalFiles: false })")
+    page.wait_for_function("store.getState().shots.length === 0 && store.getState().tasteMemories.length === 2")
+    page.reload(wait_until='networkidle')
+    page.evaluate(studio_store)
+    assert page.evaluate("""async () => {
+      const { aestheticAdvice, aestheticTasteSignals } = await import('/src/lib/aestheticMemory.ts');
+      const { loraFeedback, preferredStyleMixes } = await import('/src/lib/loraEvidence.ts');
+      const s = store.getState();
+      const advice = aestheticAdvice(s.shots, s.tasteMemories).join(' ');
+      const signals = aestheticTasteSignals(s.shots, s.tasteMemories);
+      const mixes = preferredStyleMixes(loraFeedback(s), 'http://127.0.0.1:8188', 'unet::krea2.safetensors', [
+        { filename: 'krea2/good_style.safetensors', category: 'style' },
+      ]);
+      return s.shots.length === 0
+        && s.tasteMemories.length === 2
+        && !JSON.stringify(s.tasteMemories).includes('imageUrl')
+        && advice.includes('轮廓光')
+        && signals.archivedCount === 2
+        && signals.topStyleLoras.some(x => x.name === 'good_style')
+        && signals.avoidStyleLoras.some(x => x.name === 'bad_style')
+        && mixes.length === 1;
+    }"""), page.evaluate("store.getState().tasteMemories")
+    page.evaluate("store.getState().openSettingsAt('memory')")
+    region = page.get_by_role('region', name='个人审美建议')
+    expect(region.get_by_text('已删图长期记忆 2 条')).to_be_visible()
+    expect(region.get_by_text('低分避坑搭配')).to_be_visible()
+    region.get_by_role('button', name='清空已删图记忆', exact=True).click()
+    page.get_by_role('dialog', name='清空已删图的长期审美记忆？').get_by_role('button', name='确认清空', exact=True).click()
+    page.wait_for_function("store.getState().tasteMemories.length === 0")
+    expect(region.get_by_text('已删图长期记忆 0 条')).to_be_visible()
+    print('PASS #10 deleted rated shots persist in tasteMemories, feed aesthetics/LoRA evidence, and can be cleared')
+
     browser.close()

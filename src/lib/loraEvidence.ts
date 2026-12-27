@@ -1,5 +1,6 @@
+import { combinedTasteShots } from '@/lib/aestheticMemory';
 import { normalizeEndpointKey } from '@/lib/comfyOutput';
-import type { LoraSelection, RecipeData, ShotItem } from '@/types/studio';
+import type { LoraSelection, RecipeData, ShotItem, TasteMemoryEntry } from '@/types/studio';
 import type { StudioState } from '@/stores/types';
 
 export function activeStack(recipe: RecipeData) {
@@ -18,10 +19,10 @@ function matchingRecipe(shot: ShotItem, endpointKey: string, modelId: string) {
       `${recipe.modelKind ?? 'checkpoint'}::${recipe.checkpoint}` === modelId) return recipe;
 }
 
-// Keep raw gallery statistics intact. A hand or composition issue is not a LoRA verdict.
-export function loraFeedback(state: Pick<StudioState, 'excludedContext' | 'shots'>) {
+// Keep raw gallery and archived taste statistics intact. A hand or composition issue is not a LoRA verdict.
+export function loraFeedback(state: Pick<StudioState, 'excludedContext' | 'shots'> & { tasteMemories?: TasteMemoryEntry[] }) {
   if (state.excludedContext.includes('preferences') || state.excludedContext.includes('loras')) return [];
-  return state.shots.filter((shot) => !shot.recipe?.refinement &&
+  return combinedTasteShots(state.shots, state.tasteMemories).filter((shot) => !shot.recipe?.refinement &&
     (!shot.issues?.length || shot.issues.some((issue) => issue !== '局部瑕疵' && issue !== '构图')));
 }
 

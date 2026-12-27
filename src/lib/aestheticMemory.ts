@@ -1,5 +1,5 @@
 import { isLoopbackEndpoint } from '@/lib/comfyOutput';
-import { AESTHETIC_AXES, type ChatMessage, type ShotItem } from '@/types/studio';
+import { AESTHETIC_AXES, type ChatMessage, type ShotItem, type TasteMemoryEntry } from '@/types/studio';
 
 // Only emit known visual terms with real discriminative value. Avoid ubiquitous template tokens like "anime".
 const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> = {
@@ -126,11 +126,66 @@ export function selectVisualProfileSamples(shots: ShotItem[], limit = 8): ShotIt
   return [...pickedPos, ...pickedNeg].slice(0, limit);
 }
 
-export function aestheticAdvice(shots: ShotItem[]) {
+function memoryToShot(entry: TasteMemoryEntry): ShotItem {
+  return {
+    id: entry.id,
+    sessionId: '__taste_memory__',
+    round: 0,
+    title: '',
+    imageUrl: '',
+    comfyEndpoint: entry.comfyEndpoint,
+    modelShort: '',
+    width: entry.width,
+    height: entry.height,
+    durationSec: 0,
+    status: entry.status,
+    rating: entry.rating,
+    likedAs: entry.likedAs,
+    issues: entry.issues,
+    output: entry.source === 'image-api'
+      ? { filename: '', subfolder: '', source: 'image-api' }
+      : { filename: `${entry.id}.png`, subfolder: '' },
+    recipe: entry.checkpoint || entry.positiveSnippet || entry.stylePrompt || entry.loras?.length
+      ? {
+          id: entry.id,
+          checkpoint: entry.checkpoint ?? '',
+          profileLabel: '',
+          dialect: 'natural_language',
+          modelKind: entry.modelKind,
+          positive: entry.positiveSnippet ?? '',
+          style: entry.stylePrompt,
+          negative: '',
+          steps: 1,
+          cfg: 1,
+          sampler: '',
+          width: entry.width,
+          height: entry.height,
+          seed: 0,
+          loraName: '',
+          loraWeight: 0,
+          injectedTriggers: entry.injectedTriggers,
+          loras: entry.loras,
+          composition: entry.secondPass ? { upscaleLast: false, second: { model: 'archived', denoise: 0 } } : undefined,
+        }
+      : undefined,
+  };
+}
+
+export function combinedTasteShots(shots: ShotItem[], tasteMemories: TasteMemoryEntry[] = []): ShotItem[] {
+  if (!tasteMemories.length) return shots;
+  const liveIds = new Set(shots.map((shot) => shot.id));
+  const archived = tasteMemories
+    .filter((entry) => !liveIds.has(entry.id))
+    .map(memoryToShot);
+  return archived.length ? [...shots, ...archived] : shots;
+}
+
+export function aestheticAdvice(shots: ShotItem[], tasteMemories: TasteMemoryEntry[] = []) {
+  const combined = combinedTasteShots(shots, tasteMemories);
   const features = new Map<string, { axis: string; score: number; likes: number; dislikes: number }>();
   let posTotal = 0;
   let negTotal = 0;
-  for (const { rating, status, recipe, imageRequest, likedAs, issues } of shots) {
+  for (const { rating, status, recipe, imageRequest, likedAs, issues } of combined) {
     if (!rating || rating === 3 || status === 'generating' || recipe?.refinement) continue;
     const positive = rating >= 4;
     if (positive ? status === 'dropped' : !issues?.some((issue) => issue !== '局部瑕疵')) continue;
@@ -187,42 +242,70 @@ export function aestheticAdvice(shots: ShotItem[]) {
 export interface AestheticTasteSignals {
   promptTrends: string[];
   topStyleLoras: Array<{ name: string; count: number; avgRating: number }>;
+  avoidStyleLoras: Array<{ name: string; count: number; avgRating: number }>;
   preferredAspect?: { label: '横屏' | '竖屏' | '方图'; count: number; ratio: number };
   ratedCount: number;
+  liveRatedCount: number;
+  archivedCount: number;
 }
 
-export function aestheticTasteSignals(shots: ShotItem[]): AestheticTasteSignals {
-  const promptTrends = aestheticAdvice(shots);
-  const loraStats = new Map<string, { name: string; count: number; ratingSum: number }>();
+export function aestheticTasteSignals(shots: ShotItem[], tasteMemories: TasteMemoryEntry[] = []): AestheticTasteSignals {
+  const liveIds = new Set(shots.map((shot) => shot.id));
+  const archivedCount = tasteMemories.filter((entry) => !liveIds.has(entry.id)).length;
+  const combined = combinedTasteShots(shots, tasteMemories);
+  const promptTrends = aestheticAdvice(shots, tasteMemories);
+  const loraStats = new Map<string, { name: string; count: number; ratingSum: number; lowCount: number; lowSum: number; highCount: number }>();
   const aspectCounts = new Map<'横屏' | '竖屏' | '方图', number>();
   let positiveTotal = 0;
   let ratedCount = 0;
+  let liveRatedCount = 0;
 
-  for (const shot of shots) {
+  for (const shot of combined) {
     if (!shot.rating || shot.status === 'generating' || shot.recipe?.refinement) continue;
     ratedCount += 1;
-    if (shot.rating < 4 || shot.status === 'dropped') continue;
-    positiveTotal += 1;
-    const aspect = aspectLabel(shot.width, shot.height);
-    aspectCounts.set(aspect, (aspectCounts.get(aspect) ?? 0) + 1);
+    if (shot.sessionId !== '__taste_memory__') liveRatedCount += 1;
+    const isNegative = shot.rating <= 2 && Boolean(shot.issues?.some((issue) => issue !== '局部瑕疵' && issue !== '构图'));
+    const isPositive = shot.rating >= 4 && shot.status !== 'dropped';
+    if (isPositive) {
+      positiveTotal += 1;
+      const aspect = aspectLabel(shot.width, shot.height);
+      aspectCounts.set(aspect, (aspectCounts.get(aspect) ?? 0) + 1);
+    }
+    if (!isPositive && !isNegative) continue;
     for (const lora of shot.recipe?.loras ?? []) {
       if (!lora.enabled || lora.weight === 0 || lora.category === 'character') continue;
       const name = shortLoraName(lora.filename);
-      const prev = loraStats.get(name) ?? { name, count: 0, ratingSum: 0 };
-      prev.count += 1;
-      prev.ratingSum += shot.rating;
+      const prev = loraStats.get(name) ?? { name, count: 0, ratingSum: 0, lowCount: 0, lowSum: 0, highCount: 0 };
+      if (isPositive) {
+        prev.count += 1;
+        prev.ratingSum += shot.rating;
+        prev.highCount += 1;
+      } else {
+        prev.lowCount += 1;
+        prev.lowSum += shot.rating;
+      }
       loraStats.set(name, prev);
     }
   }
 
   const topStyleLoras = [...loraStats.values()]
-    .filter((entry) => (positiveTotal >= 6 ? entry.count >= 2 : entry.count >= 1))
+    .filter((entry) => entry.count > 0 && (positiveTotal >= 6 ? entry.count >= 2 : entry.count >= 1))
     .map((entry) => ({
       name: entry.name,
       count: entry.count,
       avgRating: Math.round((entry.ratingSum / entry.count) * 10) / 10,
     }))
     .sort((a, b) => b.count - a.count || b.avgRating - a.avgRating)
+    .slice(0, 5);
+
+  const avoidStyleLoras = [...loraStats.values()]
+    .filter((entry) => entry.lowCount >= 2 || (entry.lowCount >= 1 && entry.highCount === 0))
+    .map((entry) => {
+      const avg = Math.round((entry.lowSum / entry.lowCount) * 10) / 10;
+      return { name: entry.name, count: entry.lowCount, avgRating: avg };
+    })
+    .filter((entry) => entry.avgRating <= 2.2)
+    .sort((a, b) => b.count - a.count || a.avgRating - b.avgRating)
     .slice(0, 5);
 
   let preferredAspect: AestheticTasteSignals['preferredAspect'];
@@ -237,17 +320,24 @@ export function aestheticTasteSignals(shots: ShotItem[]): AestheticTasteSignals 
     }
   }
 
-  return { promptTrends, topStyleLoras, preferredAspect, ratedCount };
+  return { promptTrends, topStyleLoras, avoidStyleLoras, preferredAspect, ratedCount, liveRatedCount, archivedCount };
 }
 
-export function aestheticInstructions(shots: ShotItem[], visualProfile?: string) {
-  const advice = aestheticAdvice(shots);
-  if (!advice.length && !visualProfile) return [];
+export function aestheticInstructions(
+  shots: ShotItem[],
+  visualProfile?: string,
+  tasteMemories: TasteMemoryEntry[] = [],
+) {
+  const signals = aestheticTasteSignals(shots, tasteMemories);
+  const advice = signals.promptTrends;
+  if (!advice.length && !signals.avoidStyleLoras.length && !visualProfile) return [];
   return [[
     '[个人审美建议]',
     '本轮要求、项目设定和手动偏好优先。仅参考符合当前场景的审美特征，单张信号仅供尝试。',
     visualProfile && '用户确认的视觉审美档案（优先于提示词统计）\n' + visualProfile,
     advice.length > 0 && '高区分度评分特征统计\n' + advice.join('\n'),
+    signals.avoidStyleLoras.length > 0 &&
+      '低分需避坑风格搭配\n' + signals.avoidStyleLoras.map((item) => `${item.name}（低分 ${item.count} 张，均分 ${item.avgRating}）`).join('、'),
   ].filter(Boolean).join('\n')];
 }
 

@@ -34,6 +34,7 @@ export const createSettingsSlice: StudioSliceCreator<SettingsSlice> = (set, get)
     default_backend: 'comfy',
   },
   avoidRules: [],
+  tasteMemories: [],
   setupState: { completed: false, skipped: false },
 
   setSelectedCheckpoint: (selectedCheckpoint) =>
@@ -160,5 +161,9 @@ export const createSettingsSlice: StudioSliceCreator<SettingsSlice> = (set, get)
   setNetworkSettings: (networkSettings) => set({ networkSettings }),
   setUserPreferences: (userPreferences) => set({ userPreferences }),
   setAvoidRules: (avoidRules) => set({ avoidRules }),
+  clearTasteMemories: () => {
+    set({ tasteMemories: [] });
+    get().showToast('已清空已删图的长期审美记忆', 'info');
+  },
   setSetupStateLocal: (setupState) => set({ setupState }),
 });
