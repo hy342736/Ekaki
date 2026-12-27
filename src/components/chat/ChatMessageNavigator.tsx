@@ -21,10 +21,16 @@ export function ChatMessageNavigator({
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   onJumpToMessage: (messageId: string) => void;
 }) {
-  const userMessages = useMemo(
-    () => messages.filter((msg) => msg.role === 'user'),
-    [messages],
-  );
+  const prevUserMessagesRef = useRef<ChatMessage[]>([]);
+  const userMessages = useMemo(() => {
+    const next = messages.filter((msg) => msg.role === 'user');
+    const prev = prevUserMessagesRef.current;
+    if (prev.length === next.length && prev.every((item, idx) => item === next[idx])) {
+      return prev;
+    }
+    prevUserMessagesRef.current = next;
+    return next;
+  }, [messages]);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);

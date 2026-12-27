@@ -403,6 +403,67 @@ def verify_scroll(page):
     print("PASS daily session, moved session, session-scoped distill, default new-creation flow and live newest-first sorting")
 
 
+def verify_burst_streaming(page):
+    result = page.evaluate("""async () => {
+      const sid = store.getState().activeSessionId;
+      let streamMode = 'ok';
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (cmd, args) => {
+          if (cmd === 'get_llm_settings') return args.role === 'planner'
+            ? {id:'burst',name:'Burst',config:{base_url:'https://example.invalid/v1',model:'gpt-6.3-astra',api:'openai-completions',context_window:32768,max_output_tokens:4096}}
+            : null;
+          if (cmd !== 'fetch_llm_completion') return [];
+          const { channel } = args;
+          channel.onmessage({type:'headers',status:200,content_type:'text/event-stream'});
+          let sse = '';
+          const total = streamMode === 'ok' ? 120 : 60;
+          for (let i = 0; i < total; i++) {
+            const chunk = {id:'b',object:'chat.completion.chunk',created:1,model:'gpt-6.3-astra',
+              choices:[{index:0,delta:{role:'assistant',content:'字'+i+'\\n'},finish_reason:null}]};
+            sse += 'data: ' + JSON.stringify(chunk) + '\\n\\n';
+          }
+          if (streamMode === 'ok') {
+            const end = {id:'b',object:'chat.completion.chunk',created:1,model:'gpt-6.3-astra',
+              choices:[{index:0,delta:{},finish_reason:'stop'}]};
+            sse += 'data: ' + JSON.stringify(end) + '\\n\\ndata: [DONE]\\n\\n';
+            channel.onmessage({type:'chunk',bytes:new TextEncoder().encode(sse)});
+            channel.onmessage({type:'done'});
+          } else {
+            const err = {error:{message:'simulated stream failure'}};
+            sse += 'data: ' + JSON.stringify(err) + '\\n\\n';
+            channel.onmessage({type:'chunk',bytes:new TextEncoder().encode(sse)});
+            channel.onmessage({type:'done'});
+          }
+        },
+      };
+      const msgs = [];
+      for (let i = 0; i < 4; i++) {
+        msgs.push({id:'bu'+i,sessionId:sid,role:'user',content:'历史'+i+'\\n'.repeat(10),timestamp:'16:00'});
+        msgs.push({id:'ba'+i,sessionId:sid,role:'assistant',content:'回复'+i+'\\n'.repeat(10),timestamp:'16:00'});
+      }
+      store.setState({messages: msgs, excludedContext: [], navSection: 'workspace', sessionTab: 'chat'});
+      await store.getState().sendChatPrompt('测试突发流式输出');
+      const okMsg = store.getState().messages.at(-1);
+
+      streamMode = 'error';
+      await store.getState().sendChatPrompt('测试突发流中断');
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const errMsg = store.getState().messages.at(-1);
+
+      return {
+        okIsError: Boolean(okMsg?.isError),
+        okStarts: okMsg?.content?.startsWith('字0\\n'),
+        okEnds: okMsg?.content?.endsWith('字119\\n'),
+        errIsError: Boolean(errMsg?.isError),
+        errContent: errMsg?.content || '',
+      };
+    }""")
+    assert not result["okIsError"] and result["okStarts"] and result["okEnds"], result
+    assert result["errIsError"] and "字0" not in result["errContent"], result
+    print("PASS burst SSE streaming (120 tokens) avoids React #185 and abrupt error is not overwritten")
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True, channel=os.getenv("PLAYWRIGHT_CHANNEL"))
     page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
@@ -412,6 +473,7 @@ with sync_playwright() as playwright:
     try:
         verify(page)
         verify_scroll(page)
+        verify_burst_streaming(page)
         assert not errors, errors
     finally:
         if errors: print(errors)

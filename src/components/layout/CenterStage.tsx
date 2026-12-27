@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCreationFiles } from './CreationFiles';
 import { ArrowDown, BookOpen, FolderOpen, Palette, PanelRight, PanelRightOpen, Repeat, Sparkles } from 'lucide-react';
 import { ChatMessageNavigator } from '@/components/chat/ChatMessageNavigator';
@@ -108,8 +108,9 @@ export function CenterStage() {
     }
   }
 
-  const sessionMessages = messages.filter(
-    (m) => m.sessionId === activeSessionId,
+  const sessionMessages = useMemo(
+    () => messages.filter((m) => m.sessionId === activeSessionId),
+    [messages, activeSessionId],
   );
   const sessionShots = shots.filter((s) => s.sessionId === activeSessionId);
   const emptyChat = sessionTab === 'chat' && sessionMessages.length === 0;

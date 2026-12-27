@@ -754,6 +754,34 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   let hitLengthLimit = false;
   const skippedCalls = new Set<string>();
   let lastText = '';
+  let pendingText: string | undefined;
+  let lastFlushedText = '';
+  let textFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelPendingText = () => {
+    if (textFlushTimer !== null) {
+      clearTimeout(textFlushTimer);
+      textFlushTimer = null;
+    }
+    pendingText = undefined;
+  };
+  const flushPendingText = () => {
+    if (textFlushTimer !== null) {
+      clearTimeout(textFlushTimer);
+      textFlushTimer = null;
+    }
+    if (pendingText !== undefined && pendingText !== lastFlushedText) {
+      lastFlushedText = pendingText;
+      pendingText = undefined;
+      turn.onText(lastFlushedText);
+    } else {
+      pendingText = undefined;
+    }
+  };
+  const scheduleTextUpdate = (text: string) => {
+    pendingText = text;
+    if (textFlushTimer !== null) return;
+    textFlushTimer = setTimeout(flushPendingText, 16);
+  };
   agent.finishTurn = ({ message, toolResults }) => {
     if (submittedTask) return { action: 'end' };
     const proposal = 'propose_recipe_variants';
@@ -780,14 +808,22 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
     return { action: 'continue' };
   };
   agent.subscribe((event) => {
-    if ((event.type === 'message_update' || event.type === 'message_end') && event.message.role === 'assistant') {
+    if (event.type === 'message_update' && event.message.role === 'assistant') {
       const text = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
       if (visibleText(text)) {
         lastText = text;
-        turn.onText(text);
+        scheduleTextUpdate(text);
       }
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
+      const text = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+      if (event.message.stopReason === 'error' || event.message.stopReason === 'aborted') {
+        cancelPendingText();
+      } else if (visibleText(text)) {
+        lastText = text;
+        pendingText = text;
+        flushPendingText();
+      }
       hitLengthLimit = event.message.stopReason === 'length';
       if (hitLengthLimit) {
         for (const part of event.message.content) if (part.type === 'toolCall') skippedCalls.add(part.id);
@@ -802,6 +838,7 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
       label: labels.get(event.toolName) ?? event.toolName,
     };
     if (event.type === 'tool_execution_start') {
+      flushPendingText();
       turn.onToolStep({ ...step, status: 'running' });
       return;
     }
@@ -821,7 +858,10 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
     });
   });
 
-  const onAbort = () => agent.abort();
+  const onAbort = () => {
+    cancelPendingText();
+    agent.abort();
+  };
   if (turn.signal?.aborted) {
     agent.abort();
     throw new Error('已停止当前回复。');
@@ -837,6 +877,8 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
     messages.push({ role: 'user', timestamp, content: images?.length ? [{ type: 'text', text }, ...images] : text });
     await agent.prompt(messages);
   } finally {
+    if (turn.signal?.aborted || agent.state.errorMessage) cancelPendingText();
+    else flushPendingText();
     turn.signal?.removeEventListener('abort', onAbort);
   }
   if (turn.signal?.aborted) throw new Error('已停止当前回复。');
