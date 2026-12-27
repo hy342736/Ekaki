@@ -135,6 +135,7 @@ export function createWorkflowContext(
   references: { cards: CharacterCard[]; noPeople: boolean } | undefined,
   updateMessage: (fn: (m: ChatMessage) => ChatMessage) => void,
   allowImplicitStart: boolean,
+  approvedMissingCardLoras?: Set<string>,
 ) {
   const profileOverride =
     state.activeProfileId === 'auto' ? null : state.activeProfileId;
@@ -224,15 +225,25 @@ export function createWorkflowContext(
         missing.add(binding.filename);
         continue;
       }
+      if (state.removedLoras.includes(match.filename) ||
+        state.selectedLoras.some((item) => item.locked && item.filename === match.filename)) {
+        continue;
+      }
       const category = entries.find((entry) => entry.filename === match.filename)?.category ?? 'other';
       matched.push({ filename: match.filename, weight: match.weight, category, enabled: true, reason: '来自引用卡片' });
     }
-    if (missing.size && !await approveAgentAction('ask', {
-      label: '卡片中有 LoRA 未匹配',
-      scope: fixed ? '工作流的 LoRA 已固定，以下搭配未启用。跳过后沿用工作流原搭配，仍使用卡片提示词。'
-        : '当前底模下找不到以下兼容文件。跳过后仍会使用卡片提示词和已匹配的搭配，原卡保持不变。',
-      session: target, requiresApproval: true, missingLoras: [...missing],
-    }, signal)) throw new Error(agentApprovalDenied);
+    if (missing.size) {
+      const skipKey = `${target}::${[...missing].sort().join('|')}`;
+      if (!approvedMissingCardLoras?.has(skipKey)) {
+        if (!await approveAgentAction('ask', {
+          label: '卡片中有 LoRA 未匹配',
+          scope: fixed ? '工作流的 LoRA 已固定，以下搭配未启用。跳过后沿用工作流原搭配，仍使用卡片提示词。'
+            : '当前底模下找不到以下兼容文件。跳过后仍会使用卡片提示词和已匹配的搭配，原卡保持不变。',
+          session: target, requiresApproval: true, missingLoras: [...missing],
+        }, signal)) throw new Error(agentApprovalDenied);
+        approvedMissingCardLoras?.add(skipKey);
+      }
+    }
     return matched;
   };
   // All variants in a turn share one decision for the same model or fixed workflow.

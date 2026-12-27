@@ -158,6 +158,8 @@ export interface SettingsSlice {
   networkSettings: NetworkSettings;
   userPreferences: UserPreferences;
   visualProfile?: string;
+  visualProfileUpdatedAt?: string;
+  visualProfileRatedCount?: number;
   avoidRules: AvoidRule[];
   setupState: SetupState;
 

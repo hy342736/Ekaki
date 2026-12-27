@@ -47,7 +47,9 @@ export function memorySections(
   state: Pick<StudioState, 'userPreferences' | 'visualProfile' | 'projects' | 'sessions' | 'avoidRules' | 'activeWorkflowTopology' | 'shots'>,
   projectId: string | null,
   sessionId?: string,
+  options?: { includeAesthetic?: boolean },
 ) {
+  const includeAesthetic = options?.includeAesthetic ?? true;
   const { system_prompt, preferred_style, liked_elements } = state.userPreferences;
   const project = state.projects.find((item) => item.id === projectId);
   const session = sessionId ? state.sessions.find((item) => item.id === sessionId) : undefined;
@@ -68,7 +70,7 @@ export function memorySections(
     preferences: [
       preferred_style.trim() && `[常用画风]\n${preferred_style.trim()}`,
       liked_elements.trim() && `[长期喜好]\n${liked_elements.trim()}`,
-      ...aestheticInstructions(state.shots, state.visualProfile),
+      ...(includeAesthetic ? aestheticInstructions(state.shots, state.visualProfile) : []),
     ].filter(Boolean).join('\n'),
     system: system_prompt.trim() && `[用户系统提示词]\n${system_prompt.trim()}`,
     avoid: [
@@ -84,8 +86,9 @@ export function creativeMemoryInstructions(
   projectId: string | null,
   excluded: ContextSource[] = [],
   sessionId?: string,
+  options?: { includeAesthetic?: boolean },
 ): string[] {
-  const sections = Object.entries(memorySections(state, projectId, sessionId))
+  const sections = Object.entries(memorySections(state, projectId, sessionId, options))
     .flatMap(([key, content]) => content && !excluded.some((source) => source === key) ? [content] : []);
   return sections.length ? [
     '本轮明确要求优先于项目设定，项目设定优先于长期偏好。仅在相关任务中使用以下创作记忆。',

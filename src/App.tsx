@@ -216,28 +216,34 @@ export function App() {
             role="status"
             aria-live="polite"
             className={cn(
-              'fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border px-4 py-1.5 text-[12.5px] font-semibold shadow-float',
+              'fixed top-14 left-1/2 z-50 max-w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 rounded-full bg-surface shadow-float',
               toast.action ? 'pointer-events-auto' : 'pointer-events-none',
-              toast.tone === 'keep'
-                ? 'border-keep bg-keep-soft text-keep-text'
-                : toast.tone === 'warn'
-                  ? 'border-warn bg-warn-soft text-warn-text'
-                  : 'border-primary/40 bg-surface text-ink',
             )}
           >
-            <span>{toast.text}</span>
-            {toast.action ? (
-              <button
-                type="button"
-                onClick={() => {
-                  toast.action?.onClick();
-                  useStudioStore.getState().dismissToast();
-                }}
-                className="underline hover:opacity-80"
-              >
-                {toast.action.label}
-              </button>
-            ) : null}
+            <div
+              className={cn(
+                'flex items-center gap-3 rounded-full border px-4 py-1.5 text-[12.5px] font-semibold',
+                toast.tone === 'keep'
+                  ? 'border-keep/70 bg-keep-soft text-keep-text'
+                  : toast.tone === 'warn'
+                    ? 'border-warn/70 bg-warn-soft text-warn-text'
+                    : 'border-primary/45 bg-surface text-ink',
+              )}
+            >
+              <span className="truncate">{toast.text}</span>
+              {toast.action ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toast.action?.onClick();
+                    useStudioStore.getState().dismissToast();
+                  }}
+                  className="shrink-0 underline hover:opacity-80"
+                >
+                  {toast.action.label}
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

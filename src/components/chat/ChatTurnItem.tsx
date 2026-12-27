@@ -492,7 +492,7 @@ const ROLE_LABEL: Record<'input' | 'composition' | 'character' | 'style', string
   style: '画风参考',
 };
 
-export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { msg: ChatMessage; onSaveCard: (draft: ReferenceCardDraft) => void }) {
+export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highlighted = false }: { msg: ChatMessage; onSaveCard: (draft: ReferenceCardDraft) => void; highlighted?: boolean }) {
   const shots = useStudioStore((s) => msg.shotIds?.length ? s.shots : undefined);
   const setSessionTab = useStudioStore((s) => s.setSessionTab);
   const restoreMessageToComposer = useStudioStore((s) => s.restoreMessageToComposer);
@@ -512,8 +512,13 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard }: { ms
 
   if (msg.role === 'user') {
     return (
-      <article className="group/user ekaki-enter ml-auto flex w-fit max-w-[86%] min-w-0 flex-col items-end gap-1">
-        <div className="w-fit max-w-full rounded-[22px] bg-user-bubble px-4.5 py-2.5">
+      <article data-user-message-id={msg.id} className="group/user ekaki-enter ml-auto flex w-fit max-w-[86%] min-w-0 flex-col items-end gap-1">
+        <div
+          className={cn(
+            'w-fit max-w-full rounded-[22px] bg-user-bubble px-4.5 py-2.5 transition-shadow duration-300',
+            highlighted && 'ring-2 ring-primary/55',
+          )}
+        >
           <div className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.65] text-ink">
             {renderInlineMarkdown(msg.content)}
           </div>

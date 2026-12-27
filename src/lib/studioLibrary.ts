@@ -30,6 +30,8 @@ function preferences(state: State) {
   return {
     activeProfileId: state.activeProfileId,
     visualProfile: state.visualProfile,
+    visualProfileUpdatedAt: state.visualProfileUpdatedAt,
+    visualProfileRatedCount: state.visualProfileRatedCount,
     outputView: state.outputView,
     comfyEndpoint: state.comfyEndpoint,
     comfyInstallPath: state.comfyInstallPath,

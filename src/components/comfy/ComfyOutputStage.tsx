@@ -129,8 +129,20 @@ function ShotCard({
         </div>
       </div>
 
-      <figcaption className="flex min-h-10 flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-t border-border-subtle/70 bg-surface px-3 py-1.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <figcaption
+        className={cn(
+          'border-t border-border-subtle/70 bg-surface px-3',
+          large
+            ? 'flex min-h-10 flex-wrap items-center justify-between gap-x-2.5 gap-y-1 py-1.5'
+            : 'flex flex-col gap-1.5 py-2',
+        )}
+      >
+        <div
+          className={cn(
+            'flex flex-wrap items-baseline gap-x-2 gap-y-0.5 overflow-hidden',
+            large ? 'min-w-[180px] flex-1' : 'w-full min-w-0',
+          )}
+        >
           <span className="max-w-full truncate text-[12px] font-medium text-ink-secondary" title={shot.modelShort}>
             {shot.modelShort}
           </span>
@@ -152,14 +164,20 @@ function ShotCard({
           </div>
         </div>
 
-        <ShotLikes shot={shot} />
-        {generating ? (
-          <div className="flex items-center gap-2">
-            <progress className="h-1.5 w-18 accent-primary" aria-label="生成进度" value={Math.min(step, total)} max={total} />
-            <CancelGenerationButton shot={shot} />
-          </div>
-        ) : (
-          <div className="flex shrink-0 items-center gap-0.5" aria-label="成图操作">
+        <div
+          className={cn(
+            'flex max-w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5',
+            large && 'gap-x-2.5 gap-y-1',
+          )}
+        >
+          <ShotLikes shot={shot} />
+          {generating ? (
+            <div className="ml-auto flex items-center gap-2">
+              <progress className="h-1.5 w-18 accent-primary" aria-label="生成进度" value={Math.min(step, total)} max={total} />
+              <CancelGenerationButton shot={shot} />
+            </div>
+          ) : (
+            <div className="ml-auto flex shrink-0 items-center gap-0.5" aria-label="成图操作">
             <button
               type="button"
               className={cn(
@@ -207,7 +225,8 @@ function ShotCard({
               </button>
             )}
           </div>
-        )}
+          )}
+        </div>
       </figcaption>
     </figure>
   );

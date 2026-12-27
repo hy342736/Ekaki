@@ -1,8 +1,10 @@
+import { isLoopbackEndpoint } from '@/lib/comfyOutput';
 import { AESTHETIC_AXES, type ChatMessage, type ShotItem } from '@/types/studio';
 
-// Only emit known visual terms. Free-form prompts may also contain names, subjects or instructions.
+// Only emit known visual terms with real discriminative value. Avoid ubiquitous template tokens like "anime".
 const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> = {
   画风: {
+    '2.5D': /\b2\.5\s*d\b|2\.5d|厚涂半写实/,
     水彩: /水彩|\bwatercolou?rs?\b/,
     水墨: /水墨|\b(?:ink wash|sumi e)\b/,
     赛璐璐: /赛璐璐|\bcel shad(?:ing|ed)\b/,
@@ -12,7 +14,6 @@ const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> 
     素描: /素描|铅笔画|\b(?:pencil drawing|sketch)\b/,
     像素画: /像素画|\bpixel art\b/,
     平涂: /平涂|\bflat colou?rs?\b/,
-    动漫插画: /动漫风|日系插画|二次元|\banime\b/,
     半写实: /半写实|\bsemi ?realistic\b/,
     摄影写实: /摄影写实|\bphotorealis(?:m|tic)\b/,
   },
@@ -42,6 +43,8 @@ const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> 
     侧光: /侧光|\bside light(?:ing)?\b/,
     硬光: /硬光|\bhard light(?:ing)?\b/,
     剪影: /剪影|\bsilhouettes?\b/,
+    暗调氛围: /暗调|\b(?:low key|moody light(?:ing)?|dramatic shadow)\b/,
+    星夜微光: /星夜|星空|萤火|微光|\b(?:starlit|starry night|moonlit|glowing embers)\b/,
     体积光: /体积光|丁达尔|\b(?:volumetric light(?:ing)?|god rays)\b/,
     电影感光影: /电影(?:感|级)?(?:光影|布光)|\bcinematic light(?:ing)?\b/,
     黄金时刻: /黄金时刻|\bgolden hour\b/,
@@ -66,12 +69,73 @@ const vocabulary: Record<typeof AESTHETIC_AXES[number], Record<string, RegExp>> 
   },
 };
 
+function shortLoraName(filename: string): string {
+  const base = filename.split(/[\\/]/).pop() ?? filename;
+  return base.replace(/\.safetensors$|\.ckpt$/i, '');
+}
+
+export function aspectLabel(width: number, height: number): '横屏' | '竖屏' | '方图' {
+  if (!width || !height) return '方图';
+  if (width >= height * 1.15) return '横屏';
+  if (height >= width * 1.15) return '竖屏';
+  return '方图';
+}
+
+export function visualProfileCandidates(shots: ShotItem[]): ShotItem[] {
+  return shots.filter((shot) => {
+    if (!shot.rating || shot.rating === 3 || shot.status === 'generating' || shot.recipe?.refinement) return false;
+    if (!shot.output || shot.output.source || !/\.(?:png|webp|jpe?g)$/i.test(shot.output.filename) ||
+        !shot.comfyEndpoint || !isLoopbackEndpoint(shot.comfyEndpoint)) return false;
+    if (shot.rating >= 4) {
+      if (shot.status === 'dropped') return false;
+      return !shot.likedAs?.length || shot.likedAs.some((x) => x !== '角色');
+    }
+    return Boolean(shot.issues?.some((x) => x !== '局部瑕疵'));
+  });
+}
+
+export function selectVisualProfileSamples(shots: ShotItem[], limit = 8): ShotItem[] {
+  const candidates = visualProfileCandidates(shots);
+  const positives = candidates
+    .filter((shot) => (shot.rating ?? 0) >= 4)
+    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || b.round - a.round);
+  const negatives = candidates
+    .filter((shot) => (shot.rating ?? 0) <= 2)
+    .sort((a, b) => (a.rating ?? 5) - (b.rating ?? 5) || b.round - a.round);
+
+  const pickDiverse = (pool: ShotItem[], maxCount: number) => {
+    const chosen: ShotItem[] = [];
+    const seenSessions = new Set<string>();
+    const seenAspects = new Set<string>();
+    for (const pass of [0, 1]) {
+      for (const shot of pool) {
+        if (chosen.length >= maxCount || chosen.includes(shot)) continue;
+        const aspect = aspectLabel(shot.width, shot.height);
+        if (pass === 0 && seenSessions.has(shot.sessionId) && seenAspects.has(aspect)) continue;
+        chosen.push(shot);
+        seenSessions.add(shot.sessionId);
+        seenAspects.add(aspect);
+      }
+    }
+    return chosen;
+  };
+
+  const maxNeg = Math.min(2, negatives.length, Math.max(0, limit - 1));
+  const pickedPos = pickDiverse(positives, limit - maxNeg);
+  const pickedNeg = pickDiverse(negatives, limit - pickedPos.length);
+  return [...pickedPos, ...pickedNeg].slice(0, limit);
+}
+
 export function aestheticAdvice(shots: ShotItem[]) {
   const features = new Map<string, { axis: string; score: number; likes: number; dislikes: number }>();
+  let posTotal = 0;
+  let negTotal = 0;
   for (const { rating, status, recipe, imageRequest, likedAs, issues } of shots) {
     if (!rating || rating === 3 || status === 'generating' || recipe?.refinement) continue;
     const positive = rating >= 4;
-    if (positive ? status === 'dropped' : !issues?.length) continue;
+    if (positive ? status === 'dropped' : !issues?.some((issue) => issue !== '局部瑕疵')) continue;
+    if (positive) posTotal += 1;
+    else negTotal += 1;
     const axes = positive ? likedAs : issues;
     const triggers = new Set(recipe?.injectedTriggers?.map((word) => word.toLowerCase()));
     const prompt = [recipe?.style, recipe?.positive ?? imageRequest?.prompt].join(',').toLowerCase()
@@ -90,16 +154,90 @@ export function aestheticAdvice(shots: ShotItem[]) {
       }
     }
   }
-  const ranked = [...features].sort((a, b) => Math.abs(b[1].score) - Math.abs(a[1].score));
+  const totalRated = posTotal + negTotal;
+  const minPos = posTotal >= 6 ? Math.max(2, Math.ceil(posTotal * 0.08)) : 1;
+  const minNeg = negTotal >= 6 ? Math.max(2, Math.ceil(negTotal * 0.1)) : 1;
+  const minPosRatio = totalRated >= 6 ? 0.65 : 0.55;
+  const minNegRatio = totalRated >= 6 ? 0.55 : 0.5;
+  const qualified = [...features].filter(([, item]) => {
+    if (posTotal >= 10 && negTotal >= 3 && item.likes / posTotal > 0.8 && item.dislikes / negTotal > 0.8) {
+      return false;
+    }
+    return true;
+  });
+  const ranked = qualified.sort((a, b) => Math.abs(b[1].score) - Math.abs(a[1].score));
   return AESTHETIC_AXES.flatMap((axis) => {
     const terms = ranked.filter(([, item]) => item.axis === axis && item.score);
     const directions = [true, false].flatMap((positive) => {
-      const matches = terms.filter(([, item]) => (item.score > 0) === positive).slice(0, 3);
+      const matches = terms.filter(([, item]) => {
+        const total = item.likes + item.dislikes;
+        if (!total) return false;
+        if (positive) {
+          return item.score > 0 && item.likes >= minPos && item.likes / total >= minPosRatio;
+        }
+        return item.score < 0 && item.dislikes >= minNeg && item.dislikes / total >= minNegRatio;
+      }).slice(0, 3);
       const labels = matches.map(([term, item]) => term + '（' + (positive ? item.likes : item.dislikes) + ' 张）');
       return labels.length ? [(positive ? '偏好 ' : '少用 ') + labels.join('、')] : [];
     });
     return directions.length ? [axis + ' · ' + directions.join(' / ')] : [];
   });
+}
+
+export interface AestheticTasteSignals {
+  promptTrends: string[];
+  topStyleLoras: Array<{ name: string; count: number; avgRating: number }>;
+  preferredAspect?: { label: '横屏' | '竖屏' | '方图'; count: number; ratio: number };
+  ratedCount: number;
+}
+
+export function aestheticTasteSignals(shots: ShotItem[]): AestheticTasteSignals {
+  const promptTrends = aestheticAdvice(shots);
+  const loraStats = new Map<string, { name: string; count: number; ratingSum: number }>();
+  const aspectCounts = new Map<'横屏' | '竖屏' | '方图', number>();
+  let positiveTotal = 0;
+  let ratedCount = 0;
+
+  for (const shot of shots) {
+    if (!shot.rating || shot.status === 'generating' || shot.recipe?.refinement) continue;
+    ratedCount += 1;
+    if (shot.rating < 4 || shot.status === 'dropped') continue;
+    positiveTotal += 1;
+    const aspect = aspectLabel(shot.width, shot.height);
+    aspectCounts.set(aspect, (aspectCounts.get(aspect) ?? 0) + 1);
+    for (const lora of shot.recipe?.loras ?? []) {
+      if (!lora.enabled || lora.weight === 0 || lora.category === 'character') continue;
+      const name = shortLoraName(lora.filename);
+      const prev = loraStats.get(name) ?? { name, count: 0, ratingSum: 0 };
+      prev.count += 1;
+      prev.ratingSum += shot.rating;
+      loraStats.set(name, prev);
+    }
+  }
+
+  const topStyleLoras = [...loraStats.values()]
+    .filter((entry) => (positiveTotal >= 6 ? entry.count >= 2 : entry.count >= 1))
+    .map((entry) => ({
+      name: entry.name,
+      count: entry.count,
+      avgRating: Math.round((entry.ratingSum / entry.count) * 10) / 10,
+    }))
+    .sort((a, b) => b.count - a.count || b.avgRating - a.avgRating)
+    .slice(0, 5);
+
+  let preferredAspect: AestheticTasteSignals['preferredAspect'];
+  if (positiveTotal >= 3) {
+    const top = [...aspectCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] / positiveTotal >= 0.6) {
+      preferredAspect = {
+        label: top[0],
+        count: top[1],
+        ratio: Math.round((top[1] / positiveTotal) * 100),
+      };
+    }
+  }
+
+  return { promptTrends, topStyleLoras, preferredAspect, ratedCount };
 }
 
 export function aestheticInstructions(shots: ShotItem[], visualProfile?: string) {
@@ -109,7 +247,7 @@ export function aestheticInstructions(shots: ShotItem[], visualProfile?: string)
     '[个人审美建议]',
     '本轮要求、项目设定和手动偏好优先。仅参考符合当前场景的审美特征，单张信号仅供尝试。',
     visualProfile && '用户确认的视觉审美档案（优先于提示词统计）\n' + visualProfile,
-    advice.length > 0 && '已评分提示词统计\n' + advice.join('\n'),
+    advice.length > 0 && '高区分度评分特征统计\n' + advice.join('\n'),
   ].filter(Boolean).join('\n')];
 }
 

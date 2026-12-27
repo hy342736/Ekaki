@@ -327,6 +327,14 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     }
 }
 
+fn normalize_lora_rel_path(name: &str) -> String {
+    name.replace('\\', "/").trim_start_matches('/').to_string()
+}
+
+fn lora_basename(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or(name)
+}
+
 pub async fn resolve_card_lora(
     install_path: String,
     available: Vec<String>,
@@ -334,11 +342,17 @@ pub async fn resolve_card_lora(
 ) -> Result<Option<ResolvedLora>, String> {
     tokio::task::spawn_blocking(move || {
         for binding in bindings {
-            let preferred = available
+            let binding_norm = normalize_lora_rel_path(&binding.filename);
+            let binding_base = lora_basename(&binding.filename);
+            let exact_match = available
                 .iter()
-                .find(|name| name.eq_ignore_ascii_case(&binding.filename));
+                .find(|name| normalize_lora_rel_path(name).eq_ignore_ascii_case(&binding_norm));
+            let basename_match = available
+                .iter()
+                .find(|name| lora_basename(name).eq_ignore_ascii_case(binding_base));
+            let name_candidate = exact_match.or(basename_match);
             if binding.sha256.is_none() && binding.autov2.is_none() {
-                if let Some(filename) = preferred {
+                if let Some(filename) = name_candidate {
                     return Ok(Some(ResolvedLora {
                         filename: filename.clone(),
                         weight: binding.default_weight,
@@ -346,9 +360,10 @@ pub async fn resolve_card_lora(
                 }
                 continue;
             }
-            let paths = preferred
+            let paths = name_candidate
                 .into_iter()
-                .chain(available.iter().filter(|name| Some(*name) != preferred));
+                .chain(available.iter().filter(|name| Some(*name) != name_candidate));
+            let mut candidate_checked_locally = false;
             for filename in paths {
                 let Some(path) =
                     crate::models::find_local_safetensors(&install_path, &["loras"], filename)
@@ -356,6 +371,9 @@ pub async fn resolve_card_lora(
                     continue;
                 };
                 let hash = sha256_file(&path)?;
+                if Some(filename) == name_candidate {
+                    candidate_checked_locally = true;
+                }
                 let matched = match &binding.sha256 {
                     Some(expected) => hash.eq_ignore_ascii_case(expected),
                     None => binding
@@ -369,6 +387,12 @@ pub async fn resolve_card_lora(
                         weight: binding.default_weight,
                     }));
                 }
+            }
+            if let Some(filename) = name_candidate.filter(|_| !candidate_checked_locally) {
+                return Ok(Some(ResolvedLora {
+                    filename: filename.clone(),
+                    weight: binding.default_weight,
+                }));
             }
         }
         Ok(None)

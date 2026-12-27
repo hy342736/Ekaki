@@ -10,7 +10,7 @@ import { skill } from '@/skills';
 import { activeStack } from '@/lib/loraEvidence';
 import { needsPlanConfirmation, normalizePlanItems, requestedImageSizes, selectNextPlanItem, validatePlanForConfirm, reconcilePlanAfterRestart } from '@/lib/autoCreationPlanner';
 import { getLlmSettings } from '@/lib/tauri-ipc';
-import { planAutoCreationChecklist, PlanningExhausted } from '@/lib/studioAgent';
+import { clearAutoCreationCacheState, planAutoCreationChecklist, PlanningExhausted } from '@/lib/studioAgent';
 import { resolveMentions } from '@/lib/mentions';
 import { createComfyCapability } from '@/stores/comfyCapability';
 import { formatTimestamp } from '@/stores/comfyWorkflowResolver';
@@ -19,6 +19,21 @@ import type { AutoCreationSlice, StudioSliceCreator, StudioState } from '@/store
 
 const workers = new Set<string>();
 const planningControllers = new Map<string, AbortController>();
+const runApprovedMissingCardLoras = new Map<string, Set<string>>();
+
+function cleanupRunRuntimeState(runId: string, messageId?: string) {
+  runApprovedMissingCardLoras.delete(runId);
+  if (messageId) clearAutoCreationCacheState(messageId);
+}
+
+function getApprovedMissingCardLoras(runId: string) {
+  let approved = runApprovedMissingCardLoras.get(runId);
+  if (!approved) {
+    approved = new Set<string>();
+    runApprovedMissingCardLoras.set(runId, approved);
+  }
+  return approved;
+}
 
 function currentMemory(settings: AutoCreationSettingsSnapshot, state: StudioState) {
   const saved = settings.memoryInstructions ?? [];
@@ -140,10 +155,17 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
     while (true) {
       const state = get();
       const run = state.autoCreationRuns.find((item) => item.id === runId);
-      if (!run || run.status === 'stopped' || run.status === 'stopping') break;
-      if (run.status === 'planning' || run.status === 'awaiting_confirmation' || run.status === 'failed' || run.status === 'completed') break;
+      if (!run || run.status === 'stopped' || run.status === 'stopping') {
+        if (!run || run.status === 'stopped') cleanupRunRuntimeState(runId, run?.messageId);
+        break;
+      }
+      if (run.status === 'planning' || run.status === 'awaiting_confirmation' || run.status === 'failed' || run.status === 'completed') {
+        if (run.status === 'failed' || run.status === 'completed') cleanupRunRuntimeState(runId, run.messageId);
+        break;
+      }
 
       if (typeof run.count === 'number' && run.completedCount >= run.count) {
+        cleanupRunRuntimeState(runId, run.messageId);
         set((current) => ({
           autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
             ? { ...item, status: 'completed', error: undefined } : item),
@@ -155,10 +177,14 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
 
       if (run.currentShotId) {
         const result = await waitForShot(get, run.id, run.currentShotId);
-        if (result === 'stopped') break;
+        if (result === 'stopped') {
+          cleanupRunRuntimeState(runId, run.messageId);
+          break;
+        }
         if (result === 'cancelled') continue;
         if (result === 'failed') {
           const detail = '本张生成失败，请检查错误信息后重试或跳过。';
+          if (!run.currentPlanItemId) cleanupRunRuntimeState(runId, run.messageId);
           set((current) => ({
             autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
               ? {
@@ -195,6 +221,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
 
       const nextPlan = run.planConfirmed ? selectNextPlanItem(run.plan ?? []) : undefined;
       if (run.mode === 'checklist' && nextPlan?.kind === 'completed') {
+        cleanupRunRuntimeState(runId, run.messageId);
         const skipped = run.plan?.filter((item) => item.status === 'skipped').length ?? 0;
         set((current) => ({
           autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
@@ -216,6 +243,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
 
       const currentSession = state.sessions.find((session) => session.id === run.sessionId);
       if (!currentSession || currentSession.projectId !== run.projectId) {
+        cleanupRunRuntimeState(runId, run.messageId);
         set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
           ? { ...item, status: 'failed', error: '创作会话已删除。' } : item) }));
         break;
@@ -277,6 +305,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         dailyDate: new Date().toLocaleDateString('sv-SE'),
         compileStep: { id: `auto_${run.id}`, name: 'auto_creation', label: '自动设计本张画面', status: 'running' },
         updateMessage,
+        approvedMissingCardLoras: getApprovedMissingCardLoras(runId),
         generationOverrides: settings && {
           width: settings.width,
           height: settings.height,
@@ -301,7 +330,10 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           ...recentContext,
           signal: controller.signal,
           onRetry: (content) => updateMessage((message) => ({ ...message, content })),
-          memoryInstructions: settings && currentMemory(settings, state),
+          memoryInstructions: settings?.memoryInstructions,
+          aestheticInstructions: settings && !settings.excludedContext.includes('preferences')
+            ? aestheticInstructions(state.shots, state.visualProfile)
+            : undefined,
           recentRequests: settings?.recentRequests,
           researchBrief: settings?.researchBrief,
         });
@@ -309,6 +341,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         if ('error' in queued) throw new Error(String(queued.error));
         const currentRun = get().autoCreationRuns.find((item) => item.id === runId);
         if (!currentRun || currentRun.status === 'stopping' || currentRun.status === 'stopped') {
+          cleanupRunRuntimeState(runId, currentRun?.messageId ?? messageId);
           await get().interruptGeneration(queued.shotId);
           set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId && item.status === 'stopping'
             ? { ...item, status: 'stopped', currentShotId: undefined } : item) }));
@@ -321,7 +354,10 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         if (planningControllers.get(runId) === controller) planningControllers.delete(runId);
         updateMessage((message) => ({ ...message, toolSteps: message.toolSteps?.filter((step) => step.status !== 'running') }));
         const currentRun = get().autoCreationRuns.find((item) => item.id === runId);
-        if (!currentRun || currentRun.status === 'stopped' || currentRun.status === 'stopping') break;
+        if (!currentRun || currentRun.status === 'stopped' || currentRun.status === 'stopping') {
+          cleanupRunRuntimeState(runId, currentRun?.messageId ?? messageId);
+          break;
+        }
         if (controller.signal.aborted) {
           set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId ? {
             ...item,
@@ -333,6 +369,9 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           continue;
         }
         const detail = error instanceof Error ? error.message : String(error);
+        if (!currentRun.currentPlanItemId && !(error instanceof PlanningExhausted)) {
+          cleanupRunRuntimeState(runId, currentRun.messageId);
+        }
         set((current) => ({
           autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId && item.status !== 'stopped' && item.status !== 'stopping'
             ? {
@@ -382,6 +421,7 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
   deleteAutoCreationRun: (runId) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
     if (!run || !['completed', 'stopped', 'failed'].includes(run.status)) return;
+    cleanupRunRuntimeState(runId, run.messageId);
     set((state) => ({
       autoCreationRuns: state.autoCreationRuns.filter((item) => item.id !== runId),
       messages: state.messages.filter((message) => message.id !== run.messageId && message.id !== `msg_user_${runId}`),
@@ -440,8 +480,8 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
         id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile,
         portable: portable && { ...portable, reference_images: [] },
       }));
-    // Only freeze explicit settings. Scores are read again before each design.
-    const memoryInstructions = creativeMemoryInstructions({ ...state, shots: [], visualProfile: undefined }, session.projectId, state.excludedContext, session.id);
+    // Only freeze explicit settings. Scores are read again before each design and placed in the dynamic suffix.
+    const memoryInstructions = creativeMemoryInstructions(state, session.projectId, state.excludedContext, session.id, { includeAesthetic: false });
     const previous = !state.excludedContext.includes('history') && !state.excludedContext.includes('outputs')
       ? state.shots.find((shot) => shot.sessionId === session.id && shot.recipe && (shot.status === 'kept' || shot.status === 'neutral'))?.recipe
       : undefined;
@@ -580,6 +620,7 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
   stopAutoCreation: async (runId) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
     if (!run || ['completed', 'stopped', 'failed', 'stopping'].includes(run.status)) return;
+    cleanupRunRuntimeState(runId, run.messageId);
     set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? { ...item, status: 'stopping' } : item) }));
     planningControllers.get(runId)?.abort();
     if (run.currentShotId) await get().interruptGeneration(run.currentShotId);

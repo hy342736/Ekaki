@@ -102,7 +102,7 @@ def verify(page):
       j.style_prompt==='' && j.negative.includes('noise') && !j.negative.includes('旧负面_Furina')) &&
       !/芙宁娜|旧角色_Furina|旧画风_Furina|旧负面_Furina/.test(JSON.stringify(payloads))""")
     assert page.evaluate("""payloads.slice(-2).every(({body})=>{
-      const input=JSON.parse(body.messages.at(-1).content);
+      const input=JSON.parse((body.messages.length>=3 ? body.messages[1] : body.messages.at(-1)).content);
       return body.messages[0].content.includes('## 画面构思') && !JSON.stringify(body).includes('## Sources')
         && !body.messages[0].content.includes('rationale') && input.方言==='tag_based'
         && input.提示词规则==='fixture-dialect' && input.支持负面词;
@@ -203,13 +203,13 @@ def verify(page):
     page.evaluate("""() => {
       mode='chat';
       window.beforePicking=store.getState().shots;
-      const invalid=[{comfyEndpoint:'https://example.invalid'}, {output:{filename:'shot.webp',subfolder:''}},
+      const invalid=[{comfyEndpoint:'https://example.invalid'}, {output:{filename:'shot.txt',subfolder:''}},
         {rating:3}, {rating:2,issues:['局部瑕疵']}, {likedAs:['角色']}, {status:'dropped'},
         {recipe:{refinement:{mode:'inpaint'}}}, {output:{source:'image-api',filename:'api.png'}}];
       store.setState({shots:[old,...invalid.map((patch,i)=>({...old,id:'excluded'+i,...patch}))]});
     }""")
     analyze.click()
-    picker = page.get_by_role('dialog',name='选择评分图')
+    picker = page.get_by_role('dialog',name='选择评分图（正反对比）')
     assert picker.locator('button[aria-pressed]').count() == 1
     picker.get_by_role('button',name='旧图 · 5 星').click()
     assert page.evaluate("!readImages.length && !payloads.length")
@@ -229,6 +229,33 @@ def verify(page):
     page.evaluate("store.setState({shots:beforePicking})")
     assert page.evaluate("memory().includes('蓝紫调的散射光') && !memory(['preferences']).includes('散射光')")
     print("PASS consent, no model, invalid result, selected pixels only, editable preview and context opt-out")
+    assert page.evaluate("""async () => {
+      const { aestheticAdvice, selectVisualProfileSamples } = await import('/src/lib/aestheticMemory.ts');
+      const base = beforePicking[0];
+      const noisyShots = [
+        ...Array.from({length: 10}, (_, i) => ({
+          ...base, id:'pos_'+i, rating:5, status:'kept', likedAs:['画风','色彩'],
+          recipe:{...base.recipe, positive:'anime, masterpiece, watercolors, ' + (i === 0 ? 'monochrome' : 'warm colors')},
+        })),
+        ...Array.from({length: 4}, (_, i) => ({
+          ...base, id:'neg_'+i, rating:1, status:'dropped', issues:['构图'],
+          recipe:{...base.recipe, positive:'anime, wide shot'},
+        })),
+      ];
+      const adv = aestheticAdvice(noisyShots).join(' ');
+      const picked = selectVisualProfileSamples(noisyShots, 8);
+      return !adv.includes('动漫插画') && !adv.includes('单色') && adv.includes('暖色调')
+        && picked.filter(s=>s.rating>=4).length===6 && picked.filter(s=>s.rating<=2).length===2;
+    }""")
+    page.get_by_role('button',name='增量更新档案').click()
+    merge_picker = page.get_by_role('dialog',name='选择评分图（正反对比）')
+    assert merge_picker.get_by_role('radio',name='增量更新档案').get_attribute('aria-checked') == 'true'
+    merge_picker.get_by_role('button',name='智能选样（正反对比）').click()
+    merge_picker.get_by_role('button',name='确认发送并分析（1）').click()
+    page.get_by_label('审美档案内容').wait_for()
+    assert page.evaluate("JSON.stringify(payloads.at(-1)).includes('原有审美档案') && JSON.stringify(payloads.at(-1)).includes('蓝紫调的散射光')")
+    page.get_by_role('button',name='取消').click()
+    print("PASS noise filtering, contrast sample selection, and incremental visual profile merge")
     page.evaluate("""async () => {
       store.getState().setNavSection('workspace');
       mode='draw'; jobs.length=0; payloads.length=0;
@@ -239,7 +266,7 @@ def verify(page):
     }""")
     page.wait_for_function("jobs.length===2")
     assert page.evaluate("""payloads.every(({body})=>{
-      const input=JSON.parse(body.messages.at(-1).content);
+      const input=JSON.parse((body.messages.length>=3 ? body.messages[1] : body.messages.at(-1)).content);
       return body.messages[0].content.includes('## 画面构思') && input.方言==='tag_based'
         && input.提示词规则==='fixture-dialect' && input.支持负面词;
     })""")
@@ -257,7 +284,7 @@ def verify(page):
         folder_type:'output',filename:'2.png',subfolder:'',duration_sec:1});
     }""")
     page.wait_for_function("jobs.length===3")
-    assert page.evaluate("""!JSON.stringify(payloads.at(-1)).includes('个人审美建议') &&
+    assert page.evaluate("""!JSON.stringify(payloads.at(-1)).includes('[个人审美建议]') && !('个人审美建议' in JSON.parse(payloads.at(-1).body.messages.at(-1).content)) &&
       !JSON.parse(payloads.at(-1).body.messages.at(-1).content).同底模高分搭配.length""")
     page.evaluate("store.getState().stopAutoCreation(store.getState().autoCreationRuns.at(-1).id)")
     assert page.evaluate("!externalSearches.length"), page.evaluate("externalSearches")

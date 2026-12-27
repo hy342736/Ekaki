@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { BUILTIN_PROFILES } from '@/data/modelProfiles';
 import { samplingLimits } from '@/lib/generationOverrides';
-import { aestheticAdvice } from '@/lib/aestheticMemory';
+import { aestheticTasteSignals } from '@/lib/aestheticMemory';
 import {
   addAvoidRule,
   deleteAvoidRule,
@@ -53,7 +53,7 @@ function formatRuleTime(iso: string): string {
 
 export function MemorySettingsSection() {
   const shots = useStudioStore((s) => s.shots);
-  const advice = aestheticAdvice(shots);
+  const tasteSignals = aestheticTasteSignals(shots);
   const userPreferences = useStudioStore((s) => s.userPreferences);
   const setUserPreferences = useStudioStore((s) => s.setUserPreferences);
   const avoidRules = useStudioStore((s) => s.avoidRules);
@@ -224,15 +224,27 @@ export function MemorySettingsSection() {
           />
         </label>
 
-        <section aria-label="个人审美建议" className="space-y-1 text-xs leading-5 text-ink-secondary">
-          <h4 className="font-medium text-ink">个人审美建议</h4>
-          {advice.map((line) => <p key={line}>{line}</p>)}
-          <p className="text-ink-muted">{advice.length
-            ? '根据图库评分和提示词归纳。改分或清除评分即可更新。'
-            : '给成图打分，Ekaki 会从提示词中归纳你喜欢的画风、构图和光影。'}</p>
-        </section>
-
         <VisualProfile />
+
+        <section aria-label="个人审美建议" className="space-y-1.5 text-xs leading-5 text-ink-secondary">
+          <h4 className="font-medium text-ink">个人审美建议</h4>
+          {tasteSignals.preferredAspect && (
+            <p>
+              画幅倾向 · 偏好 {tasteSignals.preferredAspect.label}（{tasteSignals.preferredAspect.count} 张，占比 {tasteSignals.preferredAspect.ratio}%）
+            </p>
+          )}
+          {tasteSignals.topStyleLoras.length > 0 && (
+            <p>
+              高分风格搭配 · {tasteSignals.topStyleLoras.map((item) => `${item.name}（均分 ${item.avgRating}，${item.count} 张）`).join('、')}
+            </p>
+          )}
+          {tasteSignals.promptTrends.map((line) => <p key={line}>{line}</p>)}
+          <p className="text-ink-muted">
+            {tasteSignals.promptTrends.length || tasteSignals.topStyleLoras.length || tasteSignals.preferredAspect
+              ? '已过滤模板通用词与偶发噪点，仅展示高区分度信号。完整品味请以上方「视觉审美档案」为准。'
+              : '积累更多正反对比评分后，此处会自动提炼画幅倾向、高分风格搭配与高区分度特征。'}
+          </p>
+        </section>
 
         <div className="flex flex-col gap-1.5">
           <span className="text-[12px] font-medium text-ink-secondary">默认画幅预设</span>

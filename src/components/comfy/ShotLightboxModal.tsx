@@ -30,8 +30,11 @@ import { canInpaintShot, canRefineShot } from '@/stores/gallery';
 import { useStudioStore } from '@/stores/studioStore';
 import type { PortableCard } from '@/types/studio';
 
-function revealCardForm(form: HTMLFormElement | null) {
-  form?.scrollIntoView({ block: 'start' });
+function revealSubpanel(element: HTMLElement | null) {
+  if (!element) return;
+  window.requestAnimationFrame(() => {
+    element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
 }
 
 export function ShotLightboxModal() {
@@ -390,7 +393,12 @@ export function ShotLightboxModal() {
                     type="button"
                     aria-expanded={panel === 'share'}
                     onClick={() => setPanel(panel === 'share' ? undefined : 'share')}
-                    className="inline-flex h-7 items-center gap-1 rounded-control border border-border-subtle bg-app px-2 text-[11.5px] font-medium text-ink-secondary hover:border-primary hover:text-primary-text"
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1 rounded-control border px-2 text-[11.5px] font-medium transition-colors',
+                      panel === 'share'
+                        ? 'border-primary bg-primary-soft text-primary-text'
+                        : 'border-border-subtle bg-app text-ink-secondary hover:border-primary hover:text-primary-text',
+                    )}
                   >
                     <Share2 className="size-3.5" aria-hidden="true" />
                     <span>分享导出</span>
@@ -399,7 +407,12 @@ export function ShotLightboxModal() {
                     type="button"
                     aria-expanded={panel === 'card'}
                     onClick={() => panel === 'card' ? setPanel(undefined) : openCard()}
-                    className="inline-flex h-7 items-center gap-1 rounded-control border border-border-subtle bg-app px-2 text-[11.5px] font-medium text-ink-secondary hover:border-primary hover:text-primary-text"
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1 rounded-control border px-2 text-[11.5px] font-medium transition-colors',
+                      panel === 'card'
+                        ? 'border-primary bg-primary-soft text-primary-text'
+                        : 'border-border-subtle bg-app text-ink-secondary hover:border-primary hover:text-primary-text',
+                    )}
                   >
                     <Sparkles className="size-3.5" aria-hidden="true" />
                     <span>存为卡片</span>
@@ -411,7 +424,7 @@ export function ShotLightboxModal() {
             {preview && <FileExportDialog data={preview} onClose={() => setPreview(undefined)} />}
             {/* Share Export Subpanel */}
             {panel === 'share' && (
-              <div className="space-y-2 rounded-control border border-border-subtle bg-app p-2.5">
+              <div ref={revealSubpanel} className="space-y-2 rounded-control border border-border-subtle bg-app p-2.5">
                 <p className="text-[11.5px] font-semibold text-ink">选择要带走的内容</p>
                 <div className="flex flex-col gap-1.5">
                   <button
@@ -442,7 +455,7 @@ export function ShotLightboxModal() {
 
             {/* Save as Style/Character Card Subpanel */}
             {cardDraft && panel === 'card' && (
-              <form ref={revealCardForm}
+              <form ref={revealSubpanel}
                 className="min-w-0 space-y-2 border-t border-border-subtle pt-2.5 text-xs text-ink-secondary"
                 onSubmit={(e) => {
                   e.preventDefault();

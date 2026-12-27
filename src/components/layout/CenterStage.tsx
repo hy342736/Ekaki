@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCreationFiles } from './CreationFiles';
 import { ArrowDown, BookOpen, FolderOpen, Palette, PanelRight, PanelRightOpen, Repeat, Sparkles } from 'lucide-react';
+import { ChatMessageNavigator } from '@/components/chat/ChatMessageNavigator';
 import { ChatTurnItem } from '@/components/chat/ChatTurnItem';
 import { ToolStepsTrace } from '@/components/chat/ToolStepsTrace';
 import { ComfyOutputStage } from '@/components/comfy/ComfyOutputStage';
@@ -60,7 +61,24 @@ export function CenterStage() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottom = useRef(true);
   const previousScrollTop = useRef(0);
+  const highlightTimerRef = useRef<number | null>(null);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const jumpToUserMessage = useCallback((messageId: string) => {
+    const node = scrollRef.current?.querySelector<HTMLElement>(`[data-user-message-id="${CSS.escape(messageId)}"]`);
+    if (!node) return;
+    pinnedToBottom.current = false;
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMessageId(messageId);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId((current) => (current === messageId ? null : current));
+      highlightTimerRef.current = null;
+    }, 1400);
+  }, []);
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+  }, []);
   const [cardDraft, setCardDraft] = useState<ReferenceCardDraft>();
   const saveCard = useCallback((draft: ReferenceCardDraft) => {
     setCardDraft(draft);
@@ -430,10 +448,20 @@ export function CenterStage() {
                     >
                       <div className="mx-auto flex w-full max-w-[740px] flex-col gap-8">
                         {sessionMessages.map((msg) => (
-                          <ChatTurnItem key={msg.id} msg={msg} onSaveCard={saveCard} />
+                          <ChatTurnItem
+                            key={msg.id}
+                            msg={msg}
+                            onSaveCard={saveCard}
+                            highlighted={highlightedMessageId === msg.id}
+                          />
                         ))}
                       </div>
                     </div>
+                    <ChatMessageNavigator
+                      messages={sessionMessages}
+                      scrollContainerRef={scrollRef}
+                      onJumpToMessage={jumpToUserMessage}
+                    />
                     {showJumpLatest && (
                       <button
                         type="button"

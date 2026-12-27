@@ -216,17 +216,18 @@ def verify(page):
       lastRun().mode==='series' && JSON.stringify(plans[0]).includes('主题系列')"""), page.evaluate("jobs[0]")
     print("PASS ten serial images, fixed settings, changing compatible LoRAs, frozen session direction")
     assert page.evaluate("""() => {
-      const inputs = plans.map(p=>p.messages.at(-1).content);
-      const prefix = inputs[0].split('"已完成张数"')[0];
-      const latest = inputs[9];
+      const staticInputs = plans.map(p=>p.messages[1].content);
+      const dynamicInputs = plans.map(p=>p.messages.at(-1).content);
+      const latest = dynamicInputs[9];
       const parsed = JSON.parse(latest);
       const shots = store.getState().shots;
       const prompts = lastRun().shotIds.slice(0, 9).map(id => shots.find(s=>s.id===id).recipe.positive.slice(0, 220));
       return plans.every(p=>p.messages[0].content===plans[0].messages[0].content && JSON.stringify(p.tools)===JSON.stringify(plans[0].tools))
-        && prefix.includes('候选LoRA') && inputs.every((s,i)=>s.startsWith(prefix) && JSON.parse(s).已完成张数===i)
-        && inputs.filter(s=>JSON.parse(s).创作方向.startsWith('延续偏好')).length===7
-        && inputs.flatMap((s,i)=>JSON.parse(s).创作方向.startsWith('探索变化') ? [i+1] : []).join(',')==='3,6,9'
-        && inputs.every(s=>JSON.parse(s).创作方向.includes('系列一致性') && !JSON.parse(s).创作方向.includes('LoRA'))
+        && staticInputs.every(s=>s===staticInputs[0] && s.includes('候选LoRA') && !s.includes('已完成张数'))
+        && dynamicInputs.every((s,i)=>JSON.parse(s).已完成张数===i)
+        && dynamicInputs.filter(s=>JSON.parse(s).创作方向.startsWith('延续偏好')).length===7
+        && dynamicInputs.flatMap((s,i)=>JSON.parse(s).创作方向.startsWith('探索变化') ? [i+1] : []).join(',')==='3,6,9'
+        && dynamicInputs.every(s=>JSON.parse(s).创作方向.includes('系列一致性') && !JSON.parse(s).创作方向.includes('LoRA'))
         && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===9
         && prompts.every(prompt => latest.split(prompt).length===2)
         && parsed.近期反馈.every(item => item.loras?.some(l=>l.filename==='rin.safetensors' && l.weight===0.72));
@@ -242,8 +243,8 @@ def verify(page):
         page.wait_for_function("i=>lastRun().completedCount===i", arg=index+1)
     assert page.evaluate("lastRun().status==='completed' && jobs[10].width===1920 && jobs[10].height===1080 && jobs[11].width===1080 && jobs[11].height===1920")
     assert page.evaluate("""plans.slice(-2).every(p=>{
-      const text=p.messages.at(-1).content;
-      return text.indexOf('用户指定可选成图尺寸')>text.indexOf('候选LoRA');
+      const staticText=p.messages[1].content;
+      return staticText.includes('用户指定可选成图尺寸') && staticText.includes('候选LoRA');
     })""")
     page.evaluate("window.mixedSizeTask=false")
     print("PASS typed explicit pixels choose from the requested per-image sizes")
@@ -429,12 +430,16 @@ def verify(page):
     }""")
     page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
     assert page.evaluate("""() => {
+      const firstRequest = plans.at(-2);
       const request = plans.at(-1);
       const content = request.messages.at(-1).content;
       const parsed = JSON.parse(content);
       const prompt1 = store.getState().shots.find(s=>s.id===firstAestheticShotId).recipe.positive.slice(0, 350);
       const item = parsed.近期反馈?.[0];
-      return request.messages[0].content.includes('偏爱清透柔光')
+      return request.messages[0].content === firstRequest.messages[0].content
+        && request.messages[1].content === firstRequest.messages[1].content
+        && !request.messages[0].content.includes('偏爱清透柔光')
+        && JSON.stringify(parsed.个人审美建议 ?? []).includes('偏爱清透柔光')
         && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===1
         && item.rating===5 && item.likedAs?.includes('光影') && item.prompt===prompt1
         && item.loras?.some(l=>l.filename==='rin.safetensors' && l.weight===0.72)
@@ -475,6 +480,7 @@ def verify(page):
       const parsed = JSON.parse(content);
       const prompt = store.getState().shots.find(s=>s.id===noPrefShotId).recipe.positive.slice(0, 350);
       return !request.messages[0].content.includes('偏爱清透柔光')
+        && !('个人审美建议' in parsed)
         && !('近期反馈' in parsed) && !('创作方向' in parsed)
         && parsed.近期已生成画面.length===1 && parsed.近期已生成画面[0]===prompt
         && content.split(prompt).length===2;
@@ -520,6 +526,79 @@ def verify(page):
     page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
     page.wait_for_function("lastRun().status==='stopped'")
     print("PASS auto-creation exits NEW_CREATION_EXCLUDED and retains prior auto-creation request")
+
+    # Verify gpt-6.3-astra Responses cache breakpoint & cross-shot turn_state reuse during auto-creation.
+    page.evaluate(r"""() => {
+      window.respRequests = [];
+      window.prevInvoke = __TAURI_INTERNALS__.invoke;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'get_llm_settings' && args.role === 'planner') {
+          const r = await prevInvoke(cmd, args);
+          return {...r, config: {...r.config, api: 'openai-responses', model: 'gpt-6.3-astra', context_window: 128000}};
+        }
+        if (cmd !== 'fetch_llm_completion') return prevInvoke(cmd, args);
+        const {request: q, channel: c} = args;
+        respRequests.push(q);
+        const n = respRequests.length;
+        const item = {type:'function_call',name:'compiled_prompt',arguments:JSON.stringify({positive:'cache test '+n,negative:'',steps:20,cfg:4,loras:[]}),id:'fc_'+n,call_id:'call_'+n,status:'completed'};
+        const response = {id:'resp_'+n,model:'gpt-6.3-astra',status:'completed',output:[item],usage:{input_tokens:1000,output_tokens:20,total_tokens:1020}};
+        const events = [
+          {type:'response.created',response:{...response,output:[],status:'in_progress'}},
+          {type:'response.output_item.added',item:{...item,arguments:''}},
+          {type:'response.output_item.done',item},{type:'response.completed',response},
+        ];
+        c.onmessage({type:'headers',status:200,content_type:'text/event-stream',turn_state:'auto-route-'+n});
+        c.onmessage({type:'chunk',bytes:new TextEncoder().encode(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''))});
+        c.onmessage({type:'done'});
+      };
+      store.setState({excludedContext:[], visualProfile:'旧档案'});
+    }""")
+    page.evaluate("store.getState().createAutoCreation('缓存断点测试', 2)")
+    queued()
+    page.evaluate("finish(); store.setState({ visualProfile: '新档案' })")
+    page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().status==='completed'")
+    assert page.evaluate("""() => {
+      const [r1, r2] = respRequests;
+      const static1 = r1.body.input.at(-2), dynamic1 = r1.body.input.at(-1);
+      const static2 = r2.body.input.at(-2), dynamic2 = r2.body.input.at(-1);
+      return respRequests.length === 2
+        && r1.turn_state === null && r2.turn_state === 'auto-route-1'
+        && static1.content[0].prompt_cache_breakpoint?.mode === 'explicit'
+        && static2.content[0].prompt_cache_breakpoint?.mode === 'explicit'
+        && static1.content[0].text === static2.content[0].text
+        && !dynamic1.content[0].text.includes('新档案')
+        && dynamic2.content[0].text.includes('新档案');
+    }"""), page.evaluate("respRequests")
+    page.evaluate("__TAURI_INTERNALS__.invoke = prevInvoke")
+    print("PASS auto-creation explicit cache breakpoint, frozen static prefix across live ratings, and turn_state reuse")
+
+    # Verify missing card LoRA approval only prompts once per auto-creation run.
+    page.evaluate(r"""() => {
+      window.missingCardPrompts = 0;
+      const s = store.getState();
+      const missingCard = {
+        ...s.characters[0], id:'style-missing', kind:'style', name:'缺失卡片', triggerWord:'缺失卡片',
+        portable:{schema_version:'1.0',type:'style',id:'style-missing',name:'缺失卡片',trigger_word:'缺失卡片',
+          appearance_tags:[],negative_avoid:[],reference_images:[],
+          loras:[{filename:'missing/nonexistent.safetensors',default_weight:0.5}]},
+      };
+      store.setState({
+        characters:[missingCard], inheritedCardIds:[], excludedContext:[], agentPermissionMode:'ask',
+        selectedLoras:[], autoLoras:true,
+      });
+    }""")
+    page.evaluate("void store.getState().createAutoCreation('@画风卡/缺失卡片 连抽测试', 2)")
+    page.get_by_role("button", name="仅允许这次").click()
+    page.get_by_role("button", name="仅本次跳过").click()
+    queued()
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId", timeout=8000)
+    assert page.get_by_role("button", name="仅本次跳过").count() == 0
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().status==='completed'", timeout=8000)
+    print("PASS auto-creation remembers skipped missing card LoRAs for the whole run")
 
 
 if __name__ == "__main__":

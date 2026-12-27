@@ -155,3 +155,68 @@ fn detects_both_workflow_and_card_without_rewriting_legacy_png() {
     assert_eq!(decode_card(&clean).unwrap().name, "Sky");
     assert!(!dir.exists());
 }
+
+#[tokio::test]
+async fn resolve_card_lora_matches_remote_linux_path_when_local_file_is_absent() {
+    let missing_root = std::env::temp_dir().join(format!("ekaki-missing-{}", uuid::Uuid::new_v4()));
+    let binding = CardLora {
+        filename: r"krea2\二次元画风\Krea2Rella_c1-st8000.safetensors".into(),
+        sha256: Some("0".repeat(64)),
+        autov2: None,
+        civitai_url: None,
+        base_family: None,
+        default_weight: 0.65,
+    };
+    let available = vec![
+        "krea2/other.safetensors".into(),
+        "krea2/Krea2Rella_c1-st8000.safetensors".into(),
+    ];
+    let resolved = resolve_card_lora(missing_root.to_string_lossy().into(), available, vec![binding])
+        .await
+        .unwrap()
+        .expect("should match remote linux path by basename when local file does not exist");
+    assert_eq!(resolved.filename, "krea2/Krea2Rella_c1-st8000.safetensors");
+    assert_eq!(resolved.weight, 0.65);
+}
+
+#[tokio::test]
+async fn resolve_card_lora_rejects_local_file_with_mismatched_sha256() {
+    let root = std::env::temp_dir().join(format!("ekaki-lora-hash-{}", uuid::Uuid::new_v4()));
+    let lora_dir = root.join("models").join("loras").join("krea2");
+    fs::create_dir_all(&lora_dir).unwrap();
+    fs::write(lora_dir.join("Krea2Rella_c1-st8000.safetensors"), b"actual-bytes").unwrap();
+    let binding = CardLora {
+        filename: r"krea2\Krea2Rella_c1-st8000.safetensors".into(),
+        sha256: Some("f".repeat(64)),
+        autov2: None,
+        civitai_url: None,
+        base_family: None,
+        default_weight: 0.5,
+    };
+    let available = vec!["krea2/Krea2Rella_c1-st8000.safetensors".into()];
+    let resolved = resolve_card_lora(root.to_string_lossy().into(), available, vec![binding])
+        .await
+        .unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert!(resolved.is_none());
+}
+
+#[tokio::test]
+async fn resolve_card_lora_matches_across_subdirectories_without_hash() {
+    let missing_root = std::env::temp_dir().join(format!("ekaki-nohash-{}", uuid::Uuid::new_v4()));
+    let binding = CardLora {
+        filename: r"krea2\二次元画风\kieed_v1_epoch20.safetensors".into(),
+        sha256: None,
+        autov2: None,
+        civitai_url: None,
+        base_family: None,
+        default_weight: 0.4,
+    };
+    let available = vec!["krea2/kieed_v1_epoch20.safetensors".into()];
+    let resolved = resolve_card_lora(missing_root.to_string_lossy().into(), available, vec![binding])
+        .await
+        .unwrap()
+        .expect("should match across subdirs and path separators without hash");
+    assert_eq!(resolved.filename, "krea2/kieed_v1_epoch20.safetensors");
+    assert_eq!(resolved.weight, 0.4);
+}

@@ -1,5 +1,6 @@
 """Run with a Vite URL. Only Tauri commands are simulated."""
 import os
+import re
 import sys
 from playwright.sync_api import expect, sync_playwright
 
@@ -197,4 +198,75 @@ with sync_playwright() as pw:
     page.reload(wait_until='networkidle')
     expect(low).to_have_attribute('aria-pressed','false')
     print('PASS workspace save and reload preserve the rating and its removal without image data')
+
+    # Regression checks for #2 (grid card figcaption overlap), #3 (opaque top toast), #4 (Orca message navigator), #5 (share export reveal).
+    page.set_viewport_size({'width': 1360, 'height': 860})
+    page.evaluate(studio_store)
+    page.evaluate("""() => {
+      const s = store.getState();
+      const sid = s.activeSessionId;
+      const base = s.shots[0];
+      const shots = Array.from({length: 6}, (_, i) => ({
+        ...base, id: 'grid_'+i, sessionId: sid, status: 'neutral', rating: i === 2 ? 4 : undefined,
+        likedAs: i === 2 ? ['构图'] : undefined, width: 1920, height: 1080, seed: 1924647400 + i,
+        modelShort: 'krea2_turbo_fp8_scaled',
+        recipe: {positive: 'cinematic anime wallpaper '+i, negative: '', steps: 8, cfg: 1, width: 1920, height: 1080, loras: [], checkpoint: 'krea2_turbo_fp8_scaled.safetensors', supportsNegative: false, workflowJson: '{}'},
+      }));
+      store.setState({shots, sessionTab: 'gallery', outputView: 'grid'});
+    }""")
+    page.wait_for_selector('[data-gallery-shot="grid_0"]')
+    assert page.evaluate("""() => {
+      const card = document.querySelector('[data-gallery-shot="grid_0"] figcaption');
+      const meta = card.children[0].getBoundingClientRect();
+      const controls = card.children[1].getBoundingClientRect();
+      return meta.bottom <= controls.top + 1 && meta.height < 60 && meta.width > 120;
+    }"""), 'grid card metadata overlapped rating row'
+    print('PASS #2 grid card metadata stays on its own row without overlapping rating stars')
+
+    page.evaluate("store.getState().showToast('已将 3 版方案全部提交队列', 'keep')")
+    toast = page.get_by_role('status').first
+    expect(toast).to_be_visible()
+    assert page.evaluate("""() => {
+      const el = document.querySelector('[role="status"]');
+      const rect = el.getBoundingClientRect();
+      const bg = getComputedStyle(el).backgroundColor;
+      return rect.top < 120 && !bg.includes('rgba(');
+    }"""), 'toast must sit at top with opaque backing'
+    print('PASS #3 global toast sits near top with opaque backing')
+
+    page.evaluate("store.getState().openLightbox('grid_0')")
+    dialog = page.get_by_role('dialog', name='成图详情灯箱')
+    share_btn = dialog.get_by_role('button', name='分享导出', exact=True)
+    share_btn.click()
+    expect(share_btn).to_have_attribute('aria-expanded', 'true')
+    expect(share_btn).to_have_class(re.compile(r'\bborder-primary\b'))
+    expect(dialog.get_by_text('选择要带走的内容', exact=True)).to_be_in_viewport()
+    page.evaluate("store.getState().closeLightbox()")
+    print('PASS #5 share export button highlights and scrolls subpanel into view')
+
+    page.evaluate("""() => {
+      const sid = store.getState().activeSessionId;
+      const msgs = [];
+      for (let i = 1; i <= 10; i++) {
+        msgs.push({id: 'u_'+i, sessionId: sid, role: 'user', content: (i === 2 ? '目标历史句：海边黄昏' : '第 '+i+' 条测试消息 ') + '补充内容 '.repeat(25), timestamp: '22:0'+Math.min(i,9)});
+        msgs.push({id: 'a_'+i, sessionId: sid, role: 'assistant', content: '回复内容 '.repeat(45), timestamp: '22:0'+Math.min(i,9)});
+      }
+      store.setState({sessionTab: 'chat', messages: msgs});
+    }""")
+    nav = page.get_by_test_id('chat-message-navigator')
+    expect(nav).to_be_visible()
+    nav.hover()
+    search = nav.get_by_label('筛选你的消息')
+    expect(search).to_be_visible()
+    search.fill('海边黄昏')
+    target_row = nav.get_by_role('dialog').get_by_role('button', name='目标历史句：海边黄昏', exact=False)
+    expect(target_row).to_be_visible()
+    target_row.click()
+    page.wait_for_timeout(300)
+    assert page.evaluate("""() => {
+      const el = document.querySelector('[data-user-message-id="u_2"] > div');
+      return !!el && el.className.includes('ring-2');
+    }""")
+    print('PASS #4 chat message navigator displays, filters, jumps and highlights target user bubble')
+
     browser.close()
