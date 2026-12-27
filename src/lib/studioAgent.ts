@@ -711,6 +711,10 @@ const toolResultRef = Type.Object({
   artifactId: Type.String(),
 });
 
+function visibleText(text: string): string {
+  return text.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+}
+
 export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   const { route } = turn;
   const agent = createAgent(route.config, null, 'planner', turn.instructions, turn.tools, route.id, turn.reasoning, turn.sessionId);
@@ -723,6 +727,7 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   let requestedToolAgain = false;
   let truncatedAttempts = 0;
   let truncated = false;
+  let hitLengthLimit = false;
   const skippedCalls = new Set<string>();
   let lastText = '';
   agent.finishTurn = ({ message, toolResults }) => {
@@ -753,13 +758,16 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   agent.subscribe((event) => {
     if ((event.type === 'message_update' || event.type === 'message_end') && event.message.role === 'assistant') {
       const text = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
-      if (text.trim()) {
+      if (visibleText(text)) {
         lastText = text;
         turn.onText(text);
       }
     }
-    if (event.type === 'message_end' && event.message.role === 'assistant' && event.message.stopReason === 'length') {
-      for (const part of event.message.content) if (part.type === 'toolCall') skippedCalls.add(part.id);
+    if (event.type === 'message_end' && event.message.role === 'assistant') {
+      hitLengthLimit = event.message.stopReason === 'length';
+      if (hitLengthLimit) {
+        for (const part of event.message.content) if (part.type === 'toolCall') skippedCalls.add(part.id);
+      }
     }
     if (event.type !== 'tool_execution_start' && event.type !== 'tool_execution_end') return;
 
@@ -810,6 +818,9 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   if (turn.signal?.aborted) throw new Error('已停止当前回复。');
 
   if (truncated) throw new Error('方案超过模型输出上限，已尝试精简两次。请在设置的对话 API 中调高最大输出，或减少一次生成的方案数。');
+  if (!truncated && hitLengthLimit && !submittedTask && !completedRequiredTool && !visibleText(lastText)) {
+    throw new Error('模型思考或回复达到输出上限而被截断。请在设置的「对话 API」中调高该模型的「最大输出 token 数」，或降低思考档位后重试。');
+  }
   const transcript = agent.state.messages.slice(turnStart).filter((message) =>
     (message.role === 'assistant' && message.stopReason !== 'length') ||
     (message.role === 'toolResult' && !skippedCalls.has(message.toolCallId)),

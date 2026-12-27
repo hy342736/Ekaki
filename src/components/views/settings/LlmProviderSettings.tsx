@@ -10,6 +10,7 @@ import {
   deleteLlmProvider, fetchLlmModels, isTauriRuntime, listLlmServices, saveLlmProvider, selectLlmService,
   type LlmApi, type LlmProviderModelInput, type LlmRole, type LlmSettings,
 } from '@/lib/tauri-ipc';
+import { useStudioStore } from '@/stores/studioStore';
 
 const protocols = [
   { id: 'openai-completions', label: 'OpenAI Chat Completions' },
@@ -162,14 +163,17 @@ export function LlmProviderSettings({ role }: { role: LlmRole }) {
     const saved = await saveLlmProvider(provider.id, provider.name, provider.baseUrl, provider.api, models, provider.key || null, role);
     const savedModels = saved.services.filter((item) => item.provider_id === saved.saved_provider_id);
     setCatalog(saved);
-    openEditor(savedModels);
     const target = savedModels.find((item) => item.id === testModel) ?? savedModels[0];
     setTestModel(target.id);
     if (checkTools) {
+      openEditor(savedModels);
       const { testStudioAgent } = await import('@/lib/studioAgent');
       await testStudioAgent(target.config, null, role, target.id);
     }
-    setFeedback({ text: checkTools ? '已保存，工具调用测试通过。' : '已保存模型目录。' });
+    setDraft(undefined);
+    const message = checkTools ? '已保存，工具调用测试通过。' : '已保存模型目录。';
+    setFeedback({ text: message });
+    useStudioStore.getState().showToast(checkTools ? '已保存，工具调用测试通过' : '已保存模型配置', 'keep');
   }
 
   const disabled = !isTauriRuntime() || Boolean(busy);
