@@ -1,5 +1,50 @@
 import type { ContextSource } from '@/lib/creativeMemory';
 import type { CharacterCard, Composition, LoraSelection, PipelineMode } from '@/types/studio';
+import type { ShotConcept, SlotSourceKind, FeatureKey } from '@/types/taste';
+
+export interface MicroBatchSeed {
+  slotIndex: number;
+  allocatedSlots: Partial<Record<FeatureKey, string>>;
+  slotSource: Partial<Record<FeatureKey, SlotSourceKind>>;
+  scene: string;
+  action: string;
+  props: string[];
+  mood: string;
+  hook: string;
+  diffFrom: string;
+}
+
+export interface SeriesBibleAct {
+  index: number;
+  name: string;
+  beat: string;
+  location: string;
+  cameraAngle: string;
+  shotSize: string;
+  timeOfDay: string;
+  mood?: string;
+}
+
+export interface SeriesBible {
+  title: string;
+  worldSetting: string;
+  characterAnchor: string;
+  outfitAnchor: string;
+  palette: string;
+  lightingFamily: string;
+  medium: string;
+  motif?: string;
+  worldGuardrails?: string[];
+  locations: string[];
+  acts: SeriesBibleAct[];
+  lockedLoras?: Array<{ filename: string; weight: number }>;
+}
+
+export interface AutoCreationLedgerEntry {
+  shotId: string;
+  index: number;
+  concept: ShotConcept;
+}
 
 export type AutoCreationCount = number | 'continuous' | 'checklist';
 export type AutoCreationMode = 'explore' | 'series' | 'checklist';
@@ -58,6 +103,9 @@ export interface AutoCreationRun {
   projectId: string;
   sessionId: string;
   messageId: string;
+  messageIds?: string[];
+  userMessageIds?: string[];
+  adjustmentCount?: number;
   request: string;
   mode?: AutoCreationMode;
   count: AutoCreationCount;
@@ -66,6 +114,10 @@ export interface AutoCreationRun {
   createdAt: string;
   completedCount: number;
   shotIds: string[];
+  conceptLedger?: AutoCreationLedgerEntry[];
+  seriesBible?: SeriesBible;
+  microBatchSeeds?: MicroBatchSeed[];
+  activeBatchIndex?: number;
   currentShotId?: string;
   currentPlanItemId?: string;
   error?: string;

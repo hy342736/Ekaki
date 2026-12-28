@@ -51,6 +51,24 @@ function overridesToDraft(overrides?: GenerationOverrides): GenerationDraft {
   };
 }
 
+export function resolveSessionLoraMix(session?: StudioSession) {
+  if (session?.loraMix) {
+    return {
+      selectedLoras: session.loraMix.selectedLoras,
+      autoLoras: session.loraMix.autoLoras,
+      removedLoras: session.loraMix.removedLoras ?? [],
+    };
+  }
+  if (session?.carryOver?.loras) {
+    return {
+      selectedLoras: session.carryOver.loras.map((item) => ({ ...item })),
+      autoLoras: session.carryOver.autoLoras ?? true,
+      removedLoras: [],
+    };
+  }
+  return { selectedLoras: [], autoLoras: true, removedLoras: [] };
+}
+
 function buildPinnedPatch(
   state: StudioState,
   projectId: string | undefined,
@@ -65,8 +83,6 @@ function buildPinnedPatch(
     selectedModelKind: pinned?.modelKind ?? 'checkpoint',
     selectedClip: '',
     selectedVae: '',
-    selectedLoras: pinned?.loras ?? [],
-    autoLoras: pinned?.autoLoras ?? true,
     activeWorkflowTopology: null,
   };
 }
@@ -211,10 +227,23 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
         excludedContext: [...NEW_CREATION_EXCLUDED],
         freshMix: { selectedLoras: [], autoLoras: true },
       }),
+      selectedLoras: [],
+      autoLoras: true,
       projects: [...s.projects, { id, name: trimmed, expanded: true, folderPath }],
       sessions: [
-        { id: sessId, projectId: id, title: '新创作会话', updatedLabel: '刚刚', updatedAt: Date.now() },
-        ...s.sessions,
+        {
+          id: sessId,
+          projectId: id,
+          title: '新创作会话',
+          updatedLabel: '刚刚',
+          updatedAt: Date.now(),
+          loraMix: { selectedLoras: [], autoLoras: true, removedLoras: [] },
+        },
+        ...s.sessions.map((session) =>
+          session.id === s.activeSessionId
+            ? { ...session, loraMix: { selectedLoras: (s.freshMix ?? s).selectedLoras, autoLoras: (s.freshMix ?? s).autoLoras, removedLoras: s.removedLoras } }
+            : session,
+        ),
       ],
       activeSessionId: sessId,
       navSection: 'workspace',
@@ -313,12 +342,26 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
     set((s) => ({
       ...buildPinnedPatch(s, targetProj, targetProject?.pinnedContext),
       ...switchComposerDraft(s, id, defaults),
+      selectedLoras: [],
+      autoLoras: true,
       projects: s.projects.map((project) =>
         project.id === targetProj ? { ...project, expanded: true } : project,
       ),
       sessions: [
-        { id, projectId: targetProj, title: dailyDrawDate ? `每日一抽 · ${dailyDrawDate}` : '新创作会话', updatedLabel: '刚刚', updatedAt: Date.now(), dailyDrawDate },
-        ...s.sessions,
+        {
+          id,
+          projectId: targetProj,
+          title: dailyDrawDate ? `每日一抽 · ${dailyDrawDate}` : '新创作会话',
+          updatedLabel: '刚刚',
+          updatedAt: Date.now(),
+          dailyDrawDate,
+          loraMix: { selectedLoras: [], autoLoras: true, removedLoras: [] },
+        },
+        ...s.sessions.map((session) =>
+          session.id === s.activeSessionId
+            ? { ...session, loraMix: { selectedLoras: (s.freshMix ?? s).selectedLoras, autoLoras: (s.freshMix ?? s).autoLoras, removedLoras: s.removedLoras } }
+            : session,
+        ),
       ],
       activeSessionId: id,
       navSection: 'workspace',
@@ -399,9 +442,12 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
       ...(carryOver.checkpoint !== undefined ? { selectedCheckpoint: carryOver.checkpoint } : {}),
       ...(carryOver.modelKind !== undefined ? { selectedModelKind: carryOver.modelKind } : {}),
       ...(carryOver.loras !== undefined ? {
-        selectedLoras: carryOver.loras,
-        autoLoras: isSourceActive ? (s.freshMix ?? s).autoLoras : (fallbackPinned?.autoLoras ?? true),
-      } : {}),
+        selectedLoras: carryOver.loras.map((item) => ({ ...item })),
+        autoLoras: isSourceActive ? (s.freshMix ?? s).autoLoras : (carryOver.autoLoras ?? true),
+      } : {
+        selectedLoras: [],
+        autoLoras: true,
+      }),
       ...(carryOver.composition !== undefined ? { composition: carryOver.composition ?? undefined } : {}),
       ...(carryOver.pipelineMode !== undefined ? { pipelineMode: carryOver.pipelineMode } : {}),
       ...(!isSourceActive && carryOver.workflowId !== undefined && carryOver.workflowId !== s.selectedComfyWorkflow
@@ -413,10 +459,25 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
           : item,
       ),
       sessions: [
-        { id: newSessionId, projectId, title: '续接创作会话', updatedLabel: '刚刚', updatedAt: Date.now(), carryOver },
-        ...s.sessions.map((sess) =>
-          sess.id === targetSessionId ? { ...sess, distilledAt: carryOver.distilledAt } : sess,
-        ),
+        {
+          id: newSessionId,
+          projectId,
+          title: '续接创作会话',
+          updatedLabel: '刚刚',
+          updatedAt: Date.now(),
+          carryOver,
+          loraMix: {
+            selectedLoras: carryOver.loras ? carryOver.loras.map((item) => ({ ...item })) : [],
+            autoLoras: isSourceActive ? (s.freshMix ?? s).autoLoras : (carryOver.autoLoras ?? true),
+            removedLoras: [],
+          },
+        },
+        ...s.sessions.map((sess) => {
+          const withDistilled = sess.id === targetSessionId ? { ...sess, distilledAt: carryOver.distilledAt } : sess;
+          return withDistilled.id === s.activeSessionId
+            ? { ...withDistilled, loraMix: { selectedLoras: (s.freshMix ?? s).selectedLoras, autoLoras: (s.freshMix ?? s).autoLoras, removedLoras: s.removedLoras } }
+            : withDistilled;
+        }),
       ],
       activeSessionId: newSessionId,
       navSection: 'workspace',
@@ -448,10 +509,26 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
     set((state) => {
       const targetSession = state.sessions.find((session) => session.id === sessionId);
       const targetProject = state.projects.find((project) => project.id === targetSession?.projectId);
+      const switching = sessionId !== state.activeSessionId;
+      const targetMix = switching ? resolveSessionLoraMix(targetSession) : undefined;
+      const draftPatch = switching
+        ? switchComposerDraft(state, sessionId, defaultSessionDraft(targetSession, state.messages, state.shots))
+        : undefined;
       return {
         ...buildPinnedPatch(state, targetSession?.projectId, targetProject?.pinnedContext),
-        ...(sessionId !== state.activeSessionId ? {
-          ...switchComposerDraft(state, sessionId, defaultSessionDraft(targetSession, state.messages, state.shots)),
+        ...(switching && draftPatch ? {
+          ...draftPatch,
+          ...(draftPatch.freshMix && targetMix && (targetMix.selectedLoras.length > 0 || !targetMix.autoLoras)
+            ? { freshMix: { selectedLoras: targetMix.selectedLoras, autoLoras: targetMix.autoLoras } }
+            : {}),
+          selectedLoras: targetMix!.selectedLoras,
+          autoLoras: targetMix!.autoLoras,
+          removedLoras: state.inactiveComposerDrafts.get(sessionId)?.removedLoras ?? targetMix!.removedLoras,
+          sessions: state.sessions.map((session) =>
+            session.id === state.activeSessionId
+              ? { ...session, loraMix: { selectedLoras: (state.freshMix ?? state).selectedLoras, autoLoras: (state.freshMix ?? state).autoLoras, removedLoras: state.removedLoras } }
+              : session,
+          ),
         } : {}),
         activeSessionId: sessionId,
         navSection: 'workspace',

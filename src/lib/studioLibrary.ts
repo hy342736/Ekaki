@@ -11,7 +11,7 @@ import {
   setSetupState,
 } from '@/lib/s1Api';
 import { isTauriRuntime } from '@/lib/tauri-ipc';
-import { defaultSessionDraft } from '@/stores/chat';
+import { defaultSessionDraft, resolveSessionLoraMix } from '@/stores/chat';
 import { useStudioStore } from '@/stores/studioStore';
 import type { AutoCreationRun } from '@/types/autoCreation';
 import type { ChatMessage, RecipeData, RecipePreset, ShotItem } from '@/types/studio';
@@ -32,6 +32,9 @@ function preferences(state: State) {
     visualProfile: state.visualProfile,
     visualProfileUpdatedAt: state.visualProfileUpdatedAt,
     visualProfileRatedCount: state.visualProfileRatedCount,
+    ratingSeqCounter: state.ratingSeqCounter,
+    aestheticGenome: state.aestheticGenome,
+    aestheticGenomeHistory: state.aestheticGenomeHistory,
     outputView: state.outputView,
     comfyEndpoint: state.comfyEndpoint,
     comfyInstallPath: state.comfyInstallPath,
@@ -250,6 +253,7 @@ export function initializeStudioLibrary(): Promise<void> {
         const activeSession = library.sessions.find((session) => session.id === library.activeSessionId);
         const pinned = library.projects.find((project) => project.id === activeSession?.projectId)?.pinnedContext;
         const effectivePinned = activeSession?.carryOver ?? pinned;
+        const sessionMix = resolveSessionLoraMix(activeSession);
         const draftDefaults = defaultSessionDraft(activeSession, messages, shots);
         useStudioStore.setState({
           projects: library.projects,
@@ -259,8 +263,12 @@ export function initializeStudioLibrary(): Promise<void> {
           selectedComfyWorkflow: effectivePinned?.workflowId ?? restPrefs.selectedComfyWorkflow,
           selectedCheckpoint: effectivePinned?.checkpoint ?? '',
           selectedModelKind: effectivePinned?.modelKind ?? 'checkpoint',
-          selectedLoras: effectivePinned?.loras ?? [],
-          autoLoras: effectivePinned?.autoLoras ?? true,
+          selectedLoras: sessionMix.selectedLoras,
+          autoLoras: sessionMix.autoLoras,
+          removedLoras: sessionMix.removedLoras,
+          ratingSeqCounter: restPrefs.ratingSeqCounter ?? 0,
+          aestheticGenome: restPrefs.aestheticGenome,
+          aestheticGenomeHistory: restPrefs.aestheticGenomeHistory ?? [],
           agentPermissionMode: agentPermissionMode && agentPermissionModes.includes(agentPermissionMode)
             ? agentPermissionMode : 'ask',
           composition: effectivePinned?.composition,

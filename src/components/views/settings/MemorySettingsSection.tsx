@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { VisualProfile } from './VisualProfile';
+import { AestheticGenomePanel } from './AestheticGenomePanel';
 import { Download, Plus, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -228,6 +229,8 @@ export function MemorySettingsSection() {
         </label>
 
         <VisualProfile />
+
+        <AestheticGenomePanel />
 
         <section aria-label="个人审美建议" className="space-y-1.5 text-xs leading-5 text-ink-secondary">
           <div className="flex flex-wrap items-center gap-2">

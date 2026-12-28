@@ -906,6 +906,22 @@ export function deleteShotFiles(
   return invoke('delete_shot_files', { targets });
 }
 
+export function saveTasteThumb(
+  id: string,
+  bytes: number[],
+  ext: 'webp' | 'jpg' | 'png' = 'jpg',
+): Promise<string> {
+  return invoke('save_taste_thumb', { id, bytes, ext });
+}
+
+export function readTasteThumb(filename: string): Promise<ArrayBuffer> {
+  return invoke('read_taste_thumb', { filename });
+}
+
+export function clearTasteThumbs(filenames: string[] = []): Promise<number> {
+  return invoke('clear_taste_thumbs', { filenames });
+}
+
 export function subscribeComfyEvents(
   handlers: ComfyEventHandlers,
 ): () => void {

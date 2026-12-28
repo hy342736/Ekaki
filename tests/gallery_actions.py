@@ -370,7 +370,8 @@ with sync_playwright() as pw:
       return s.shots.length === 0
         && s.tasteMemories.length === 2
         && !JSON.stringify(s.tasteMemories).includes('imageUrl')
-        && advice.includes('轮廓光')
+        && advice.length === 0
+        && signals.featureStats.some(st => st.key === 'light_type' && st.value === 'backlight_rim' && st.kPos > 0)
         && signals.archivedCount === 2
         && signals.topStyleLoras.some(x => x.name === 'good_style')
         && signals.avoidStyleLoras.some(x => x.name === 'bad_style')

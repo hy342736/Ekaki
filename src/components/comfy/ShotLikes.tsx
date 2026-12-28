@@ -54,6 +54,11 @@ export function ShotLikes({ shot }: { shot: ShotItem }) {
           })}
         </div>
       )}
+      {shot.note && (
+        <span className="max-w-44 truncate rounded-chip bg-primary-soft px-1.5 py-0.5 text-[10.5px] text-primary-text" title={shot.note}>
+          {shot.note}
+        </span>
+      )}
     </div>
   );
 }

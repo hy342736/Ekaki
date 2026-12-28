@@ -139,7 +139,8 @@ def verify(page):
     print("PASS cache diagnostic uses selected service, shared prefix per pair, zero vs missing usage")
 
     page.evaluate("""async () => {
-      const {aestheticAdvice}=await import('/src/lib/aestheticMemory.ts');
+      const {aestheticAdvice, computeTasteFeatureStats, aestheticTasteSignals}=await import('/src/lib/aestheticMemory.ts');
+      const {extractAllVocabFeatures}=await import('/src/lib/tasteVocab.ts');
       const {conversationHistory}=await import('/src/lib/conversationHistory.ts');
       const transcript=[
         {role:'toolResult',toolName:'list_compatible_loras',content:[{type:'text',text:'old-ratings'}]},
@@ -149,23 +150,35 @@ def verify(page):
       const imageList=replay.history[0].messages[1].content[0].text;
       if(JSON.stringify(replay).includes('old-ratings') || imageList!=='[{"artifactId":"old-image"}]') throw Error('stale feedback in transcript');
       const sample={rating:4,imageRequest:{prompt:'非对称构图，没有逆光，去掉柔光，no_rim_light，非常细腻线条'}};
-      const terms=aestheticAdvice([sample]).join(' ');
-      const lighting={rating:5,imageRequest:{prompt:'eye-level, dutch angle, hard lighting, silhouettes'}};
-      const learned=aestheticAdvice([lighting,{...lighting,rating:3},{...lighting,status:'dropped'}]).join(' ');
-      if(!['平视','倾斜构图','硬光','剪影'].every(t=>learned.includes(t+'（1 张）'))) throw Error(learned);
-      if(!terms.includes('偏好 非对称构图（1 张）') || !terms.includes('细腻线条') || /光影|、对称构图/.test(terms)) throw Error(terms);
-      if(aestheticAdvice([sample,{...sample,rating:2,issues:['构图']},{...sample,rating:4,likedAs:['构图']}]).join(' ').includes('3 张')) throw Error('mixed counts');
+      if(aestheticAdvice([sample]).length !== 0) throw Error('cold start emitted premature advice');
+      const sampleFeats=extractAllVocabFeatures(sample.imageRequest.prompt).map(f=>f.zh);
+      if(!sampleFeats.includes('线稿感') || sampleFeats.some(t=>/逆光|柔光|对称构图/.test(t))) throw Error(sampleFeats.join(','));
+      const lightingFeats=extractAllVocabFeatures('eye-level, dutch angle, hard lighting, silhouettes').map(f=>f.zh);
+      if(!['平视','倾斜构图','硬光/烈日','剪影'].every(t=>lightingFeats.includes(t))) throw Error(lightingFeats.join(','));
       const {creativeMemoryInstructions,BLANK_SLATE_EXCLUDED}=await import('/src/lib/creativeMemory.ts');
       const {preferredStyleMixes,loraFeedback}=await import('/src/lib/loraEvidence.ts');
       const s=store.getState();
       const recipe={checkpoint:'anima.safetensors',positive:'oldSubject, castle, (low_angle:1.2), rim lighting, film grain, 暖色调, without backlighting',
         style:'watercolor, watercolor',negative:'pixel art',injectedTriggers:['oldSubject'],
         loras:['rin','wash','sun'].map((name,i)=>({filename:name+'.safetensors',category:['character','style','lighting'][i],enabled:true,weight:[1,.8,1.2][i]}))};
+      const warmPos = Array.from({length: 12}, (_, i) => ({
+        id:'wp_'+i, sessionId:'s', rating:5, status:'kept', width:512, height:768, round:i, durationSec:1, title:'', modelShort:'Anima', recipe,
+      }));
+      const warmBase = Array.from({length: 20}, (_, i) => ({
+        id:'wb_'+i, sessionId:'s', rating:3, status:'neutral', width:512, height:768, round:20+i, durationSec:1, title:'', modelShort:'Anima',
+        recipe:{...recipe, style:'', positive:'eye level, cool tones'},
+      }));
+      const warmAdv = aestheticAdvice([...warmPos, ...warmBase]).join(' ');
+      if(!['仰视/仰拍','逆光/轮廓光','暖色调','水彩','胶片颗粒'].every(t=>warmAdv.includes(t))
+        || !warmAdv.includes('偏好') || !warmAdv.includes('平视') || !warmAdv.includes('易平庸/少用')
+        || /像素画|oldSubject|castle/.test(warmAdv)) throw Error('warm EB-Lift mismatch: ' + warmAdv);
       window.old={id:'rated',sessionId:'other',rating:5,status:'neutral',output:{filename:'old.png',subfolder:''},
         imageUrl:'/atelier-cover.webp',width:512,height:768,round:1,durationSec:1,title:'旧图',modelShort:'Anima',comfyEndpoint:s.comfyEndpoint,recipe};
       const low={...old,id:'low',rating:1,issues:['局部瑕疵']};
       store.setState({shots:[old,low],messages:[],excludedContext:[],autoLoras:true,removedLoras:[],selectedLoras:[]});
       window.advice=()=>aestheticAdvice(store.getState().shots).join(' ');
+      window.stats=()=>computeTasteFeatureStats(store.getState().shots).stats;
+      window.signals=()=>aestheticTasteSignals(store.getState().shots);
       window.memory=(excluded=[])=>creativeMemoryInstructions(store.getState(),null,excluded).join(' ');
       window.blank=BLANK_SLATE_EXCLUDED;
       window.mixes=(overrides={})=>preferredStyleMixes(loraFeedback({...store.getState(),...overrides}),s.comfyEndpoint,'checkpoint::anima.safetensors',recipe.loras);
@@ -173,11 +186,13 @@ def verify(page):
       mode='chat'; payloads.length=0;
       await store.getState().sendChatPrompt('帮我设计一张新图');
     }""")
-    assert page.evaluate("""['水彩（1 张）','仰视','轮廓光','暖色调','胶片颗粒'].every(t=>advice().includes(t))
-      && !/像素画|逆光|oldSubject|castle|少用/.test(advice())
+    assert page.evaluate("""advice()===''
+      && ['仰视/仰拍','逆光/轮廓光','暖色调','水彩','胶片颗粒'].every(t=>stats().some(st=>st.zh===t && st.kPos>0))
+      && !stats().some(st=>/像素画|oldSubject|castle/.test(st.zh))
       && !memory(['preferences']).includes('个人审美建议') && !memory(blank).includes('个人审美建议')
-      && memory(['history']).includes('个人审美建议')
-      && JSON.stringify(payloads.at(-1)).includes('轮廓光') && !JSON.stringify(payloads.at(-1)).includes('oldSubject')
+      && !memory(['history']).includes('个人审美建议')
+      && memory(['history']).length > 0
+      && !JSON.stringify(payloads.at(-1)).includes('oldSubject')
       && mixes().length===1 && mixes()[0].count===1 && mixes()[0].loras.length===2
       && mixes({shots:[old,extra]}).length===2 && mixes({excludedContext:['loras']}).length===0
       && mixes({excludedContext:['preferences']}).length===0""")
@@ -186,14 +201,15 @@ def verify(page):
     issues = dialog.get_by_role('group', name='不满意的地方')
     issues.get_by_role('button', name='局部瑕疵').click()
     issues.get_by_role('button', name='光影').click()
-    assert page.evaluate("advice().includes('少用 轮廓光（1 张）') && advice().includes('偏好 水彩') && !mixes().length")
+    assert page.evaluate("advice()==='' && stats().some(st=>st.key==='light_type' && st.value==='backlight_rim' && st.kBase>0) && !mixes().length")
     dialog.get_by_role("button", name="4 分", exact=True).click()
     dialog.get_by_role("group", name="喜欢的地方").get_by_role("button", name="构图").click()
-    assert page.evaluate("!store.getState().shots[1].issues && advice().includes('仰视（2 张）') && advice().includes('水彩（1 张）')")
+    assert page.evaluate("!store.getState().shots[1].issues && stats().find(st=>st.key==='camera_angle' && st.value==='low').kPos > 2")
     dialog.get_by_role("button", name="4 分", exact=True).click()
-    assert page.evaluate("advice().includes('仰视（1 张）') && !store.getState().shots[1].likedAs")
+    assert page.evaluate("!store.getState().shots[1].likedAs")
     page.evaluate("store.getState().closeLightbox(); store.getState().openSettingsAt('memory')")
-    page.get_by_role('region',name='个人审美建议').get_by_text('画风 · 偏好 水彩（1 张）').wait_for()
+    page.get_by_role('region',name='个人审美建议').wait_for()
+    page.get_by_role('heading',name='审美基因卡').wait_for()
     print("PASS historical aesthetics, safe terms, context switches, weight combinations, defect isolation, tag changes and settings")
     analyze = page.get_by_role('button', name='从评分图分析')
     page.evaluate("mode='offline'; payloads.length=0")
@@ -237,6 +253,10 @@ def verify(page):
           ...base, id:'pos_'+i, rating:5, status:'kept', likedAs:['画风','色彩'],
           recipe:{...base.recipe, positive:'anime, masterpiece, watercolors, ' + (i === 0 ? 'monochrome' : 'warm colors')},
         })),
+        ...Array.from({length: 20}, (_, i) => ({
+          ...base, id:'base_'+i, rating:3, status:'neutral',
+          recipe:{...base.recipe, style:'', positive:'cool tones'},
+        })),
         ...Array.from({length: 4}, (_, i) => ({
           ...base, id:'neg_'+i, rating:1, status:'dropped', issues:['构图'],
           recipe:{...base.recipe, positive:'anime, wide shot'},
@@ -270,7 +290,7 @@ def verify(page):
       return body.messages[0].content.includes('## 画面构思') && input.方言==='tag_based'
         && input.提示词规则==='fixture-dialect' && input.支持负面词;
     })""")
-    assert page.evaluate("""payloads.length===2 && payloads.every(p=>JSON.stringify(p).includes('轮廓光') && JSON.stringify(p).includes('蓝紫调的散射光'))
+    assert page.evaluate("""payloads.length===2 && payloads.every(p=>JSON.stringify(p).includes('蓝紫调的散射光'))
       && JSON.parse(payloads[0].body.messages.at(-1).content).创作方向.startsWith('探索变化')
       && !JSON.stringify(payloads).includes('oldSubject')
       && JSON.parse(payloads.at(-1).body.messages.at(-1).content).同底模高分搭配[0].loras[1].weight===1.2""")
@@ -340,12 +360,14 @@ def verify(page):
       const adv = aestheticAdvice(aspectTest).join(' ');
       const picked = selectVisualProfileSamples(setShots, 8);
       const batches = planFiveStarLearningBatches(setShots, 6);
+      const thick = sig.featureStats.find(s => s.key === 'render' && s.value === 'thick_paint');
+      const cel = sig.featureStats.find(s => s.key === 'render' && s.value === 'cel');
       return sig.fiveStarCount === 3
         && sig.fiveStarLiveCount === 3
         && sig.preferredAspect?.label === '竖屏'
         && sig.topStyleLoras[0]?.name === 'lora_five'
         && sig.topStyleLoras[0]?.fiveStarCount === 2
-        && adv.indexOf('厚涂') < adv.indexOf('赛璐璐')
+        && thick && cel && thick.kPos > cel.kPos
         && picked.length === 8
         && picked.filter(s => s.rating === 5).length === 6
         && picked.filter(s => s.rating <= 2).length === 2

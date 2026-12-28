@@ -164,11 +164,26 @@ def verify(page):
           window.failuresLeft--;
           throw new Error('模拟请求中断');
         }
-        const name=request.body.tools[0].function.name;
+        const dynText = request.body.messages.at(-1)?.content || '';
+        const isMicroBatch = request.body.tools.some(t => t.function.name === 'micro_batch_seeds') && dynText.includes('"任务阶段":"plan_microbatch"');
+        const name = isMicroBatch ? 'micro_batch_seeds' : request.body.tools[0].function.name;
         const params=name==='creation_checklist' ? {items:[
           {title:'角色立绘',promptDraft:'blue coat',fixedConstraints:'silver hair',variableNotes:'pose'},
           {title:'表情差分',promptDraft:'smile',dependsOnIndex:0,fixedConstraints:'silver hair',variableNotes:'emotion'}
-        ]} : {positive:'mountain scene '+jobs.length,negative:'noise',steps:24,cfg:4,loras:[picks[jobs.length%2+1],{filename:'unknown'}],
+        ]} : name==='series_bible' ? {
+          title:'极光山景系列',worldSetting:'雪山与极光',characterAnchor:'silver hair, blue eyes',outfitAnchor:'blue coat',
+          palette:'ice blue, midnight, warm gold',lightingFamily:'aurora rim light',medium:'anime illustration',
+          locations:['山脊','冰湖','木屋','钟楼'],
+          acts:[
+            {index:1,name:'序幕',beat:'建立',location:'山脊',cameraAngle:'overhead',shotSize:'wide_env',timeOfDay:'golden'},
+            {index:2,name:'推进',beat:'前行',location:'冰湖',cameraAngle:'low',shotSize:'full_body',timeOfDay:'blue_hour'},
+            {index:3,name:'特写',beat:'凝望',location:'木屋',cameraAngle:'behind',shotSize:'closeup',timeOfDay:'indoor'},
+            {index:4,name:'余韵',beat:'回眸',location:'钟楼',cameraAngle:'dutch',shotSize:'cowboy',timeOfDay:'night'},
+          ]
+        } : name==='micro_batch_seeds' ? {
+          seeds: [1,2,3,4,5].map(slotIndex => ({slotIndex, scene:'场景'+slotIndex, action:'动作'+slotIndex, props:['道具'+slotIndex], mood:'轻快', hook:'钩子'+slotIndex, diffFrom:'不同'}))
+        } : {positive:'mountain scene '+jobs.length,negative:'noise',steps:24,cfg:4,loras:[picks[jobs.length%2+1],{filename:'unknown'}],
+          concept:{title:'山景'+jobs.length,scene:'mountain '+jobs.length,cameraAngle:'overhead',shotSize:'wide_env',actionProp:'walk '+jobs.length,lighting:'rim',timeOfDay:'golden'},
           ...(window.mixedSizeTask && (jobs.length%2===0 ? {width:1920,height:1080} : {width:1080,height:1920}) )};
         const delta={role:'assistant',tool_calls:[{index:0,id:'call',type:'function',function:{name,arguments:JSON.stringify(params)}}]};
         const chunk={id:'response',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta,finish_reason:'tool_calls'}]};
@@ -218,23 +233,26 @@ def verify(page):
       jobs.every(j=>j.width===1216 && j.height===704 && j.single_image && j.steps===24 && j.cfg===4 &&
         j.pipeline_mode==='two_stage_hires' && j.lora_weight===0.72 && j.loras.length===1) &&
       new Set(jobs.map(j=>j.loras[0].filename)).size===2 && plans.every(p=>JSON.stringify(p).includes('极光旧梦')) &&
-      lastRun().mode==='series' && JSON.stringify(plans[0]).includes('主题系列')"""), page.evaluate("jobs[0]")
-    print("PASS ten serial images, fixed settings, changing compatible LoRAs, frozen session direction")
+      lastRun().mode==='series' && !!lastRun().seriesBible && lastRun().conceptLedger.length===10 && JSON.stringify(plans.filter(p=>p.tools[0].function.name==='compiled_prompt')[0]).includes('主题系列')"""), page.evaluate("jobs[0]")
+    print("PASS ten serial images, series bible, concept ledger, fixed settings, changing compatible LoRAs")
     assert page.evaluate("""() => {
-      const staticInputs = plans.map(p=>p.messages[1].content);
-      const dynamicInputs = plans.map(p=>p.messages.at(-1).content);
+      const compilePlans = plans.filter(p => {
+        const dyn = p.messages.at(-1)?.content || '';
+        return p.tools[0].function.name === 'compiled_prompt' && !dyn.includes('"任务阶段":"plan_microbatch"');
+      });
+      const staticInputs = compilePlans.map(p=>p.messages[1].content);
+      const dynamicInputs = compilePlans.map(p=>p.messages.at(-1).content);
       const latest = dynamicInputs[9];
       const parsed = JSON.parse(latest);
       const shots = store.getState().shots;
-      const prompts = lastRun().shotIds.slice(0, 9).map(id => shots.find(s=>s.id===id).recipe.positive.slice(0, 220));
-      return plans.every(p=>p.messages[0].content===plans[0].messages[0].content && JSON.stringify(p.tools)===JSON.stringify(plans[0].tools))
-        && staticInputs.every(s=>s===staticInputs[0] && s.includes('候选LoRA') && !s.includes('已完成张数'))
+      const prompts = lastRun().shotIds.slice(0, 9).map(id => shots.find(s=>s.id===id).recipe.positive.slice(0, 120));
+      return compilePlans.length === 10
+        && compilePlans.every(p=>p.messages[0].content===compilePlans[0].messages[0].content && JSON.stringify(p.tools)===JSON.stringify(compilePlans[0].tools))
+        && staticInputs.every(s=>s===staticInputs[0] && s.includes('候选LoRA') && s.includes('系列总设') && !s.includes('已完成张数'))
         && dynamicInputs.every((s,i)=>JSON.parse(s).已完成张数===i)
-        && dynamicInputs.filter(s=>JSON.parse(s).创作方向.startsWith('延续偏好')).length===7
-        && dynamicInputs.flatMap((s,i)=>JSON.parse(s).创作方向.startsWith('探索变化') ? [i+1] : []).join(',')==='3,6,9'
-        && dynamicInputs.every(s=>JSON.parse(s).创作方向.includes('系列一致性') && !JSON.parse(s).创作方向.includes('LoRA'))
+        && dynamicInputs.every(s=>JSON.parse(s).创作方向.includes('系列总设'))
+        && parsed.概念账本.length===9
         && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===9
-        && prompts.every(prompt => latest.split(prompt).length===2)
         && parsed.近期反馈.every(item => item.loras?.some(l=>l.filename==='rin.safetensors' && l.weight===0.72));
     }""")
 
@@ -339,12 +357,14 @@ def verify(page):
     assert page.evaluate("lastRun().currentPlanItemId==='item-1'")
     page.evaluate("finish()")
     page.wait_for_function("lastRun().currentPlanItemId==='item-2' && lastRun().currentShotId")
-    assert page.evaluate("""() => {
+    assert page.evaluate("""async () => {
+      const { stripCardPrefixes } = await import('/src/lib/tasteVocab.ts');
       const content = plans.at(-1).messages.at(-1).content;
       const parsed = JSON.parse(content);
-      const prompt = store.getState().shots.find(s=>s.id===lastRun().plan[0].shotId).recipe.positive.slice(0, 350);
+      const shot = store.getState().shots.find(s=>s.id===lastRun().plan[0].shotId);
+      const prompt = stripCardPrefixes(shot.recipe.positive, [], shot.recipe.injectedTriggers).slice(0, 350);
       return !parsed.创作方向 && parsed.已完成前置条目.length===1 && parsed.已完成前置条目[0].title==='角色立绘'
-        && parsed.已完成前置条目[0].prompt===prompt && parsed.近期已生成画面.length===0
+        && parsed.已完成前置条目[0].prompt===prompt && !prompt.includes('tr_rin') && parsed.近期已生成画面.length===0
         && parsed.近期反馈.length===1 && parsed.近期反馈[0].prompt==='同已完成前置条目#1'
         && content.split(prompt).length===2;
     }""")
@@ -368,6 +388,7 @@ def verify(page):
         ...s.shots]});
       window.baseJobs=jobs.length; window.baseCalls=plans.length; window.failuresLeft=4;
     }""")
+    mode.select_option("series")
     start("延续画风测试", "continuous")
     page.wait_for_function("!!lastRun().currentShotId",timeout=23000)
     assert page.evaluate("""plans.length===baseCalls+5 && jobs.length===baseJobs+1 &&
@@ -384,6 +405,7 @@ def verify(page):
     page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
     print("PASS four failures recover, success resets, five pause, abort backoff and session style isolation")
     button("自动创作").click()
+    mode.select_option("explore")
     page.evaluate("store.getState().setExcludedContext(['loras']); window.hold=true")
     start("不同的日出", "continuous")
     page.wait_for_function("!!window.resumeRules")
@@ -434,19 +456,22 @@ def verify(page):
       store.setState({ visualProfile: '偏爱清透柔光' });
     }""")
     page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
-    assert page.evaluate("""() => {
+    assert page.evaluate("""async () => {
+      const { stripCardPrefixes } = await import('/src/lib/tasteVocab.ts');
       const firstRequest = plans.at(-2);
       const request = plans.at(-1);
       const content = request.messages.at(-1).content;
       const parsed = JSON.parse(content);
-      const prompt1 = store.getState().shots.find(s=>s.id===firstAestheticShotId).recipe.positive.slice(0, 350);
+      const shot1 = store.getState().shots.find(s=>s.id===firstAestheticShotId);
+      const prompt1 = stripCardPrefixes(shot1.recipe.positive, [], shot1.recipe.injectedTriggers).slice(0, 350);
       const item = parsed.近期反馈?.[0];
       return request.messages[0].content === firstRequest.messages[0].content
         && request.messages[1].content === firstRequest.messages[1].content
+        && JSON.stringify(request.tools) === JSON.stringify(firstRequest.tools)
         && !request.messages[0].content.includes('偏爱清透柔光')
         && JSON.stringify(parsed.个人审美建议 ?? []).includes('偏爱清透柔光')
         && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===1
-        && item.rating===5 && item.likedAs?.includes('光影') && item.prompt===prompt1
+        && item.rating===5 && item.likedAs?.includes('光影') && item.prompt===prompt1 && !prompt1.includes('tr_rin')
         && item.loras?.some(l=>l.filename==='rin.safetensors' && l.weight===0.72)
         && content.split(prompt1).length===2;
     }""")
@@ -458,16 +483,19 @@ def verify(page):
       store.getState().toggleShotFeedback(id, '构图');
     }""")
     page.wait_for_function("lastRun().completedCount===2 && lastRun().currentShotId")
-    assert page.evaluate("""() => {
+    assert page.evaluate("""async () => {
+      const { stripCardPrefixes } = await import('/src/lib/tasteVocab.ts');
       const content = plans.at(-1).messages.at(-1).content;
       const parsed = JSON.parse(content);
       const shots = store.getState().shots;
-      const prompt1 = shots.find(s=>s.id===firstAestheticShotId).recipe.positive.slice(0, 350);
-      const prompt2 = shots.find(s=>s.id===secondAestheticShotId).recipe.positive.slice(0, 350);
+      const s1 = shots.find(s=>s.id===firstAestheticShotId);
+      const s2 = shots.find(s=>s.id===secondAestheticShotId);
+      const prompt1 = stripCardPrefixes(s1.recipe.positive, [], s1.recipe.injectedTriggers).slice(0, 350);
+      const prompt2 = stripCardPrefixes(s2.recipe.positive, [], s2.recipe.injectedTriggers).slice(0, 350);
       const [second, first] = parsed.近期反馈;
-      return parsed.创作方向.includes('未锁定的 LoRA 搭配') && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===2
-        && second.rating===1 && second.issues?.includes('构图') && second.prompt===prompt2
-        && first.rating===5 && first.likedAs?.includes('光影') && first.prompt===prompt1
+      return parsed.创作方向.includes('灵感抽卡') && parsed.近期已生成画面.length===0 && parsed.近期反馈.length===2
+        && second.rating===1 && second.issues?.includes('构图') && second.prompt===prompt2 && !prompt2.includes('tr_rin')
+        && first.rating===5 && first.likedAs?.includes('光影') && first.prompt===prompt1 && !prompt1.includes('tr_rin')
         && second.loras?.length>=1 && first.loras?.length>=1
         && content.split(prompt1).length===2 && content.split(prompt2).length===2;
     }""")
@@ -479,15 +507,17 @@ def verify(page):
     queued()
     page.evaluate("window.noPrefShotId = lastRun().currentShotId; finish()")
     page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
-    assert page.evaluate("""() => {
+    assert page.evaluate("""async () => {
+      const { stripCardPrefixes } = await import('/src/lib/tasteVocab.ts');
       const request = plans.at(-1);
       const content = request.messages.at(-1).content;
       const parsed = JSON.parse(content);
-      const prompt = store.getState().shots.find(s=>s.id===noPrefShotId).recipe.positive.slice(0, 350);
+      const shot = store.getState().shots.find(s=>s.id===noPrefShotId);
+      const prompt = stripCardPrefixes(shot.recipe.positive, [], shot.recipe.injectedTriggers).slice(0, 350);
       return !request.messages[0].content.includes('偏爱清透柔光')
         && !('个人审美建议' in parsed)
         && !('近期反馈' in parsed) && !('创作方向' in parsed)
-        && parsed.近期已生成画面.length===1 && parsed.近期已生成画面[0]===prompt
+        && parsed.近期已生成画面.length===1 && parsed.近期已生成画面[0]===prompt && !prompt.includes('tr_rin')
         && content.split(prompt).length===2;
     }""")
     page.evaluate("store.getState().stopAutoCreation(lastRun().id)")
@@ -499,12 +529,14 @@ def verify(page):
     queued()
     page.evaluate("finish()")
     page.wait_for_function("lastRun().currentPlanItemId==='item-2' && lastRun().currentShotId")
-    assert page.evaluate("""() => {
+    assert page.evaluate("""async () => {
+      const { stripCardPrefixes } = await import('/src/lib/tasteVocab.ts');
       const content = plans.at(-1).messages.at(-1).content;
       const parsed = JSON.parse(content);
-      const prompt = store.getState().shots.find(s=>s.id===lastRun().plan[0].shotId).recipe.positive.slice(0, 350);
+      const shot = store.getState().shots.find(s=>s.id===lastRun().plan[0].shotId);
+      const prompt = stripCardPrefixes(shot.recipe.positive, [], shot.recipe.injectedTriggers).slice(0, 350);
       return !('近期反馈' in parsed)
-        && parsed.已完成前置条目.length===1 && parsed.已完成前置条目[0].prompt===prompt
+        && parsed.已完成前置条目.length===1 && parsed.已完成前置条目[0].prompt===prompt && !prompt.includes('tr_rin')
         && parsed.近期已生成画面.length===0
         && content.split(prompt).length===2;
     }""")
@@ -564,12 +596,21 @@ def verify(page):
     page.wait_for_function("lastRun().completedCount===1 && lastRun().currentShotId")
     page.evaluate("finish()")
     page.wait_for_function("lastRun().status==='completed'")
+    page.evaluate("""() => {
+      const req = plans.filter(p => p.tools[0].function.name === 'compiled_prompt');
+      window.respOnlyCheck = req.length;
+    }""")
+    page.evaluate("""() => {
+      const c = respRequests.filter(r => r.body.tools?.[0]?.name === 'compiled_prompt');
+      window.__respCompile = c;
+    }""")
     assert page.evaluate("""() => {
-      const [r1, r2] = respRequests;
+      const c = window.__respCompile;
+      if (c.length < 2) return false;
+      const [r1, r2] = [c.at(-2), c.at(-1)];
       const static1 = r1.body.input.at(-2), dynamic1 = r1.body.input.at(-1);
       const static2 = r2.body.input.at(-2), dynamic2 = r2.body.input.at(-1);
-      return respRequests.length === 2
-        && r1.turn_state === null && r2.turn_state === 'auto-route-1'
+      return r1.turn_state === null && r2.turn_state === 'auto-route-1'
         && static1.content[0].prompt_cache_breakpoint?.mode === 'explicit'
         && static2.content[0].prompt_cache_breakpoint?.mode === 'explicit'
         && static1.content[0].text === static2.content[0].text

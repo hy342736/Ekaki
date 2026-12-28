@@ -1,4 +1,15 @@
 import { approveAgentAction, agentApprovalDenied } from '@/lib/agentPermissions';
+import {
+  allocateExploreSlots,
+  buildSeriesBibleFallback,
+  shouldEarlyAbortBatch,
+  validateAdjacentActs,
+} from '@/lib/autoCreationEngine';
+import { compileGenomeForMode, syncStatsIntoGenome } from '@/lib/aestheticGenome';
+import { computeSlotPreferencePriors } from '@/lib/aestheticMemory';
+import { inferCheckpointFamily, stripCardPrefixes } from '@/lib/tasteVocab';
+import { planSeriesBible } from '@/lib/studioAgent';
+import type { AutoCreationLedgerEntry, MicroBatchSeed, SeriesBible } from '@/types/autoCreation';
 import { isLoopbackEndpoint } from '@/lib/comfyOutput';
 import { creativeMemoryInstructions, NEW_CREATION_EXCLUDED } from '@/lib/creativeMemory';
 import { updateSessionDraft } from '@/stores/draftImages';
@@ -47,12 +58,20 @@ function buildRecentContext(
   recentShotIds: string[],
   previousPlanItems: AutoCreationPlanItem[],
   excludedContext: StudioState['excludedContext'],
+  cardSnapshot: ReadonlyArray<{ kind?: string; triggerWord?: string; appearanceTags?: string[] }> = [],
 ) {
+  const cleanPrompt = (shot?: StudioState['shots'][number], maxLen = 350) => {
+    const raw = shot?.recipe?.positive ?? '';
+    if (!raw) return undefined;
+    const stripped = stripCardPrefixes(raw, cardSnapshot, shot?.recipe?.injectedTriggers);
+    return (stripped || raw).slice(0, maxLen);
+  };
   const completedPlanRefs = new Map<string, string>();
   const completedPlanItems = previousPlanItems.map(({ title, shotId }, index) => {
-    const prompt = shots.find((shot) => shot.id === shotId)?.recipe?.positive.slice(0, 350);
+    const shot = shots.find((item) => item.id === shotId);
+    const prompt = cleanPrompt(shot, 450);
     if (shotId && prompt) completedPlanRefs.set(shotId, `同已完成前置条目#${index + 1}`);
-    return { title, prompt };
+    return { title, prompt, concept: shot?.concept };
   });
   const recentIds = new Set(recentShotIds.slice(-12));
   const recent = shots.filter((shot) => recentIds.has(shot.id));
@@ -67,7 +86,7 @@ function buildRecentContext(
           recent
             .slice(0, 8)
             .filter((shot) => !completedPlanRefs.has(shot.id))
-            .map((shot) => shot.recipe?.positive.slice(0, 350))
+            .map((shot) => cleanPrompt(shot, 350))
             .filter((prompt): prompt is string => Boolean(prompt)),
         )),
     recentFeedback: includeFeedback
@@ -76,7 +95,9 @@ function buildRecentContext(
           rating: shot.rating,
           issues: shot.issues,
           likedAs: shot.likedAs,
-          prompt: completedPlanRefs.get(shot.id) ?? shot.recipe?.positive.slice(0, index < 8 ? 350 : 220),
+          note: shot.note,
+          concept: shot.concept,
+          prompt: completedPlanRefs.get(shot.id) ?? cleanPrompt(shot, index < 8 ? 350 : 220),
           loras: includeLoras && shot.recipe
             ? activeStack(shot.recipe).map(({ filename, weight }) => ({ filename, weight }))
             : undefined,
@@ -260,14 +281,17 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
       const settings = run.settings;
       const planItem = nextPlan?.kind === 'item' ? nextPlan.item : undefined;
       const modeHint = run.mode === 'explore'
-        ? '创作方式：灵感抽卡。围绕用户给定的大方向自由探索，每张改变场景、动作、构图或视觉焦点，避免重复。'
+        ? '创作方式：灵感抽卡（强制发散）。严格落实本张分配的机位、景别、版式与时段槽位，主动切换场景/动作/视觉焦点，禁止退回平视半身默认构图。'
         : run.mode === 'series'
-          ? '创作方式：主题系列。整组保持同一角色和核心画风，变化场景、动作、镜头和情绪，形成连贯系列。'
+          ? '创作方式：主题系列。严格锚定系列总设中的角色外观、核心服设、色调与主画风 LoRA，按本幕分镜推进镜头与情节。'
           : '';
       const planPrompt = [modeHint, planItem ? [run.request, '本张以用户确认的计划条目为准：', planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes]
         .filter(Boolean).join('\n') : nextPlan?.kind === 'completed'
-          ? `${run.request}\n计划条目已完成。请结合已完成条目的提示词和近期生成结果，继续设计不重复的补充画面。`
+          ? `${run.request}\n计划条目已完成。请结合已完成条目的概念摘要与去前缀提示词，继续设计不重复的补充画面。`
           : run.request].filter(Boolean).join('\n\n');
+      const deltaFromParent = planItem?.dependsOnId
+        ? `严格沿用前置条目 ${planItem.dependsOnId} 的 fixedConstraints（${planItem.fixedConstraints || '保持主体与画风一致'}），仅按本条要求变化：${planItem.variableNotes || planItem.promptDraft}`
+        : undefined;
       const itemSizeText = planItem && [planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes].join(' ');
       const requestedSizes = itemSizeText ? requestedImageSizes(itemSizeText) : [];
       const effectiveRequestedSizes = requestedSizes.length ? requestedSizes : requestedImageSizes(run.request);
@@ -321,7 +345,81 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         content: `自动创作进行中 · ${run.completedCount + 1}${typeof run.count === 'number' ? ` / ${run.count}` : ''} 张${planItem ? ` · ${planItem.title}` : ''}`,
       }));
 
-      const recentContext = buildRecentContext(state.shots, run.shotIds, previousPlanItems, runState.excludedContext);
+      const recentContext = buildRecentContext(
+        state.shots,
+        run.shotIds,
+        previousPlanItems,
+        runState.excludedContext,
+        settings?.cardSnapshot ?? [],
+      );
+      const cpFamily = inferCheckpointFamily(settings?.checkpoint);
+      const conceptLedger: AutoCreationLedgerEntry[] = run.conceptLedger ?? [];
+      let seriesBible: SeriesBible | undefined = run.seriesBible;
+      let microBatchSeeds: MicroBatchSeed[] | undefined = run.microBatchSeeds;
+
+      if (run.mode === 'series' && !seriesBible) {
+        const locked = (settings?.selectedLoras ?? []).filter((l) => l.locked && l.enabled).map(({ filename, weight }) => ({ filename, weight }));
+        const targetCount = typeof run.count === 'number' ? run.count : 8;
+        try {
+          const route = await getLlmSettings();
+          const generated = route
+            ? await planSeriesBible(route, get().llmReasoning[route.id], settings?.memoryInstructions ?? [], {
+                request: run.request,
+                recentRequests: settings?.recentRequests,
+                targetCount,
+                cards: (settings?.cardSnapshot ?? []).map((c) => ({ name: c.name, kind: c.kind, triggerWord: c.triggerWord, appearanceTags: c.appearanceTags })),
+              }, controller.signal)
+            : null;
+          seriesBible = generated
+            ? { ...generated, acts: validateAdjacentActs(generated.acts), lockedLoras: locked }
+            : buildSeriesBibleFallback(run.request, settings?.cardSnapshot ?? [], locked, targetCount);
+        } catch {
+          if (controller.signal.aborted) continue;
+          seriesBible = buildSeriesBibleFallback(run.request, settings?.cardSnapshot ?? [], locked, targetCount);
+        }
+        set((current) => ({
+          autoCreationRuns: current.autoCreationRuns.map((item) =>
+            item.id === runId ? { ...item, seriesBible } : item,
+          ),
+        }));
+      }
+
+      const currentAct = run.mode === 'series' && seriesBible?.acts.length
+        ? seriesBible.acts[run.completedCount % seriesBible.acts.length]
+        : undefined;
+
+      let allocatedSlot: ReturnType<typeof allocateExploreSlots>[number] | undefined;
+      let pendingBatchSlots: ReturnType<typeof allocateExploreSlots> | undefined;
+      let currentSeed: MicroBatchSeed | undefined;
+      if (run.mode === 'explore') {
+        if (shouldEarlyAbortBatch(run, state.shots)) {
+          microBatchSeeds = [];
+          set((current) => ({
+            autoCreationRuns: current.autoCreationRuns.map((item) =>
+              item.id === runId ? { ...item, microBatchSeeds: [] } : item,
+            ),
+          }));
+        }
+        const remainingCount = typeof run.count === 'number' ? Math.max(1, run.count - run.completedCount) : 5;
+        const priors = !runState.excludedContext.includes('preferences')
+          ? computeSlotPreferencePriors(state.shots, state.tasteMemories, cpFamily)
+          : {};
+        if (microBatchSeeds && microBatchSeeds.length > 0) {
+          currentSeed = microBatchSeeds[0];
+          allocatedSlot = {
+            slotIndex: currentSeed.slotIndex,
+            slots: currentSeed.allocatedSlots,
+            labels: {},
+            slotSource: currentSeed.slotSource,
+          };
+        } else {
+          const batchSize = Math.min(5, remainingCount);
+          const allocated = allocateExploreSlots(conceptLedger, batchSize, { mode: 'explore', priors });
+          allocatedSlot = allocated[0];
+          if (remainingCount >= 3) pendingBatchSlots = allocated;
+        }
+      }
+
       try {
         const queued = await capability.generateDaily(new Date().toLocaleDateString('sv-SE'), {
           request: planPrompt,
@@ -329,12 +427,24 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           completedCount: run.completedCount,
           planItem,
           requestedSizes: effectiveRequestedSizes,
+          conceptLedger,
+          allocatedSlot,
+          pendingBatchSlots,
+          currentSeed,
+          seriesBible,
+          currentAct,
+          deltaFromParent,
+          cardSnapshot: settings?.cardSnapshot ?? [],
           ...recentContext,
           signal: controller.signal,
           onRetry: (content) => updateMessage((message) => ({ ...message, content })),
           memoryInstructions: settings?.memoryInstructions,
           aestheticInstructions: settings && !settings.excludedContext.includes('preferences')
-            ? aestheticInstructions(state.shots, state.visualProfile, state.tasteMemories)
+            ? aestheticInstructions(state.shots, state.visualProfile, state.tasteMemories, {
+                checkpointFamily: cpFamily,
+                mode: run.mode === 'series' ? 'series' : run.mode === 'checklist' ? 'checklist' : 'explore',
+                excludeComposition: run.mode === 'explore',
+              })
             : undefined,
           recentRequests: settings?.recentRequests,
           researchBrief: settings?.researchBrief,
@@ -349,8 +459,51 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
             ? { ...item, status: 'stopped', currentShotId: undefined } : item) }));
           break;
         }
-        set((current) => ({ autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
-          ? { ...item, currentShotId: queued.shotId } : item) }));
+        const effectiveUsedSeed = queued.usedSeed ?? currentSeed;
+        const effectiveUsedSlot = queued.usedSlot ?? allocatedSlot;
+        const nextLedgerEntry: AutoCreationLedgerEntry | undefined = queued.concept
+          ? { shotId: queued.shotId, index: conceptLedger.length + 1, concept: queued.concept }
+          : (effectiveUsedSeed || currentAct)
+            ? {
+                shotId: queued.shotId,
+                index: conceptLedger.length + 1,
+                concept: {
+                  title: currentAct?.name || effectiveUsedSeed?.hook || `第 ${conceptLedger.length + 1} 张`,
+                  scene: currentAct?.location || effectiveUsedSeed?.scene || '',
+                  cameraAngle: currentAct?.cameraAngle || effectiveUsedSlot?.slots.camera_angle,
+                  shotSize: currentAct?.shotSize || effectiveUsedSlot?.slots.shot_size,
+                  layout: effectiveUsedSlot?.slots.layout,
+                  actionProp: currentAct?.beat || effectiveUsedSeed?.action || '',
+                  timeOfDay: currentAct?.timeOfDay || effectiveUsedSlot?.slots.time_of_day,
+                },
+              }
+            : undefined;
+        const remainingSeeds = queued.newBatchSeeds
+          ? queued.newBatchSeeds.slice(1)
+          : microBatchSeeds && effectiveUsedSeed
+            ? microBatchSeeds.slice(1)
+            : microBatchSeeds;
+        set((current) => ({
+          shots: current.shots.map((shot) =>
+            shot.id === queued.shotId
+              ? {
+                  ...shot,
+                  ...(nextLedgerEntry ? { concept: nextLedgerEntry.concept } : {}),
+                  ...(queued.slotSource ? { slotSource: queued.slotSource } : {}),
+                  ...(queued.injectedRuleIds?.length ? { injectedRuleIds: queued.injectedRuleIds } : {}),
+                  ...(queued.heldOutRuleIds?.length ? { heldOutRuleIds: queued.heldOutRuleIds } : {}),
+                }
+              : shot,
+          ),
+          autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+            ? {
+                ...item,
+                currentShotId: queued.shotId,
+                microBatchSeeds: remainingSeeds,
+                ...(nextLedgerEntry ? { conceptLedger: [...(item.conceptLedger ?? []), nextLedgerEntry] } : {}),
+              }
+            : item),
+        }));
         updateMessage((message) => ({ ...message, content: `自动创作 · 正在生成第 ${run.completedCount + 1} 张` }));
       } catch (error) {
         if (planningControllers.get(runId) === controller) planningControllers.delete(runId);
@@ -406,27 +559,125 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
   updateAutoCreationRun: (runId, patch) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
     if (!run || !['awaiting_confirmation', 'running', 'paused'].includes(run.status)) return;
-    const request = patch.request?.trim();
-    if (patch.request !== undefined && !request) return get().showToast('创作方向不能为空。', 'warn');
+    const nextRequest = patch.request !== undefined ? patch.request.trim() : run.request;
+    if (patch.request !== undefined && !nextRequest) return get().showToast('创作方向不能为空。', 'warn');
+
+    const prevSettings = run.settings;
+    const mergedSettings = prevSettings ? {
+      ...prevSettings,
+      ...patch.settings,
+      ...(nextRequest !== run.request && { researchBrief: undefined }),
+    } : undefined;
+
+    const requestChanged = nextRequest !== run.request;
+    const workflowChanged = (mergedSettings?.workflowId ?? '') !== (prevSettings?.workflowId ?? '');
+    const sizeChanged = mergedSettings?.width !== prevSettings?.width || mergedSettings?.height !== prevSettings?.height;
+    const pipelineChanged = mergedSettings?.pipelineMode !== prevSettings?.pipelineMode;
+    if (!requestChanged && !workflowChanged && !sizeChanged && !pipelineChanged) {
+      get().showToast('未修改任何设置。', 'info');
+      return;
+    }
+
+    const paramSummary = [
+      workflowChanged ? `工作流：${mergedSettings?.workflowId ? mergedSettings.workflowId.split(/[\\/]/).pop()?.replace(/\.json$/i, '') : '自动匹配'}` : '',
+      sizeChanged ? `尺寸：${mergedSettings?.width && mergedSettings?.height ? `${mergedSettings.width}×${mergedSettings.height}` : '工作流尺寸'}` : '',
+      pipelineChanged ? `采样：${mergedSettings?.pipelineMode === 'two_stage_hires' ? '二采' : '单采'}` : '',
+    ].filter(Boolean).join(' · ');
+    const countLabel = run.count === 'checklist' ? '按清单完成' : run.count === 'continuous' ? '持续生成' : `${run.count} 张`;
+
+    const hasProgress = run.completedCount > 0 || Boolean(run.currentShotId);
+    if (!hasProgress) {
+      const targetUserId = run.userMessageIds?.at(-1) ?? `msg_user_${run.id}`;
+      set((state) => ({
+        messages: state.messages.map((message) => {
+          if (message.id === targetUserId) {
+            return {
+              ...message,
+              content: [`自动创作 · ${countLabel}`, nextRequest, paramSummary].filter(Boolean).join('\n'),
+            };
+          }
+          if (message.id === run.messageId && requestChanged && run.settings?.researchBrief) {
+            return { ...message, webSources: undefined };
+          }
+          return message;
+        }),
+        autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
+          ...item,
+          request: nextRequest,
+          microBatchSeeds: undefined,
+          ...(mergedSettings && { settings: mergedSettings }),
+        } : item),
+      }));
+      get().showToast('已更新创作任务，将从第 1 张起按新要求生成', 'keep');
+      return;
+    }
+
+    const finishedBeforeNext = run.completedCount + (run.currentShotId ? 1 : 0);
+    const effectiveFromShot = finishedBeforeNext + 1;
+    const adj = (run.adjustmentCount ?? 0) + 1;
+    const oldMessageId = run.messageId;
+    const nextUserMsgId = `msg_user_${runId}_adj_${adj}`;
+    const nextAssistantMsgId = `msg_auto_${runId}_adj_${adj}`;
+    clearAutoCreationCacheState(oldMessageId);
+    const ts = formatTimestamp();
     set((state) => ({
-      ...(request && request !== run.request && run.settings?.researchBrief && {
-        messages: state.messages.map((message) => message.id === run.messageId ? { ...message, webSources: undefined } : message),
-      }),
+      messages: [
+        ...state.messages.map((message) =>
+          message.id === oldMessageId
+            ? {
+                ...message,
+                content: `已完成前 ${finishedBeforeNext} 张 · 后续已按新要求继续`,
+                ...(requestChanged && run.settings?.researchBrief ? { webSources: undefined } : {}),
+              }
+            : message,
+        ),
+        {
+          id: nextUserMsgId,
+          sessionId: run.sessionId,
+          role: 'user',
+          content: [`调整后续创作 · 第 ${effectiveFromShot} 张起生效（${countLabel}）`, nextRequest, paramSummary].filter(Boolean).join('\n'),
+          timestamp: ts,
+        },
+        {
+          id: nextAssistantMsgId,
+          sessionId: run.sessionId,
+          role: 'assistant',
+          content: run.status === 'paused'
+            ? `已更新后续要求，继续后将从第 ${effectiveFromShot} 张起生效。`
+            : `已收到调整，${run.currentShotId ? `当前第 ${run.completedCount + 1} 张完成后，` : ''}将从第 ${effectiveFromShot} 张起按新要求继续。`,
+          timestamp: ts,
+          toolSteps: [],
+        },
+      ],
       autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? {
         ...item,
-        ...(request !== undefined && { request }),
-        ...(item.settings && { settings: { ...item.settings, ...patch.settings,
-          ...(request && request !== item.request && { researchBrief: undefined }) } }),
+        request: nextRequest,
+        messageId: nextAssistantMsgId,
+        messageIds: [...new Set([...(item.messageIds ?? [oldMessageId]), oldMessageId, nextAssistantMsgId])],
+        userMessageIds: [...new Set([...(item.userMessageIds ?? [`msg_user_${item.id}`]), nextUserMsgId])],
+        adjustmentCount: adj,
+        microBatchSeeds: undefined,
+        ...(mergedSettings && { settings: mergedSettings }),
       } : item),
     }));
+    get().showToast(
+      `已应用到后续创作 · ${run.currentShotId ? `当前第 ${run.completedCount + 1} 张不变，` : ''}将从第 ${effectiveFromShot} 张起生效`,
+      'keep',
+    );
   },
   deleteAutoCreationRun: (runId) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
     if (!run || !['completed', 'stopped', 'failed'].includes(run.status)) return;
     cleanupRunRuntimeState(runId, run.messageId);
+    const removedMsgIds = new Set([
+      run.messageId,
+      `msg_user_${runId}`,
+      ...(run.messageIds ?? []),
+      ...(run.userMessageIds ?? []),
+    ]);
     set((state) => ({
       autoCreationRuns: state.autoCreationRuns.filter((item) => item.id !== runId),
-      messages: state.messages.filter((message) => message.id !== run.messageId && message.id !== `msg_user_${runId}`),
+      messages: state.messages.filter((message) => !removedMsgIds.has(message.id)),
     }));
     get().showToast('已删除任务记录，成图仍保留在图库中。', 'info');
   },
@@ -487,10 +738,26 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     const previous = !state.excludedContext.includes('history') && !state.excludedContext.includes('outputs')
       ? state.shots.find((shot) => shot.sessionId === session.id && shot.recipe && (shot.status === 'kept' || shot.status === 'neutral'))?.recipe
       : undefined;
-    if (previous) {
+    const runMode = options?.mode ?? 'explore';
+    if (!state.excludedContext.includes('preferences')) {
+      const syncedGenome = syncStatsIntoGenome(
+        state.aestheticGenome,
+        state.shots,
+        state.tasteMemories,
+        inferCheckpointFamily(state.selectedCheckpoint),
+      );
+      const frozenGenomePrefix = compileGenomeForMode(
+        syncedGenome,
+        runMode === 'series' ? 'series' : runMode === 'checklist' ? 'checklist' : 'explore',
+        { holdoutRate: 0, includeLoraSummary: true },
+      ).frozenPrefixText;
+      if (frozenGenomePrefix) memoryInstructions.push(frozenGenomePrefix);
+    }
+    if (previous && runMode !== 'explore') {
+      const strippedPrev = previous.style ? undefined : stripCardPrefixes(previous.positive, cardSnapshot, previous.injectedTriggers).slice(0, 500);
       const style = {
         style: previous.style,
-        prompt: previous.style ? undefined : previous.positive.slice(0, 500),
+        prompt: strippedPrev,
         loras: state.excludedContext.includes('loras') ? undefined : previous.loras
           ?.filter((item) => item.enabled && (item.category === 'style' || item.category === 'lighting'))
           .map(({ filename, weight }) => ({ filename, weight })),
@@ -506,9 +773,11 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     const width = options ? options.width : Number(state.composerOverridesDraft.width) || Number(dimensions?.width);
     const height = options ? options.height : Number(state.composerOverridesDraft.height) || Number(dimensions?.height);
     let run: AutoCreationRun = {
-      id, projectId: session.projectId, sessionId: session.id, messageId,
-      request: trimmed, mode: options?.mode ?? 'explore', count, planConfirmed: needsPlan ? false : undefined, status: needsPlan || research !== 'none' ? 'planning' : 'running', createdAt: new Date().toISOString(),
-      completedCount: 0, shotIds: [],
+      id, projectId: session.projectId, sessionId: state.activeSessionId, messageId,
+      messageIds: [messageId],
+      userMessageIds: [`msg_user_${id}`],
+      request: trimmed, mode: runMode, count, planConfirmed: needsPlan ? false : undefined, status: needsPlan || research !== 'none' ? 'planning' : 'running', createdAt: new Date().toISOString(),
+      completedCount: 0, shotIds: [], conceptLedger: [],
       settings: {
         comfyEndpoint: state.comfyEndpoint,
         workflowId: options?.workflowId ?? state.selectedComfyWorkflow,

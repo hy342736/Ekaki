@@ -853,7 +853,7 @@ def verify_compact_lora_evidence(page):
         calls.length=0; turnStep=0;
         await store.getState().sendChatPrompt('先别生图，先给我方案，设计一张新壁纸',{intent:'plan'});
         const text=calls[0].messages.at(-1).content;
-        directions.push([text.includes('延续偏好：'),text.includes('探索变化：')]);
+        directions.push([text.includes('结合经基线检验的偏好'),text.includes('探索变化：')]);
         if(!store.getState().messages.at(-1).proposals)throw Error('方案缺失');
       }
       store.getState().setExcludedContext([]);

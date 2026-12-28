@@ -463,6 +463,24 @@ fn infer_family_from_text(text: &str) -> Option<RemoteFamily> {
     None
 }
 
+fn is_native_path(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+}
+
+fn is_native_local_dir(path: &std::path::Path) -> bool {
+    is_native_path(path) && path.is_dir()
+}
+
 pub(super) fn scan_local_loras(
     model_id: String,
     install_path: Option<&str>,
@@ -471,12 +489,12 @@ pub(super) fn scan_local_loras(
 ) -> LoraInventory {
     let has_local_lora_dir = if let Some(dirs) = directories {
         dirs.get("loras")
-            .is_some_and(|paths| paths.iter().any(|path| path.is_dir()))
+            .is_some_and(|paths| paths.iter().any(|path| is_native_local_dir(path)))
     } else {
         install_path
             .map(str::trim)
             .filter(|path| !path.is_empty())
-            .is_some_and(|path| std::path::Path::new(path).exists())
+            .is_some_and(|path| is_native_local_dir(std::path::Path::new(path)))
     };
     let remote_fs = !has_local_lora_dir;
     let remote_target_family = model_id
@@ -492,6 +510,7 @@ pub(super) fn scan_local_loras(
                 .iter()
                 .find_map(|key| directories.get(*key))?
                 .iter()
+                .filter(|directory| is_native_local_dir(directory))
                 .map(|directory| directory.join(name))
                 .find(|path| path.is_file())
         } else {
@@ -796,6 +815,33 @@ pub(crate) fn save_lora_profile(
             .insert(filename.replace('\\', "/"), profile);
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod native_path_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn scan_local_loras_treats_posix_folder_paths_as_remote_on_windows() {
+        let mut dirs = HashMap::new();
+        dirs.insert(
+            "loras".to_owned(),
+            vec![PathBuf::from("/data/krea/ComfyUI/models/loras")],
+        );
+        let inventory = scan_local_loras(
+            "unet::krea2_turbo_fp8_scaled.safetensors".into(),
+            None,
+            Some(&dirs),
+            vec!["krea2/style_krea2.safetensors".into()],
+        );
+        assert_eq!(inventory.pending.len(), 0, "POSIX path should keep remote_fs=true");
+        assert!(
+            inventory.groups.style.iter().chain(inventory.groups.other.iter()).any(|e| e.filename == "krea2/style_krea2.safetensors")
+                || inventory.other_models.is_empty(),
+            "remote krea2 lora should be evaluated in remote_fs mode"
+        );
+    }
 }
 
 pub(crate) async fn inspect_loras(

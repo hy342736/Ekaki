@@ -1,11 +1,28 @@
-import { readShotReference } from '@/lib/tauri-ipc';
+import { readShotReference, readTasteThumb } from '@/lib/tauri-ipc';
 import type { ShotItem } from '@/types/studio';
 
-export async function encodeShotReference(shot: ShotItem) {
+export interface EncodeImageOptions {
+  maxSide?: number;
+  pngOnly?: boolean;
+  preferPng?: boolean;
+  grayscale?: boolean;
+}
+
+export async function encodeShotReference(shot: ShotItem, options?: EncodeImageOptions) {
   if (!shot.output) throw new Error('成图尚未保存。');
   const { filename, subfolder } = shot.output;
   const png = await readShotReference({ endpoint: shot.comfyEndpoint, filename, subfolder });
-  return encodeReferenceImage(new File([png], filename, { type: 'image/png' }));
+  return encodeReferenceImage(new File([png], filename, { type: 'image/png' }), options?.maxSide, options?.pngOnly, options?.grayscale);
+}
+
+export async function encodeTasteMemoryThumb(thumbPath: string, options?: EncodeImageOptions) {
+  const bytes = await readTasteThumb(thumbPath);
+  const mime = thumbPath.toLowerCase().endsWith('.png')
+    ? 'image/png'
+    : thumbPath.toLowerCase().endsWith('.webp')
+      ? 'image/webp'
+      : 'image/jpeg';
+  return encodeReferenceImage(new File([bytes], thumbPath, { type: mime }), options?.maxSide ?? 512, options?.pngOnly, options?.grayscale);
 }
 
 export interface EncodedReferenceImage {
@@ -47,6 +64,7 @@ export async function encodeImageUrl(
   maxSide = 1024,
   pngOnly = false,
   preferPng?: boolean,
+  grayscale = false,
 ): Promise<EncodedReferenceImage> {
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
@@ -67,6 +85,17 @@ export async function encodeImageUrl(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法初始化图像画布');
   ctx.drawImage(image, 0, 0, width, height);
+  if (grayscale) {
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const data = imageData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      data[i] = lum;
+      data[i + 1] = lum;
+      data[i + 2] = lum;
+    }
+    ctx.putImageData(imageData, 0, 0);
+  }
   const isPng = preferPng ?? (/^data:image\/png(?:;|,)/i.test(url) || /\.png(?:[?#]|$)/i.test(url));
   const mimeType = pngOnly || (isPng && width * height <= 512 * 512) ? 'image/png' : 'image/jpeg';
   const dataUrl = canvas.toDataURL(mimeType, mimeType === 'image/jpeg' ? 0.86 : undefined);
@@ -82,10 +111,11 @@ export async function encodeReferenceImage(
   file: File,
   maxSide = 1024,
   pngOnly = false,
+  grayscale = false,
 ): Promise<EncodedReferenceImage> {
   const objectUrl = URL.createObjectURL(file);
   try {
-    return await encodeImageUrl(objectUrl, maxSide, pngOnly, file.type === 'image/png');
+    return await encodeImageUrl(objectUrl, maxSide, pngOnly, file.type === 'image/png', grayscale);
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

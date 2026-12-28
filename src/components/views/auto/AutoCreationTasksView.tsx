@@ -7,6 +7,12 @@ import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
 import type { AutoCreationRun, AutoCreationStatus } from '@/types/autoCreation';
 
+const modeLabels: Record<string, string> = {
+  explore: '灵感抽卡',
+  series: '主题系列',
+  checklist: '素材清单',
+};
+
 const statusLabels: Record<AutoCreationStatus, string> = {
   planning: '整理计划中',
   awaiting_confirmation: '待确认计划',
@@ -78,6 +84,11 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="min-w-0 flex-1 text-sm font-semibold leading-6 text-ink">{run.request}</h3>
+            {run.mode && (
+              <span className="rounded-chip bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+                {modeLabels[run.mode] ?? run.mode}
+              </span>
+            )}
             <span className={`rounded-chip px-2 py-0.5 text-[11px] font-semibold ${statusTones[run.status]}`}>{statusLabels[run.status]}</span>
           </div>
           <p className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-ink-secondary">
@@ -85,6 +96,12 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
             <span aria-hidden="true">·</span><span>{workflow}</span>
             <span aria-hidden="true">·</span><span>{run.settings?.width && run.settings?.height ? `${run.settings.width}×${run.settings.height}` : '工作流尺寸'}</span>
             <span aria-hidden="true">·</span><span>{run.settings?.pipelineMode === 'two_stage_hires' ? '二采' : '单次采样'}</span>
+            {run.conceptLedger && run.conceptLedger.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>概念账本 {run.conceptLedger.length} 条</span>
+              </>
+            )}
           </p>
           <p className="mt-1 text-[11px] text-ink-muted">
             {projectName} · {sessionName} · {new Date(run.createdAt).toLocaleString()}
@@ -99,7 +116,16 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {adjustable && <button type="button" aria-expanded={adjustOpen} onClick={() => setAdjustOpen((open) => !open)}
+          {adjustable && <button type="button" aria-expanded={adjustOpen} onClick={() => {
+            if (!adjustOpen) {
+              setRequestDraft(run.request);
+              setWorkflowDraft(run.settings?.workflowId ?? '');
+              setWidthDraft(run.settings?.width?.toString() ?? '');
+              setHeightDraft(run.settings?.height?.toString() ?? '');
+              setPipelineDraft(run.settings?.pipelineMode ?? 'single_pass');
+            }
+            setAdjustOpen((open) => !open);
+          }}
             className="h-8 rounded-control px-2 text-xs font-semibold text-primary-text hover:bg-primary-soft">{adjustOpen ? '收起调整' : '调整后续创作'}</button>}
           {run.status === 'running' && <button type="button" onClick={() => pause(run.id)} aria-label="暂停创作任务" title="暂停任务" className="grid size-8 place-items-center rounded-control text-ink-secondary hover:bg-surface-subtle"><Pause className="size-4" aria-hidden="true" /></button>}
           {run.status === 'paused' && <button type="button" onClick={() => void resume(run.id)} aria-label="继续创作任务" title="继续任务" className="grid size-8 place-items-center rounded-control text-primary-text hover:bg-primary-soft"><Play className="size-4" aria-hidden="true" /></button>}
@@ -153,6 +179,29 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
           <span className="text-ink-muted">当前已提交图片不变；空白尺寸使用工作流尺寸。自定义工作流仅能修改已开放的参数。</span>
         </div>
       </div>}
+
+      {run.seriesBible && (
+        <details className="mt-3 border-t border-border-subtle pt-2">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-primary-text">
+            <ChevronDown className="size-3.5 transition-transform open:rotate-180" aria-hidden="true" />
+            系列总设 · {run.seriesBible.title}（{run.seriesBible.acts.length} 幕）
+          </summary>
+          <div className="space-y-1 pt-2 text-[11.5px] leading-5 text-ink-secondary">
+            <p><span className="font-medium text-ink">世界观：</span>{run.seriesBible.worldSetting}</p>
+            {run.seriesBible.characterAnchor && <p><span className="font-medium text-ink">角色锚点：</span><span className="font-mono">{run.seriesBible.characterAnchor}</span></p>}
+            {run.seriesBible.palette && <p><span className="font-medium text-ink">主色板：</span>{run.seriesBible.palette}</p>}
+            <ul className="mt-1 space-y-0.5 border-t border-border-subtle/50 pt-1">
+              {run.seriesBible.acts.map((act) => (
+                <li key={act.index} className="flex flex-wrap gap-x-2">
+                  <span className="font-mono text-ink-muted">第{act.index}幕</span>
+                  <span className="font-medium text-ink">{act.name}</span>
+                  <span>{act.location} · {act.cameraAngle}/{act.shotSize} · {act.timeOfDay}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      )}
 
       {run.plan && <details className="mt-3 border-t border-border-subtle pt-2">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-primary-text">

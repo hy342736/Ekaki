@@ -592,17 +592,27 @@ export function runSendChatPrompt(
       if (canCommitMix && (!state.freshMix || !hadPriorActivityBeforeTurn)) {
         if (variant && variant.canEditLoras !== false && state.autoLoras) {
           const committed = variant.loras.map(({ triggers, reason, ...selection }) => selection);
-          set({ selectedLoras: committed, autoLoras: true });
-          get().updateProjectSettings({ loras: committed, autoLoras: true });
+          set((s) => ({
+            selectedLoras: committed,
+            autoLoras: true,
+            sessions: s.sessions.map((session) =>
+              session.id === sessionId
+                ? { ...session, loraMix: { selectedLoras: committed, autoLoras: true, removedLoras: s.removedLoras } }
+                : session,
+            ),
+          }));
         } else if (state.freshMix && !hadPriorActivityBeforeTurn) {
-          set({
-            selectedLoras: state.freshMix.selectedLoras,
-            autoLoras: state.freshMix.autoLoras,
-          });
-          get().updateProjectSettings({
-            loras: state.freshMix.selectedLoras,
-            autoLoras: state.freshMix.autoLoras,
-          });
+          const nextLoras = state.freshMix.selectedLoras;
+          const nextAuto = state.freshMix.autoLoras;
+          set((s) => ({
+            selectedLoras: nextLoras,
+            autoLoras: nextAuto,
+            sessions: s.sessions.map((session) =>
+              session.id === sessionId
+                ? { ...session, loraMix: { selectedLoras: nextLoras, autoLoras: nextAuto, removedLoras: s.removedLoras } }
+                : session,
+            ),
+          }));
         }
       }
       set((s) => {

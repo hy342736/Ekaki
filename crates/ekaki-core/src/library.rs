@@ -560,6 +560,146 @@ fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn taste_thumbs_dir(app: &CoreContext) -> PathBuf {
+    app.data_dir.join("taste_thumbs")
+}
+
+fn sanitize_thumb_id(id: &str) -> Result<String, String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return Err("缩略图 ID 无效".into());
+    }
+    let clean: String = trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() {
+        return Err("缩略图 ID 无效".into());
+    }
+    Ok(clean)
+}
+
+fn validate_thumb_filename(filename: &str) -> Result<String, String> {
+    let trimmed = filename.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || Path::new(trimmed).file_name().and_then(|n| n.to_str()) != Some(trimmed)
+    {
+        return Err("缩略图文件名无效".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.ends_with(".webp") || lower.ends_with(".jpg") || lower.ends_with(".png")) {
+        return Err("不支持的缩略图格式".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn save_taste_thumb_to(dir: &Path, id: &str, bytes: &[u8], ext: &str) -> Result<String, String> {
+    const MAX_THUMB_BYTES: usize = 2 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_THUMB_BYTES {
+        return Err("缩略图大小超出限制".into());
+    }
+    let ext = match ext
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "webp" => "webp",
+        "jpg" | "jpeg" => "jpg",
+        "png" => "png",
+        _ => return Err("仅支持 webp/jpg/png 缩略图".into()),
+    };
+    let clean_id = sanitize_thumb_id(id)?;
+    fs::create_dir_all(dir).map_err(|e| format!("创建审美缩略图目录失败：{e}"))?;
+    let filename = format!("{clean_id}.{ext}");
+    let target = dir.join(&filename);
+    let tmp = dir.join(format!("{clean_id}.{}.tmp", uuid::Uuid::new_v4()));
+    {
+        let mut file =
+            fs::File::create(&tmp).map_err(|e| format!("写入审美缩略图临时文件失败：{e}"))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("写入审美缩略图失败：{e}"))?;
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&target);
+        if let Err(e2) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("保存审美缩略图失败：{e} / {e2}"));
+        }
+    }
+    Ok(filename)
+}
+
+fn read_taste_thumb_from(dir: &Path, filename: &str) -> Result<Vec<u8>, String> {
+    let valid = validate_thumb_filename(filename)?;
+    fs::read(dir.join(valid)).map_err(|e| format!("读取审美缩略图失败：{e}"))
+}
+
+fn clear_taste_thumbs_in(dir: &Path, filenames: Vec<String>) -> Result<usize, String> {
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut deleted = 0usize;
+    if filenames.is_empty() {
+        for entry in fs::read_dir(dir).map_err(|e| format!("读取审美缩略图目录失败：{e}"))? {
+            if let Ok(entry) = entry {
+                let path = entry.path();
+                if path.is_file() && fs::remove_file(&path).is_ok() {
+                    deleted += 1;
+                }
+            }
+        }
+        return Ok(deleted);
+    }
+    for name in filenames {
+        if let Ok(valid) = validate_thumb_filename(&name) {
+            let path = dir.join(valid);
+            if path.is_file() && fs::remove_file(&path).is_ok() {
+                deleted += 1;
+            }
+        }
+    }
+    Ok(deleted)
+}
+
+pub async fn save_taste_thumb(
+    app: CoreContext,
+    id: String,
+    bytes: Vec<u8>,
+    ext: String,
+) -> Result<String, String> {
+    let dir = taste_thumbs_dir(&app);
+    tokio::task::spawn_blocking(move || save_taste_thumb_to(&dir, &id, &bytes, &ext))
+        .await
+        .map_err(|e| format!("保存审美缩略图任务失败：{e}"))?
+}
+
+pub async fn read_taste_thumb(app: CoreContext, filename: String) -> Result<Vec<u8>, String> {
+    let dir = taste_thumbs_dir(&app);
+    tokio::task::spawn_blocking(move || read_taste_thumb_from(&dir, &filename))
+        .await
+        .map_err(|e| format!("读取审美缩略图任务失败：{e}"))?
+}
+
+pub async fn clear_taste_thumbs(
+    app: CoreContext,
+    filenames: Vec<String>,
+) -> Result<usize, String> {
+    let dir = taste_thumbs_dir(&app);
+    tokio::task::spawn_blocking(move || clear_taste_thumbs_in(&dir, filenames))
+        .await
+        .map_err(|e| format!("清理审美缩略图任务失败：{e}"))?
+}
+
 pub async fn export_library_json(
     app: CoreContext,
     target_path: Option<String>,
@@ -1044,5 +1184,18 @@ mod tests {
 
         let exported = export_document(&mut connection, Utc::now()).unwrap();
         assert_eq!(exported["library"]["tasteMemories"][0]["issues"][0], "构图");
+        let dir = tempfile::tempdir().unwrap();
+        let thumbs = dir.path().join("taste_thumbs");
+        let name = save_taste_thumb_to(&thumbs, "shot_01/bad", b"RIFFwebp", "webp").unwrap();
+        assert_eq!(name, "shot_01_bad.webp");
+        let data = read_taste_thumb_from(&thumbs, &name).unwrap();
+        assert_eq!(data, b"RIFFwebp");
+        assert!(read_taste_thumb_from(&thumbs, "../secret.png").is_err());
+        assert!(read_taste_thumb_from(&thumbs, "sub/file.jpg").is_err());
+        assert!(save_taste_thumb_to(&thumbs, "x", b"data", "svg").is_err());
+        let name2 = save_taste_thumb_to(&thumbs, "shot_02", b"JPEG", "jpeg").unwrap();
+        assert_eq!(name2, "shot_02.jpg");
+        assert_eq!(clear_taste_thumbs_in(&thumbs, vec![name]).unwrap(), 1);
+        assert_eq!(clear_taste_thumbs_in(&thumbs, vec![]).unwrap(), 1);
     }
 }

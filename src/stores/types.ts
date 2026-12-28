@@ -161,9 +161,18 @@ export interface SettingsSlice {
   visualProfile?: string;
   visualProfileUpdatedAt?: string;
   visualProfileRatedCount?: number;
+  ratingSeqCounter: number;
+  aestheticGenome?: import('@/types/taste').AestheticGenome;
+  aestheticGenomeHistory: import('@/types/taste').AestheticGenome[];
   tasteMemories: TasteMemoryEntry[];
   avoidRules: AvoidRule[];
   setupState: SetupState;
+
+  setAestheticGenome: (genome: import('@/types/taste').AestheticGenome, reason?: string) => void;
+  applyGenomeDiffOps: (ops: import('@/types/taste').GenomeDiffOp[], baseFamily: import('@/types/taste').CheckpointFamily) => void;
+  updateGenomeRuleStatus: (ruleId: string, status: import('@/types/taste').GenomeRuleStatus) => void;
+  rollbackAestheticGenome: (genomeVersion: number) => void;
+  deleteGenomeRule: (ruleId: string) => void;
 
   setSelectedCheckpoint: (checkpoint: string) => void;
   setSelectedComfyWorkflow: (workflow: string, template?: RecipeData['template']) => void;
@@ -216,6 +225,7 @@ export interface GallerySlice {
   setOutputView: (view: OutputViewMode) => void;
   setOutputFilter: (filter: OutputFilter) => void;
   rateShot: (id: string, rating: ShotItem['rating']) => void;
+  setShotNote: (id: string, note: string) => void;
   toggleShotFeedback: (id: string, option: ShotLike | '局部瑕疵') => void;
   toggleKeepShot: (id: string) => void;
   toggleDropShot: (id: string) => void;
@@ -224,7 +234,7 @@ export interface GallerySlice {
   closeInpaint: () => void;
   submitInpaint: (shotId: string, prompt: string, maskPng: string, denoise?: number, workflow?: string | Omit<RecipeData, 'id'>, options?: import('@/lib/tauri-ipc').InpaintOptions) => Promise<GenerationResult>;
   upscaleShot: (shotId: string, denoise?: number) => Promise<GenerationResult>;
-  removeShots: (ids: string[], options?: { deleteLocalFiles?: boolean }) => Promise<void>;
+  removeShots: (ids: string[], options?: { deleteLocalFiles?: boolean; reason?: 'triage_delete' | 'cleanup' }) => Promise<void>;
   retryShotImage: (shotId: string) => void;
   bumpEndpointShotsReload: (endpoint: string) => void;
 }

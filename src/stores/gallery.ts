@@ -1,7 +1,9 @@
 import { buildShotImageUrl, isLoopbackEndpoint, normalizeEndpointKey } from '@/lib/comfyOutput';
 import { prepareCustomWorkflow, recipeAllowsLoraEditing } from '@/lib/customWorkflows';
+import { encodeImageUrl } from '@/lib/imageEncoding';
 import { deleteAvoidRule } from '@/lib/s1Api';
 import { applyRecipeAvoids, loadProjectAvoids } from '@/lib/recipeAvoids';
+import { extractVocabTags, inferCheckpointFamily } from '@/lib/tasteVocab';
 import {
   compileModelRecipe,
   deleteShotFiles,
@@ -10,6 +12,7 @@ import {
   queueRefinement,
   queueTxt2Img,
   recoverComfyJobs,
+  saveTasteThumb,
   type DeleteShotFileTarget,
 } from '@/lib/tauri-ipc';
 import {
@@ -22,15 +25,43 @@ import type { RecipeData, ShotItem, TasteMemoryEntry } from '@/types/studio';
 
 const MAX_TASTE_MEMORIES = 1500;
 
-function archiveTasteEntries(removable: ShotItem[], existing: TasteMemoryEntry[]): { entries: TasteMemoryEntry[]; added: number } {
+function archiveTasteEntries(
+  removable: ShotItem[],
+  existing: TasteMemoryEntry[],
+  options?: { reason?: 'triage_delete' | 'cleanup'; sessionHasActivity?: Set<string>; thumbPaths?: Map<string, string> },
+): { entries: TasteMemoryEntry[]; added: number } {
   const newEntries: TasteMemoryEntry[] = [];
+  const nowMs = Date.now();
   for (const shot of removable) {
     if (shot.status === 'generating' || shot.recipe?.refinement) continue;
-    const hasSignal = shot.rating !== undefined || shot.status === 'kept' || Boolean(shot.likedAs?.length) || Boolean(shot.issues?.length);
-    if (!hasSignal) continue;
+    const hasSignal = shot.rating !== undefined || shot.status === 'kept' || Boolean(shot.likedAs?.length) || Boolean(shot.issues?.length) || Boolean(shot.note?.trim());
+    const createdMs = shot.createdAt ? Date.parse(shot.createdAt) : NaN;
+    const isFresh = Number.isFinite(createdMs) && nowMs - createdMs <= 24 * 60 * 60 * 1000;
+    const sameBatchActive = options?.sessionHasActivity?.has(shot.sessionId) ?? false;
+    const isTriageDelete = !hasSignal && options?.reason !== 'cleanup' && (options?.reason === 'triage_delete' || isFresh || sameBatchActive);
+    if (!hasSignal && !isTriageDelete) continue;
+
+    const positiveText = shot.recipe?.positive ?? shot.imageRequest?.prompt ?? '';
+    const inferredTags = extractVocabTags(positiveText, shot.recipe?.injectedTriggers);
+    const axesMode: TasteMemoryEntry['axesMode'] = shot.rating && shot.rating >= 4
+      ? (shot.likedAs?.length ? 'explicit_subset' : 'unselected_global')
+      : shot.rating && shot.rating <= 2
+        ? (shot.issues?.length ? 'explicit_subset' : 'unselected_global')
+        : undefined;
+
     newEntries.push({
       id: shot.id,
       recordedAt: new Date().toISOString(),
+      ratingSeq: shot.ratingSeq,
+      baseFamily: inferCheckpointFamily(shot.recipe?.checkpoint),
+      axesMode,
+      note: shot.note?.trim() || undefined,
+      deleteReason: isTriageDelete ? 'triage_delete' : (options?.reason === 'cleanup' ? 'cleanup' : shot.status === 'dropped' ? 'discard' : undefined),
+      intended: Object.keys(inferredTags).length ? inferredTags : undefined,
+      thumbPath: options?.thumbPaths?.get(shot.id),
+      slotSource: shot.slotSource,
+      injectedRuleIds: shot.injectedRuleIds,
+      heldOutRuleIds: shot.heldOutRuleIds,
       status: shot.status,
       rating: shot.rating,
       likedAs: shot.likedAs?.length ? shot.likedAs : undefined,
@@ -56,6 +87,26 @@ function archiveTasteEntries(removable: ShotItem[], existing: TasteMemoryEntry[]
   const addedIds = new Set(newEntries.map((entry) => entry.id));
   const merged = [...newEntries, ...existing.filter((entry) => !addedIds.has(entry.id))].slice(0, MAX_TASTE_MEMORIES);
   return { entries: merged, added: newEntries.length };
+}
+
+function base64ToBytes(base64: string): number[] {
+  const binary = atob(base64);
+  const bytes = new Array<number>(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function captureTasteThumb(shot: ShotItem): Promise<string | undefined> {
+  if (!isTauriRuntime() || !shot.imageUrl || shot.status === 'generating' || shot.recipe?.refinement) return undefined;
+  if (shot.rating === undefined && shot.status !== 'kept') return undefined;
+  try {
+    const encoded = await encodeImageUrl(shot.imageUrl, 384, false, false, false);
+    const ext = encoded.mimeType === 'image/png' ? 'png' : 'jpg';
+    const saved = await saveTasteThumb(shot.id, base64ToBytes(encoded.dataBase64), ext);
+    return typeof saved === 'string' && saved ? saved : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 let checkingComfyJobs = false;
@@ -238,6 +289,7 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
       messageId,
       proposalId,
       sourceShotId,
+      createdAt: new Date().toISOString(),
       round: state.shots.length + 1,
       title: title?.trim() || recipe.positive.slice(0, 24) || 'ComfyUI 生成',
       imageUrl: '',
@@ -610,12 +662,22 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
   setOutputView: (outputView) => set({ outputView }),
   setOutputFilter: (outputFilter) => set({ outputFilter }),
 
-  rateShot: (id, rating) => set((s) => ({
-    shots: s.shots.map((shot) => shot.id === id ? {
-      ...shot, rating,
-      issues: rating && rating <= 2 ? shot.issues : undefined,
-      likedAs: (rating && rating >= 4) || (shot.status === 'kept' && (!rating || rating === 3)) ? shot.likedAs : undefined,
-    } : shot),
+  rateShot: (id, rating) => set((s) => {
+    const nextSeq = rating !== undefined ? s.ratingSeqCounter + 1 : s.ratingSeqCounter;
+    return {
+      ratingSeqCounter: nextSeq,
+      shots: s.shots.map((shot) => shot.id === id ? {
+        ...shot,
+        rating,
+        ...(rating !== undefined ? { ratingSeq: nextSeq } : {}),
+        issues: rating && rating <= 2 ? shot.issues : undefined,
+        likedAs: (rating && rating >= 4) || (shot.status === 'kept' && (!rating || rating === 3)) ? shot.likedAs : undefined,
+      } : shot),
+    };
+  }),
+
+  setShotNote: (id, note) => set((s) => ({
+    shots: s.shots.map((shot) => shot.id === id ? { ...shot, note: note.trim() || undefined } : shot),
   })),
 
   toggleShotFeedback: (id, option) => set((s) => ({
@@ -740,7 +802,25 @@ export const createGallerySlice: StudioSliceCreator<GallerySlice> = (set, get) =
       }
     }
 
-    const archived = archiveTasteEntries(removable, get().tasteMemories);
+    const activeSessions = new Set(
+      remainingShots
+        .filter((shot) => shot.rating !== undefined || shot.status === 'kept')
+        .map((shot) => shot.sessionId),
+    );
+    const thumbPaths = new Map<string, string>();
+    if (isTauriRuntime() && removable.length <= 24) {
+      await Promise.all(
+        removable.map(async (shot) => {
+          const path = await captureTasteThumb(shot);
+          if (path) thumbPaths.set(shot.id, path);
+        }),
+      );
+    }
+    const archived = archiveTasteEntries(removable, get().tasteMemories, {
+      reason: options?.reason,
+      sessionHasActivity: activeSessions,
+      thumbPaths,
+    });
     set((s) => {
       const remaining = s.shots.filter((shot) => !removed.has(shot.id));
       const nextHero = s.heroShotId && removed.has(s.heroShotId)

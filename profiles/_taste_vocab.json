@@ -1,0 +1,662 @@
+{
+  "version": 1,
+  "axes": [
+    "composition",
+    "lighting",
+    "color",
+    "texture"
+  ],
+  "features": {
+    "camera_angle": {
+      "axis": "composition",
+      "label": "机位视角",
+      "values": {
+        "overhead": {
+          "zh": "俯视/俯拍",
+          "aliases": [
+            "俯视",
+            "俯拍",
+            "鸟瞰",
+            "正俯",
+            "顶拍",
+            "高空俯拍",
+            "from above",
+            "high angle",
+            "high-angle",
+            "bird's eye",
+            "bird's-eye",
+            "birds eye",
+            "directly overhead",
+            "straight overhead",
+            "straight down",
+            "looking straight down",
+            "top-down",
+            "top down",
+            "overhead view",
+            "overhead"
+          ]
+        },
+        "high": {
+          "zh": "高位俯拍",
+          "aliases": [
+            "高位俯拍",
+            "微俯",
+            "斜俯",
+            "slightly above",
+            "slightly from above",
+            "looking down"
+          ]
+        },
+        "eye": {
+          "zh": "平视",
+          "aliases": [
+            "平视",
+            "平视机位",
+            "平视视角",
+            "平拍",
+            "eye level",
+            "eye-level",
+            "level with",
+            "straight-on"
+          ]
+        },
+        "low": {
+          "zh": "仰视/仰拍",
+          "aliases": [
+            "仰视",
+            "仰拍",
+            "低角度",
+            "低机位",
+            "from below",
+            "low angle",
+            "low-angle",
+            "worm's eye",
+            "worm's-eye",
+            "worms eye",
+            "looking up",
+            "looking steeply up"
+          ]
+        },
+        "dutch": {
+          "zh": "倾斜构图",
+          "aliases": [
+            "倾斜构图",
+            "荷兰角",
+            "斜角",
+            "dutch angle",
+            "dutch tilt",
+            "tilted frame"
+          ]
+        },
+        "behind": {
+          "zh": "背影/过肩",
+          "aliases": [
+            "背影",
+            "背面视角",
+            "过肩",
+            "from behind",
+            "back view",
+            "over the shoulder",
+            "over-the-shoulder"
+          ]
+        }
+      }
+    },
+    "shot_size": {
+      "axis": "composition",
+      "label": "景别",
+      "values": {
+        "closeup": {
+          "zh": "特写",
+          "aliases": [
+            "特写",
+            "近景特写",
+            "close up",
+            "close-up",
+            "closeup",
+            "extreme close-up",
+            "extreme close up",
+            "macro shot"
+          ]
+        },
+        "upper_body": {
+          "zh": "半身",
+          "aliases": [
+            "半身",
+            "半身像",
+            "胸像",
+            "upper body",
+            "waist up",
+            "waist-up",
+            "from the waist",
+            "chest up",
+            "chest-up",
+            "from the chest",
+            "cropped at the chest",
+            "cropped at the waist",
+            "cropped just below the waist",
+            "medium shot",
+            "hips up",
+            "from her hips up",
+            "from his hips up"
+          ]
+        },
+        "cowboy": {
+          "zh": "七分身",
+          "aliases": [
+            "七分身",
+            "中全景",
+            "cowboy shot",
+            "mid-thigh",
+            "mid thigh",
+            "knees up"
+          ]
+        },
+        "full_body": {
+          "zh": "全身",
+          "aliases": [
+            "全身",
+            "完整全身",
+            "full body",
+            "full-body",
+            "head to toe",
+            "full-length",
+            "full length"
+          ]
+        },
+        "wide_env": {
+          "zh": "远景/大景",
+          "aliases": [
+            "远景",
+            "大远景",
+            "全景",
+            "环境叙事",
+            "wide shot",
+            "long shot",
+            "extreme wide",
+            "distant figure",
+            "tiny figure",
+            "wide landscape",
+            "establishing shot",
+            "panoramic"
+          ]
+        }
+      }
+    },
+    "lens_fov": {
+      "axis": "composition",
+      "label": "镜头焦段",
+      "values": {
+        "wide": {
+          "zh": "广角",
+          "aliases": [
+            "广角",
+            "大广角",
+            "wide angle",
+            "wide-angle"
+          ]
+        },
+        "tele": {
+          "zh": "长焦/浅景深",
+          "aliases": [
+            "长焦",
+            "浅景深",
+            "背景虚化",
+            "telephoto",
+            "shallow depth of field",
+            "bokeh"
+          ]
+        },
+        "fisheye": {
+          "zh": "鱼眼",
+          "aliases": [
+            "鱼眼",
+            "fisheye",
+            "fish-eye"
+          ]
+        }
+      }
+    },
+    "layout": {
+      "axis": "composition",
+      "label": "构图版式",
+      "values": {
+        "thirds": {
+          "zh": "三分构图",
+          "aliases": [
+            "三分构图",
+            "三分法",
+            "rule of thirds",
+            "left third",
+            "right third",
+            "left half",
+            "right half"
+          ]
+        },
+        "center": {
+          "zh": "居中构图",
+          "aliases": [
+            "居中构图",
+            "主体居中",
+            "centered composition",
+            "centre composition",
+            "center composition"
+          ]
+        },
+        "diagonal": {
+          "zh": "对角线构图",
+          "aliases": [
+            "对角线构图",
+            "对角线",
+            "diagonal composition",
+            "sweeps diagonally",
+            "diagonal line"
+          ]
+        },
+        "symmetry": {
+          "zh": "对称构图",
+          "aliases": [
+            "对称构图",
+            "symmetrical composition",
+            "symmetric composition",
+            "bilateral symmetry"
+          ]
+        },
+        "frame_in_frame": {
+          "zh": "框景",
+          "aliases": [
+            "框景",
+            "画中画",
+            "framed by",
+            "frame within",
+            "through the opening",
+            "through the window",
+            "through the doorway",
+            "seen from inside"
+          ]
+        },
+        "negative_space": {
+          "zh": "留白",
+          "aliases": [
+            "留白",
+            "大面积留白",
+            "negative space",
+            "vast sky",
+            "minimalist space"
+          ]
+        },
+        "dynamic": {
+          "zh": "动态构图",
+          "aliases": [
+            "动态构图",
+            "动势",
+            "dynamic composition",
+            "dynamic pose",
+            "action pose",
+            "mid-air"
+          ]
+        }
+      }
+    },
+    "light_type": {
+      "axis": "lighting",
+      "label": "光线类型",
+      "values": {
+        "backlight_rim": {
+          "zh": "逆光/轮廓光",
+          "aliases": [
+            "逆光",
+            "轮廓光",
+            "边缘光",
+            "backlit",
+            "backlight",
+            "back lighting",
+            "rim light",
+            "rim lighting"
+          ]
+        },
+        "side": {
+          "zh": "侧光",
+          "aliases": [
+            "侧光",
+            "side light",
+            "side lighting",
+            "sidelight"
+          ]
+        },
+        "soft_ambient": {
+          "zh": "柔光",
+          "aliases": [
+            "柔光",
+            "柔和光线",
+            "soft light",
+            "soft lighting",
+            "diffused light",
+            "soft diffused light"
+          ]
+        },
+        "hard_sun": {
+          "zh": "硬光/烈日",
+          "aliases": [
+            "硬光",
+            "强阳光",
+            "hard light",
+            "hard lighting",
+            "crisp shadow",
+            "harsh sunlight"
+          ]
+        },
+        "neon": {
+          "zh": "霓虹光",
+          "aliases": [
+            "霓虹光",
+            "霓虹",
+            "neon light",
+            "neon lighting",
+            "neon glow"
+          ]
+        },
+        "practical_warm": {
+          "zh": "暖灯/实用光",
+          "aliases": [
+            "暖灯",
+            "灯笼光",
+            "烛光",
+            "lantern light",
+            "candlelight",
+            "warm lamp",
+            "fireplace glow"
+          ]
+        },
+        "dappled": {
+          "zh": "斑驳光影",
+          "aliases": [
+            "斑驳光影",
+            "树影",
+            "光斑",
+            "dappled light",
+            "dappled sunlight",
+            "sunbeams"
+          ]
+        },
+        "volumetric": {
+          "zh": "体积光",
+          "aliases": [
+            "体积光",
+            "丁达尔",
+            "volumetric light",
+            "volumetric lighting",
+            "god rays"
+          ]
+        },
+        "silhouette": {
+          "zh": "剪影",
+          "aliases": [
+            "剪影",
+            "silhouette",
+            "silhouettes",
+            "silhouetted"
+          ]
+        },
+        "dramatic_dark": {
+          "zh": "暗调氛围",
+          "aliases": [
+            "暗调",
+            "明暗对照",
+            "low key",
+            "low-key",
+            "moody lighting",
+            "dramatic shadow",
+            "chiaroscuro"
+          ]
+        }
+      }
+    },
+    "time_of_day": {
+      "axis": "lighting",
+      "label": "时段氛围",
+      "values": {
+        "day": {
+          "zh": "白天/晴空",
+          "aliases": [
+            "白天",
+            "正午",
+            "晴空",
+            "daylight",
+            "midday",
+            "bright afternoon",
+            "sunny"
+          ]
+        },
+        "golden": {
+          "zh": "黄金时刻/黄昏",
+          "aliases": [
+            "黄金时刻",
+            "黄昏",
+            "日落",
+            "夕阳",
+            "golden hour",
+            "sunset",
+            "sunrise",
+            "dusk"
+          ]
+        },
+        "blue_hour": {
+          "zh": "蓝调时刻",
+          "aliases": [
+            "蓝调时刻",
+            "暮色",
+            "blue hour",
+            "twilight"
+          ]
+        },
+        "night": {
+          "zh": "夜晚/星空",
+          "aliases": [
+            "夜晚",
+            "夜景",
+            "星夜",
+            "月光",
+            "starry night",
+            "starlit",
+            "moonlit",
+            "nighttime"
+          ]
+        },
+        "indoor": {
+          "zh": "室内光",
+          "aliases": [
+            "室内",
+            "窗边",
+            "indoor",
+            "window light"
+          ]
+        }
+      }
+    },
+    "hue_family": {
+      "axis": "color",
+      "label": "色彩倾向",
+      "values": {
+        "warm": {
+          "zh": "暖色调",
+          "aliases": [
+            "暖色调",
+            "暖色",
+            "warm tones",
+            "warm palette",
+            "warm colors",
+            "warm colours"
+          ]
+        },
+        "cool": {
+          "zh": "冷色调",
+          "aliases": [
+            "冷色调",
+            "冷色",
+            "cool tones",
+            "cool palette",
+            "cool colors",
+            "cool colours"
+          ]
+        },
+        "complementary": {
+          "zh": "冷暖对比",
+          "aliases": [
+            "冷暖对比",
+            "冷暖撞色",
+            "warm and cool",
+            "cool and warm",
+            "teal and orange"
+          ]
+        },
+        "pastel": {
+          "zh": "粉彩/马卡龙",
+          "aliases": [
+            "粉彩",
+            "马卡龙",
+            "粉彩色调",
+            "pastel colors",
+            "pastel palette",
+            "pastel tones",
+            "pastel"
+          ]
+        },
+        "low_sat": {
+          "zh": "低饱和",
+          "aliases": [
+            "低饱和",
+            "灰调",
+            "muted colors",
+            "muted palette",
+            "desaturated",
+            "low saturation"
+          ]
+        },
+        "high_sat": {
+          "zh": "高饱和",
+          "aliases": [
+            "高饱和",
+            "鲜艳",
+            "vibrant colors",
+            "high saturation",
+            "highly saturated"
+          ]
+        },
+        "mono": {
+          "zh": "单色/黑白",
+          "aliases": [
+            "单色",
+            "黑白",
+            "monochrome",
+            "grayscale"
+          ]
+        }
+      }
+    },
+    "render": {
+      "axis": "texture",
+      "label": "画风质感",
+      "values": {
+        "cel": {
+          "zh": "赛璐璐",
+          "aliases": [
+            "赛璐璐",
+            "平涂",
+            "cel shading",
+            "cel shaded",
+            "flat color",
+            "flat colour"
+          ]
+        },
+        "thick_paint": {
+          "zh": "厚涂",
+          "aliases": [
+            "厚涂",
+            "2.5D",
+            "可见笔触",
+            "impasto",
+            "thick paint",
+            "painterly",
+            "visible brushstrokes"
+          ]
+        },
+        "watercolor": {
+          "zh": "水彩",
+          "aliases": [
+            "水彩",
+            "watercolor",
+            "watercolour"
+          ]
+        },
+        "oil": {
+          "zh": "油画",
+          "aliases": [
+            "油画",
+            "oil painting",
+            "oil paint"
+          ]
+        },
+        "ink_wash": {
+          "zh": "水墨",
+          "aliases": [
+            "水墨",
+            "ink wash",
+            "sumi-e",
+            "sumi e"
+          ]
+        },
+        "lineart_heavy": {
+          "zh": "线稿感",
+          "aliases": [
+            "线稿",
+            "细腻线条",
+            "lineart",
+            "line art",
+            "fine lineart",
+            "delicate lines"
+          ]
+        },
+        "film_grain": {
+          "zh": "胶片颗粒",
+          "aliases": [
+            "胶片颗粒",
+            "film grain"
+          ]
+        },
+        "paper_texture": {
+          "zh": "纸张纹理",
+          "aliases": [
+            "纸张纹理",
+            "纸质感",
+            "paper texture",
+            "textured paper"
+          ]
+        },
+        "semi_real": {
+          "zh": "半写实",
+          "aliases": [
+            "半写实",
+            "semi-realistic",
+            "semi realistic"
+          ]
+        },
+        "sketch": {
+          "zh": "草图/手绘",
+          "aliases": [
+            "草图",
+            "手绘",
+            "素描",
+            "rough color sketch",
+            "pencil drawing",
+            "sketch"
+          ]
+        }
+      }
+    }
+  },
+  "openAxes": {
+    "style": "LoRA 文件名与画风卡（开放集合）",
+    "character": "角色卡 ID 与外貌特征（开放集合）"
+  }
+}

@@ -1,4 +1,10 @@
+import { assembleSeriesPrompt, isDuplicateMotif, type AllocatedSlot } from '@/lib/autoCreationEngine';
+import { compileGenomeForMode, syncStatsIntoGenome } from '@/lib/aestheticGenome';
+import { computeLoraSweetSpots, proposeExploredLoraStack } from '@/lib/loraTasteEngine';
+import { featureValueLabel, inferCheckpointFamily, stripCardPrefixes } from '@/lib/tasteVocab';
 import { createRemoteLoraTools } from '@/lib/remoteLoraTools';
+import type { AutoCreationLedgerEntry, AutoCreationMode, MicroBatchSeed, SeriesBible, SeriesBibleAct } from '@/types/autoCreation';
+import type { ShotConcept } from '@/types/taste';
 import { getWebSearchMode } from '@/lib/webSearchMode';
 import { encodeShotReference } from '@/lib/imageEncoding';
 import { skill } from '@/skills';
@@ -20,11 +26,10 @@ import { sessionImagePage } from '@/lib/sessionImagePage';
 import { activeStack, loraFeedback, preferredStyleMixes, ratedLoraMixes, retainedLoraRuns } from '@/lib/loraEvidence';
 import { loraTriggers, syncLoraTriggers } from '@/lib/loraTriggers';
 import { applyRecipeAvoids, loadProjectAvoids } from '@/lib/recipeAvoids';
-import { compilePrompts, defaultCompilerRules, planAutoCreationImage, planDailyDraw } from '@/lib/studioAgent';
+import { compilePrompts, defaultCompilerRules, planAutoCreationImage, planAutoCreationMicroBatch, planDailyDraw } from '@/lib/studioAgent';
 import { compileModelRecipe, getLlmSettings, inspectWorkflowTopology, type LlmSettings, type LoraEntry } from '@/lib/tauri-ipc';
 import { chooseLoras, combineLoras, createWorkflowContext, randomSeed, shortCheckpointName, waitForLocalComfy } from '@/stores/comfyWorkflowResolver';
 import type { QueuedGeneration, StudioState } from '@/stores/types';
-import type { AutoCreationMode } from '@/types/autoCreation';
 import type { ChatMessage, LoraSelection, PipelineMode, RecipeData, RecipeProposalVariant, ToolStep } from '@/types/studio';
 
 interface ComfyTurn {
@@ -466,9 +471,17 @@ export function createComfyCapability({
       completedCount: number;
       requestedSizes: { width: number; height: number }[];
       planItem?: { title: string; promptDraft: string; fixedConstraints: string; variableNotes: string };
-      completedPlanItems?: Array<{ title: string; prompt?: string }>;
+      completedPlanItems?: Array<{ title: string; prompt?: string; concept?: ShotConcept }>;
+      conceptLedger?: AutoCreationLedgerEntry[];
+      allocatedSlot?: AllocatedSlot;
+      pendingBatchSlots?: AllocatedSlot[];
+      currentSeed?: MicroBatchSeed;
+      seriesBible?: SeriesBible;
+      currentAct?: SeriesBibleAct;
+      deltaFromParent?: string;
+      cardSnapshot?: Array<{ kind?: string; triggerWord?: string; appearanceTags?: string[] }>;
       recentPrompts: Array<string | undefined>;
-      recentFeedback?: Array<{ status: string; rating?: number; likedAs?: string[]; issues?: string[]; prompt?: string; loras?: Pick<LoraSelection, 'filename' | 'weight'>[] }>;
+      recentFeedback?: Array<{ status: string; rating?: number; likedAs?: string[]; issues?: string[]; note?: string; concept?: ShotConcept; prompt?: string; loras?: Pick<LoraSelection, 'filename' | 'weight'>[] }>;
       signal: AbortSignal;
       onRetry: (detail: string) => void;
       memoryInstructions?: string[];
@@ -493,7 +506,7 @@ export function createComfyCapability({
       const useTaste = !state.excludedContext.includes('preferences');
       const promptContext = {
         ...(!autoContext && useTaste && { 创作方向: aestheticDirection(state.messages.filter((message) =>
-          !message.isError && message.toolSteps?.some((step) => step.id === 'step_daily' && step.status === 'done')).length, false) }),
+          !message.isError && message.toolSteps?.some((step) => step.id === 'step_daily' && step.status === 'done')).length, false, 'daily') }),
         会话近期要求: autoContext?.recentRequests,
         公开技法参考: autoContext?.researchBrief,
         角色与画风: description || undefined,
@@ -501,22 +514,116 @@ export function createComfyCapability({
         近期保留图: previous.map((shot) => ({
           成图评分: shot.rating,
           喜欢的地方: shot.likedAs,
-          提示词: shot.recipe?.positive.slice(0, 450),
+          提示词: stripCardPrefixes(shot.recipe?.positive ?? '', cards, shot.recipe?.injectedTriggers).slice(0, 450),
           画风LoRA: state.excludedContext.includes('loras') ? undefined : shot.recipe?.loras?.filter((lora) => lora.enabled && lora.category === 'style').map((lora) => lora.filename),
         })),
       };
+      const modeKind = autoContext?.mode === 'series' ? 'series' : autoContext?.mode === 'checklist' ? 'checklist' : 'explore';
+      const activeGenome = useTaste && autoContext
+        ? syncStatsIntoGenome(get().aestheticGenome, get().shots, get().tasteMemories, inferCheckpointFamily(state.selectedCheckpoint))
+        : undefined;
+      const compiledGenome = useTaste && autoContext
+        ? compileGenomeForMode(activeGenome, modeKind)
+        : { frozenPrefixText: '', dynamicTailText: '', injectedRuleIds: [] as string[], heldOutRuleIds: [] as string[] };
       // Keep the frozen run prefix separate from per-image state and live score feedback for prompt caching.
       const staticRequest = autoContext && {
         用户需求: autoContext.request,
         用户指定可选成图尺寸: autoContext.requestedSizes.length ? autoContext.requestedSizes : undefined,
+        ...(autoContext.seriesBible && {
+          系列总设: {
+            标题: autoContext.seriesBible.title,
+            世界观: autoContext.seriesBible.worldSetting,
+            角色锚点: autoContext.seriesBible.characterAnchor,
+            服设锚点: autoContext.seriesBible.outfitAnchor,
+            主色板: autoContext.seriesBible.palette,
+            光影家族: autoContext.seriesBible.lightingFamily,
+            世界观禁区: autoContext.seriesBible.worldGuardrails,
+          },
+        }),
+      };
+      const ledgerLines = autoContext?.conceptLedger?.length
+        ? autoContext.conceptLedger.slice(-60).map((entry) => {
+            const c = entry.concept;
+            return `#${entry.index} ${c.title || '图'} | ${[c.scene, c.cameraAngle, c.shotSize, c.layout, c.actionProp, c.lighting, c.timeOfDay].filter(Boolean).join(' | ')}`;
+          })
+        : undefined;
+      const formatSlotLabels = (slot?: AllocatedSlot) => slot
+        ? Object.fromEntries(
+            Object.entries(slot.slots)
+              .filter(([, v]) => Boolean(v))
+              .map(([k, v]) => [k, `${v}（${featureValueLabel(k as keyof typeof slot.slots, v!)}）`]),
+          )
+        : undefined;
+      const runUnifiedPlan = async (
+        staticInput: Record<string, unknown>,
+        dynamicBase: Record<string, unknown>,
+      ) => {
+        if (!autoContext) return { autoPlan: undefined, effectiveSlot: undefined as AllocatedSlot | undefined, effectiveSeed: undefined as MicroBatchSeed | undefined, newBatchSeeds: undefined as MicroBatchSeed[] | undefined };
+        let effectiveSlot = autoContext.allocatedSlot;
+        let effectiveSeed = autoContext.currentSeed;
+        let newBatchSeeds: MicroBatchSeed[] | undefined;
+        const isExplore = autoContext.mode === 'explore';
+        if (isExplore && !effectiveSeed && autoContext.pendingBatchSlots?.length) {
+          try {
+            const rawSeeds = await planAutoCreationMicroBatch(
+              route,
+              state.llmReasoning[route.id],
+              memoryInstructions,
+              staticInput,
+              {
+                ...dynamicBase,
+                任务阶段: 'plan_microbatch',
+                待规划槽位表: autoContext.pendingBatchSlots.map((a) => ({ slotIndex: a.slotIndex, slots: a.labels })),
+              },
+              autoContext.pendingBatchSlots,
+              msgId,
+              autoContext.signal,
+            );
+            const freshSeeds = rawSeeds.filter((s) => !isDuplicateMotif(s, autoContext.conceptLedger ?? []));
+            if (freshSeeds.length > 0) {
+              newBatchSeeds = freshSeeds;
+              effectiveSeed = freshSeeds[0];
+              effectiveSlot = {
+                slotIndex: effectiveSeed.slotIndex,
+                slots: effectiveSeed.allocatedSlots,
+                labels: {},
+                slotSource: effectiveSeed.slotSource,
+              };
+            }
+          } catch {
+            if (autoContext.signal.aborted) throw autoContext.signal.reason ?? new Error('aborted');
+          }
+        }
+        const effectiveLabels = formatSlotLabels(effectiveSlot);
+        const autoPlan = await planAutoCreationImage(
+          route,
+          state.llmReasoning[route.id],
+          memoryInstructions,
+          staticInput,
+          {
+            ...dynamicBase,
+            ...(effectiveLabels ? { 本张强制槽位: effectiveLabels } : {}),
+            ...(effectiveSeed ? { 本批创意种子: effectiveSeed } : {}),
+            ...(isExplore ? { 任务阶段: 'expand_seed' } : {}),
+          },
+          msgId,
+          autoContext.signal,
+          autoContext.onRetry,
+          { unifiedExploreTools: isExplore },
+        );
+        return { autoPlan, effectiveSlot, effectiveSeed, newBatchSeeds };
       };
       const dynamicProgress = autoContext && {
         个人审美建议: autoContext.aestheticInstructions?.length ? autoContext.aestheticInstructions : undefined,
+        ...(compiledGenome.dynamicTailText ? { 观察中审美试探项: compiledGenome.dynamicTailText } : {}),
+        ...(autoContext.currentAct ? { 本幕分镜指令: autoContext.currentAct } : {}),
+        ...(autoContext.deltaFromParent ? { 前置差分约束: autoContext.deltaFromParent } : {}),
+        ...(ledgerLines ? { 概念账本: ledgerLines } : {}),
         当前计划条目: autoContext.planItem,
         已完成前置条目: autoContext.completedPlanItems,
         已完成张数: autoContext.completedCount,
         创作方向: useTaste && autoContext.mode !== 'checklist' && !autoContext.planItem
-          ? aestheticDirection(autoContext.completedCount, state.autoLoras, autoContext.mode === 'series') : undefined,
+          ? aestheticDirection(autoContext.completedCount, state.autoLoras, autoContext.mode === 'series' ? 'series' : 'explore') : undefined,
         近期已生成画面: autoContext.recentPrompts.filter(Boolean),
         近期反馈: autoContext.recentFeedback,
       };
@@ -532,6 +639,7 @@ export function createComfyCapability({
           throw new Error('当前工作流未开放宽度和高度，无法按任务要求的像素尺寸生成。请换用可调尺寸工作流，或在工作流中绑定宽高节点。');
         await ctx.getEnvironment(autoContext?.signal);
         const modelId = recipe.checkpoint ? `${recipe.modelKind ?? 'checkpoint'}::${recipe.checkpoint}` : undefined;
+        const cpFamily = inferCheckpointFamily(recipe.checkpoint);
         const workflowContext = {
           ...promptContext,
           工作流: recipe.workflowName,
@@ -546,7 +654,13 @@ export function createComfyCapability({
           : undefined;
         const loraEntries = inventory ? Object.values(inventory.groups).flat().filter((entry) =>
           !state.removedLoras.includes(entry.filename) && !(noPeople && entry.category === 'character')) : [];
-        const autoPlan = autoContext ? await planAutoCreationImage(route, state.llmReasoning[route.id], memoryInstructions, {
+        const sweetSpots = useTaste && autoContext?.mode === 'explore' && state.autoLoras && loraEntries.length
+          ? computeLoraSweetSpots(get().shots, get().tasteMemories, cpFamily)
+          : [];
+        const loraExploreHint = sweetSpots.length > 0
+          ? proposeExploredLoraStack(sweetSpots, loraEntries.map((e) => ({ filename: e.filename, category: e.category })), fixed, state.removedLoras)
+          : undefined;
+        const { autoPlan, effectiveSlot, effectiveSeed, newBatchSeeds } = await runUnifiedPlan({
           ...workflowContext,
           用户二采选择: generationOverrides?.pipelineMode,
           开放参数: Object.keys(bindings).filter(key => key !== 'negative' || workflowContext.支持负面词),
@@ -561,25 +675,39 @@ export function createComfyCapability({
           })),
         }, {
           同底模高分搭配: inventory && styleMixes(inventory.model_id, loraEntries),
+          ...(loraExploreHint?.selections.length ? { 探索候选LoRA建议: loraExploreHint.selections } : {}),
           ...dynamicProgress,
-        }, msgId, autoContext.signal, autoContext.onRetry) : undefined;
+        });
         const prompt = autoPlan ?? await planDailyDraw(route, state.llmReasoning[route.id], memoryInstructions, workflowContext);
         const avoid = workflowContext.支持负面词 ? (await loadProjectAvoids(activeProjectId)).map((rule) => rule.text) : [];
         const loraPicks = autoPlan && state.autoLoras && inventory
           ? autoPlan.loras.filter((item) => loraEntries.some((entry) => entry.filename === item.filename))
           : undefined;
+        const seriesAssembled = autoContext?.seriesBible
+          ? assembleSeriesPrompt(autoContext.seriesBible, prompt.positive, autoContext.currentAct?.shotSize)
+          : { positive: prompt.positive, extraNegative: '' };
         const plannedSize = autoContext?.requestedSizes.length === 1 ? autoContext.requestedSizes[0]
           : autoContext?.requestedSizes.find(({ width, height }) => width === autoPlan?.width && height === autoPlan?.height);
         if (inventory) inventoriedModels.add(inventory.model_id);
-        return generateCustom(selectedCustomId, {
-          positive: prompt.positive,
-          ...(workflowContext.支持负面词 ? { negative: [prompt.negative, ...avoid].filter(Boolean).join(', ') } : {}),
+        const queued = await generateCustom(selectedCustomId, {
+          positive: seriesAssembled.positive,
+          ...(workflowContext.支持负面词 ? { negative: [prompt.negative, seriesAssembled.extraNegative, ...avoid].filter(Boolean).join(', ') } : {}),
           width: plannedSize?.width ?? generationOverrides?.width,
           height: plannedSize?.height ?? generationOverrides?.height,
           steps: generationOverrides?.steps ?? autoPlan?.steps,
           cfg: generationOverrides?.cfg ?? autoPlan?.cfg,
           ...(bindings.seed ? { seed: String(randomSeed()) } : {}),
         }, autoContext?.signal, loraPicks);
+        return {
+          ...queued,
+          concept: autoPlan?.concept,
+          slotSource: effectiveSlot?.slotSource,
+          usedSlot: effectiveSlot,
+          usedSeed: effectiveSeed,
+          newBatchSeeds,
+          injectedRuleIds: compiledGenome.injectedRuleIds,
+          heldOutRuleIds: compiledGenome.heldOutRuleIds,
+        };
       }
       const initialTarget = await ctx.resolveTarget({}, autoContext?.signal);
       const model = await ctx.readModelProfile(initialTarget.checkpoint, initialTarget.modelKind);
@@ -598,7 +726,7 @@ export function createComfyCapability({
         : undefined;
       const loraEntries = inventory ? Object.values(inventory.groups).flat().filter((entry) =>
         !state.removedLoras.includes(entry.filename) && !(noPeople && entry.category === 'character')) : [];
-      const autoPlan = autoContext ? await planAutoCreationImage(route, state.llmReasoning[route.id], memoryInstructions, {
+      const { autoPlan, effectiveSlot, effectiveSeed, newBatchSeeds } = await runUnifiedPlan({
         ...workflowContext,
         用户二采选择: generationOverrides?.pipelineMode,
         开放参数: workflowContext.支持负面词 ? ['positive', 'negative', 'steps', 'cfg'] : ['positive', 'steps', 'cfg'],
@@ -614,7 +742,7 @@ export function createComfyCapability({
       }, {
         同底模高分搭配: inventory && styleMixes(inventory.model_id, loraEntries),
         ...dynamicProgress,
-      }, msgId, autoContext.signal, autoContext.onRetry) : undefined;
+      });
       const prompt = autoPlan ?? await planDailyDraw(route, state.llmReasoning[route.id], memoryInstructions, {
         ...workflowContext,
         LoRA: [...(initialTarget.filename ? [initialTarget.filename] : []), ...(initialTarget.loras ?? []).filter((lora) => lora.enabled).map((lora) => lora.filename)],
@@ -622,16 +750,35 @@ export function createComfyCapability({
       const loraPicks = autoPlan && state.autoLoras && inventory
         ? autoPlan.loras.filter((item) => loraEntries.some((entry) => entry.filename === item.filename))
         : undefined;
+      const seriesAssembled = autoContext?.seriesBible
+        ? assembleSeriesPrompt(autoContext.seriesBible, prompt.positive, autoContext.currentAct?.shotSize)
+        : { positive: prompt.positive, extraNegative: '' };
       const plannedSize = autoContext?.requestedSizes.length === 1 ? autoContext.requestedSizes[0]
         : autoContext?.requestedSizes.find(({ width, height }) => width === autoPlan?.width && height === autoPlan?.height);
       const target = autoPlan ? await ctx.resolveTarget({ loras: loraPicks ?? [] }, autoContext?.signal) : initialTarget;
-      return generate(prompt.positive, prompt.negative ?? '', target, {
-        ...generationOverrides,
-        width: plannedSize?.width ?? generationOverrides?.width,
-        height: plannedSize?.height ?? generationOverrides?.height,
-        steps: generationOverrides?.steps ?? autoPlan?.steps,
-        cfg: generationOverrides?.cfg ?? autoPlan?.cfg,
-      }, autoContext?.signal);
+      const queued = await generate(
+        seriesAssembled.positive,
+        [prompt.negative ?? '', seriesAssembled.extraNegative].filter(Boolean).join(', '),
+        target,
+        {
+          ...generationOverrides,
+          width: plannedSize?.width ?? generationOverrides?.width,
+          height: plannedSize?.height ?? generationOverrides?.height,
+          steps: generationOverrides?.steps ?? autoPlan?.steps,
+          cfg: generationOverrides?.cfg ?? autoPlan?.cfg,
+        },
+        autoContext?.signal,
+      );
+      return {
+        ...queued,
+        concept: autoPlan?.concept,
+        slotSource: effectiveSlot?.slotSource,
+        usedSlot: effectiveSlot,
+        usedSeed: effectiveSeed,
+        newBatchSeeds,
+        injectedRuleIds: compiledGenome.injectedRuleIds,
+        heldOutRuleIds: compiledGenome.heldOutRuleIds,
+      };
     },
     generateDirect: async () => {
       if (selectedCustomId) {

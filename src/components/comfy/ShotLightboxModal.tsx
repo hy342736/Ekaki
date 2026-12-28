@@ -72,10 +72,19 @@ export function ShotLightboxModal() {
   }, [lightboxShotId]);
 
   const tasteMemories = useStudioStore((s) => s.tasteMemories);
+  const setShotNote = useStudioStore((s) => s.setShotNote);
   const shot = shots.find((s) => s.id === lightboxShotId);
+  const [noteDraft, setNoteDraft] = useState(shot?.note ?? '');
+  useEffect(() => {
+    setNoteDraft(shot?.note ?? '');
+  }, [shot?.id, shot?.note]);
   const mix = useMemo(() => shot && shotMixRating(shot, combinedTasteShots(shots, tasteMemories)), [shot, shots, tasteMemories]);
   const task = useStudioStore((s) => s.navSection === 'auto-tasks'
-    ? s.autoCreationRuns.find((run) => run.messageId === shot?.messageId)
+    ? s.autoCreationRuns.find((run) =>
+        run.messageId === shot?.messageId ||
+        Boolean(shot?.messageId && run.messageIds?.includes(shot.messageId)) ||
+        Boolean(shot && run.shotIds.includes(shot.id)),
+      )
     : s.sessionTab === 'gallery' && s.autoCreationRuns.find((run) => run.id === s.galleryRunId));
   const taskIds = task && new Set(task.shotIds);
   const navigable = shot ? shots.filter((item) => (!taskIds || taskIds.has(item.id)) &&
@@ -521,11 +530,27 @@ export function ShotLightboxModal() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 pb-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3.5 pb-2">
             <ShotLikes shot={shot} />
             {mix && <span className="text-[11.5px] text-ink-secondary tabular-nums">
               {mix.filenames.length || mix.second?.filenames.length ? '组合均分' : '无 LoRA 均分'} {mix.average.toFixed(1)} · {mix.count} 张
             </span>}
+            <input
+              type="text"
+              aria-label="审美短评"
+              value={noteDraft}
+              onChange={(event) => setNoteDraft(event.target.value)}
+              onBlur={() => {
+                if (noteDraft.trim() !== (shot.note ?? '')) setShotNote(shot.id, noteDraft);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.currentTarget.blur();
+                }
+              }}
+              placeholder="可选一句话短评（如：俯拍很有想象力）"
+              className="mt-1 h-7 w-full rounded-control border border-border-subtle bg-canvas px-2 text-[11.5px] text-ink placeholder:text-ink-muted focus:border-primary focus:outline-none"
+            />
           </div>
           <div className="grid grid-cols-2 gap-2 border-t border-border-subtle p-3.5">
             <button

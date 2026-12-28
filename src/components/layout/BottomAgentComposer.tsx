@@ -720,6 +720,13 @@ export function BottomAgentComposer() {
                   }}>
                   <option value="explore">灵感抽卡</option><option value="series">主题系列</option><option value="checklist">素材清单</option>
                 </select>
+                <span className="text-[11px] text-ink-muted">
+                  {autoMode === 'explore'
+                    ? '强制正交机位/景别轮换，微批防撞车'
+                    : autoMode === 'series'
+                      ? '先定系列总设与锚点，再按幕次推进'
+                      : '先拆解可编辑清单，确认后按依赖执行'}
+                </span>
                 {autoMode === 'checklist' ? <span>按清单完成</span> : <>
                   <select aria-label="自动创作数量" className="h-7 rounded-control bg-app px-1 text-ink" value={countChoice}
                     onChange={(event) => setCountChoice(event.target.value)}>

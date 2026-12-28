@@ -696,6 +696,18 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
             args!();
             json(comfy::installer::cancel_comfy_install())
         }
+        "save_taste_thumb" => {
+            args!(id: String, bytes: Vec<u8>, ext: String);
+            json(library::save_taste_thumb(ctx, id, bytes, ext).await?)
+        }
+        "read_taste_thumb" => {
+            args!(filename: String);
+            binary(library::read_taste_thumb(ctx, filename).await?)
+        }
+        "clear_taste_thumbs" => {
+            args!(filenames: Vec<String>);
+            json(library::clear_taste_thumbs(ctx, filenames).await?)
+        }
         _ => (
             StatusCode::NOT_FOUND,
             Json(json!({"error":format!("未知核心命令：{command}")})),

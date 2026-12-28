@@ -946,6 +946,52 @@ pub(super) fn strip_html_to_text(html: &str) -> String {
     lines.join("\n").trim().chars().take(1200).collect()
 }
 
+fn is_native_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+}
+
+fn has_native_existing_ancestor(path: &Path) -> bool {
+    if !is_native_path(path) {
+        return false;
+    }
+    let mut cursor = Some(path);
+    while let Some(current) = cursor {
+        if current.is_dir() {
+            return true;
+        }
+        cursor = current.parent();
+    }
+    false
+}
+
+fn pick_native_model_root(
+    dirs: &HashMap<String, Vec<PathBuf>>,
+    folders: &[&str],
+) -> Option<PathBuf> {
+    for key in folders {
+        if let Some(paths) = dirs.get(*key) {
+            if let Some(found) = paths
+                .iter()
+                .find(|p| is_native_path(p) && p.is_dir())
+                .or_else(|| paths.iter().find(|p| has_native_existing_ancestor(p)))
+            {
+                return Some(found.clone());
+            }
+        }
+    }
+    None
+}
+
 pub(super) async fn resolve_model_root(
     endpoint: &str,
     install_path: &str,
@@ -962,16 +1008,8 @@ pub(super) async fn resolve_model_root(
                 {
                     if resp.status().is_success() {
                         if let Ok(dirs) = resp.json::<HashMap<String, Vec<PathBuf>>>().await {
-                            for key in folders {
-                                if let Some(paths) = dirs.get(*key) {
-                                    if let Some(found) = paths
-                                        .iter()
-                                        .find(|p| p.is_dir())
-                                        .or_else(|| paths.first())
-                                    {
-                                        return Ok(found.clone());
-                                    }
-                                }
+                            if let Some(found) = pick_native_model_root(&dirs, folders) {
+                                return Ok(found);
                             }
                         }
                     }
@@ -1001,7 +1039,7 @@ pub(super) async fn resolve_model_root(
         }
     }
 
-    Err("未找到本机 ComfyUI 模型目录。请先连接本地 ComfyUI 或在「设置 → ComfyUI」中配置安装路径。".into())
+    Err("未找到本机 ComfyUI 模型目录（云端或远端 ComfyUI 路径无法在本机直接写入）。请先连接本地 ComfyUI 或在「设置 → ComfyUI」中配置本机安装路径。".into())
 }
 
 pub(crate) async fn download_civitai_resource(
@@ -1349,6 +1387,22 @@ mod download_tests {
     fn strips_html_author_notes_cleanly() {
         let html = "<p>Hello &amp; <b>World</b><br/>Line 2</p><p>Line 3</p>";
         assert_eq!(strip_html_to_text(html), "Hello & World\nLine 2\n\nLine 3");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pick_native_model_root_rejects_posix_paths_on_windows() {
+        let mut dirs = HashMap::new();
+        dirs.insert(
+            "loras".to_owned(),
+            vec![PathBuf::from("/data/krea/ComfyUI/models/loras")],
+        );
+        assert!(pick_native_model_root(&dirs, &["loras"]).is_none());
+
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("models").join("loras");
+        dirs.insert("loras".to_owned(), vec![nested.clone()]);
+        assert_eq!(pick_native_model_root(&dirs, &["loras"]), Some(nested));
     }
 
     #[tokio::test]

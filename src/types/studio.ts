@@ -204,6 +204,11 @@ export interface StudioSession {
   dailyDrawDate?: string;
   distilledAt?: string;
   carryOver?: SessionCarryOverContext;
+  loraMix?: {
+    selectedLoras: LoraSelection[];
+    autoLoras: boolean;
+    removedLoras?: string[];
+  };
 }
 
 export interface CardLora {
@@ -328,8 +333,16 @@ export type ShotLike = typeof SHOT_LIKES[number];
 
 export interface ShotItem {
   rating?: 1 | 2 | 3 | 4 | 5;
+  ratingSeq?: number;
+  createdAt?: string;
+  note?: string;
   likedAs?: ShotLike[];
   issues?: (typeof SHOT_ISSUES[number])[];
+  concept?: import('@/types/taste').ShotConcept;
+  slotSource?: Partial<Record<import('@/types/taste').FeatureKey, import('@/types/taste').SlotSourceKind>>;
+  injectedRuleIds?: string[];
+  heldOutRuleIds?: string[];
+  loraMutation?: import('@/types/taste').LoraMutationMeta;
   id: string;
   sessionId: string;
   messageId?: string;
@@ -436,6 +449,17 @@ export type DialectProfileSummary = NamedDialectProfile | {
 export interface TasteMemoryEntry {
   id: string;
   recordedAt: string;
+  ratingSeq?: number;
+  baseFamily?: import('@/types/taste').CheckpointFamily;
+  axesMode?: 'unselected_global' | 'explicit_subset';
+  note?: string;
+  deleteReason?: 'triage_delete' | 'cleanup' | 'discard';
+  intended?: Partial<Record<import('@/types/taste').FeatureKey, string>>;
+  renderedTags?: Partial<Record<import('@/types/taste').FeatureKey, string>>;
+  thumbPath?: string;
+  slotSource?: Partial<Record<import('@/types/taste').FeatureKey, import('@/types/taste').SlotSourceKind>>;
+  injectedRuleIds?: string[];
+  heldOutRuleIds?: string[];
   status: Exclude<ShotStatus, 'generating'>;
   rating?: 1 | 2 | 3 | 4 | 5;
   likedAs?: ShotLike[];
