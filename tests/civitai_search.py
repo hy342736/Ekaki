@@ -179,6 +179,29 @@ def verify(page):
     assert page.evaluate('nameSaves.length === 0')
 
     profile_form = page.get_by_role('form', name='LoRA 档案')
+    expect(profile_form).to_be_visible()
+    scroll_check = page.evaluate("""() => {
+      const form = document.querySelector('form[aria-label="LoRA 档案"]');
+      const trapped = [form, ...form.children].some(
+        el => getComputedStyle(el).overscrollBehaviorY === 'contain' && getComputedStyle(el).overflowY === 'auto'
+      );
+      let scroller = form.parentElement;
+      while (scroller && scroller !== document.body) {
+        if (/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight) {
+          break;
+        }
+        scroller = scroller.parentElement;
+      }
+      window.__loraScrollEl = scroller;
+      return { trapped, before: scroller ? scroller.scrollTop : -1, scrollable: !!scroller };
+    }""")
+    assert not scroll_check['trapped'], scroll_check
+    assert scroll_check['scrollable'], scroll_check
+    box = profile_form.bounding_box()
+    page.mouse.move(box['x'] + box['width'] / 2, min(box['y'] + 120, 650))
+    page.mouse.wheel(0, 320)
+    page.wait_for_function("b => window.__loraScrollEl.scrollTop > b", arg=scroll_check['before'])
+    page.evaluate("b => { window.__loraScrollEl.scrollTop = b; }", scroll_check['before'])
     model_notes = profile_form.get_by_role('textbox', name='适配模型与说明', exact=True)
     triggers = profile_form.get_by_role('textbox', name='触发词', exact=True)
     effect = profile_form.get_by_role('textbox', name='效果', exact=True)

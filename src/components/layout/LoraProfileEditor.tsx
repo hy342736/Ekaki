@@ -220,7 +220,7 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
     <form
       aria-label="LoRA 档案"
       onSubmit={(event) => { event.preventDefault(); void save(); }}
-      className="flex max-h-[min(34rem,var(--radix-popover-content-available-height))] min-h-0 flex-col p-3"
+      className="flex min-w-0 flex-col p-3"
     >
       <div className="flex min-w-0 items-center gap-2 border-b border-border-subtle pb-2">
         <button type="button" aria-label="返回 LoRA 清单" onClick={onBack} autoFocus disabled={saving} className="grid size-7 shrink-0 place-items-center rounded-control text-ink-secondary hover:bg-app">
@@ -231,7 +231,7 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
           <p title={entry.filename} className="truncate font-mono text-[11px] text-ink-secondary">{entry.filename}</p>
         </div>
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-1 py-2">
+      <div className="min-w-0 px-1 py-2">
         <fieldset disabled={saving} className="grid min-w-0 gap-2.5">
           <div className="break-words border-b border-border-subtle pb-2 text-[12px] text-ink-secondary">
             <p title={modelId}>{modelId.slice(modelId.indexOf('::') + 2)} · {compatibility}</p>
