@@ -18,6 +18,8 @@ export type CodingApprovalPreview =
       command: string;
       cwd?: string;
       timeoutSec?: number;
+      highRiskReason?: string;
+      remoteHostWarning?: string;
     }
   | {
       kind: 'edit' | 'write';
@@ -38,6 +40,7 @@ export interface AgentAction {
   scope: string;
   session: string;
   requiresApproval: boolean;
+  alwaysAsk?: boolean;
   parameters?: unknown;
   missingLoras?: string[];
   codingPreview?: CodingApprovalPreview;
@@ -61,7 +64,7 @@ export function approveAgentAction(
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false);
-  if (mode === 'full' || (mode === 'auto' && !action.requiresApproval)) return Promise.resolve(true);
+  if (!action.alwaysAsk && (mode === 'full' || (mode === 'auto' && !action.requiresApproval))) return Promise.resolve(true);
 
   return new Promise((resolve) => {
     const cancel = () => request.resolve(false);

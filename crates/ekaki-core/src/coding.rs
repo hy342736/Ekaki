@@ -37,10 +37,29 @@ fn reject_sensitive_path(raw: &str) -> Result<PathBuf, String> {
         "\\microsoft\\vault\\",
         "\\appdata\\roaming\\dev.ekaki.studio\\keyring",
         "\\appdata\\local\\dev.ekaki.studio\\keyring",
+        "\\dev.ekaki.studio\\api-services.json",
+        "\\.aws\\credentials",
+        "\\.kube\\config",
+        "\\.git-credentials",
+        "\\.npmrc",
+        "\\.pypirc",
+        "\\.netrc",
+        "\\chrome\\user data\\",
+        "\\edge\\user data\\",
+        "\\firefox\\profiles\\",
         "\\etc\\shadow",
     ];
     if blocked.iter().any(|pat| normalized.contains(pat)) {
-        return Err("出于安全考虑，禁止访问系统凭据或密钥环文件".into());
+        return Err("出于安全考虑，禁止访问系统凭据、浏览器配置或密钥环文件".into());
+    }
+    if let Some(name) = Path::new(trimmed)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+    {
+        if name == ".env" || name.starts_with(".env.") {
+            return Err("出于安全考虑，禁止访问 .env 环境变量密钥文件".into());
+        }
     }
     Ok(PathBuf::from(trimmed))
 }
@@ -115,14 +134,30 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             fs::File::create(&tmp).map_err(|e| format!("创建临时文件失败：{e}"))?;
         file.write_all(bytes)
             .map_err(|e| format!("写入临时文件失败：{e}"))?;
+        file.flush()
+            .map_err(|e| format!("刷新临时文件失败：{e}"))?;
+    }
+    if !path.exists() {
+        if let Err(err) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("写入目标文件失败：{err}"));
+        }
+        return Ok(());
+    }
+    let backup = parent.join(format!(".{stem}.{}.bak", uuid::Uuid::new_v4()));
+    if let Err(err) = fs::rename(path, &backup) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("备份原文件失败，已保留原文件未改动：{err}"));
     }
     if let Err(err) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(path);
-        if let Err(err2) = fs::rename(&tmp, path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("写入目标文件失败：{err} / {err2}"));
-        }
+        let restore_err = fs::rename(&backup, path).err();
+        let _ = fs::remove_file(&tmp);
+        return Err(match restore_err {
+            None => format!("写入目标文件失败，已自动恢复原文件：{err}"),
+            Some(rerr) => format!("写入目标文件失败（{err}），且恢复备份失败（{rerr}），备份保留于 {}", backup.display()),
+        });
     }
+    let _ = fs::remove_file(&backup);
     Ok(())
 }
 
@@ -431,6 +466,19 @@ pub async fn coding_write_file(
     let target = reject_sensitive_path(&path)?;
     tokio::task::spawn_blocking(move || {
         let created = !target.exists();
+        if !created {
+            let existing = fs::read(&target).map_err(|e| format!("读取原文件失败：{e}"))?;
+            if is_binary_bytes(&existing) || std::str::from_utf8(&existing).is_err() {
+                return Err("目标文件不是 UTF-8 文本文件，拒绝整文件覆盖。".into());
+            }
+            let existing_text = std::str::from_utf8(&existing).unwrap();
+            let line_count = existing_text.lines().count();
+            if line_count > 200 {
+                return Err(format!(
+                    "目标文件已有 {line_count} 行（超过 200 行保护阈值），为防止内容截断覆盖，请改用 edit_local_file 进行精确修改。"
+                ));
+            }
+        }
         if create_dirs.unwrap_or(true) {
             if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
                 fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
@@ -795,6 +843,24 @@ mod tests {
         assert!(fs::read_to_string(&target).unwrap().contains("beta = 42"));
 
         assert!(reject_sensitive_path(r"C:\Users\me\.ssh\id_rsa").is_err());
+        assert!(reject_sensitive_path(r"C:\Users\me\.aws\credentials").is_err());
+        assert!(reject_sensitive_path(r"D:\project\.env").is_err());
+        assert!(reject_sensitive_path(r"D:\project\.env.local").is_err());
+        assert!(reject_sensitive_path(r"C:\Users\me\AppData\Roaming\dev.ekaki.studio\api-services.json").is_err());
+
+        // >200-line overwrite guard preserves original bytes while allowing <=200 lines.
+        let p200 = root.join("lines_200.txt");
+        let content_200 = (1..=200).map(|i| format!("line {i}\n")).collect::<String>();
+        fs::write(&p200, &content_200).unwrap();
+        assert!(coding_write_file(p200.to_string_lossy().into_owned(), "updated\n".into(), Some(true)).await.is_ok());
+        assert_eq!(fs::read_to_string(&p200).unwrap(), "updated\n");
+
+        let p201 = root.join("lines_201.txt");
+        let content_201 = (1..=201).map(|i| format!("line {i}\n")).collect::<String>();
+        fs::write(&p201, &content_201).unwrap();
+        let err_201 = coding_write_file(p201.to_string_lossy().into_owned(), "truncated\n".into(), Some(true)).await.unwrap_err();
+        assert!(err_201.contains("201") && err_201.contains("edit_local_file"), "{err_201}");
+        assert_eq!(fs::read_to_string(&p201).unwrap(), content_201);
     }
 
     #[tokio::test]

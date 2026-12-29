@@ -51,7 +51,9 @@ impl HttpClientFactory {
     ) -> Result<reqwest::Client, String> {
         let mut client = Self::builder()
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(120));
+            .read_timeout(Duration::from_secs(120))
+            .tcp_keepalive(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(30));
 
         if settings.proxy_enabled && !is_loopback(endpoint) {
             let address = settings

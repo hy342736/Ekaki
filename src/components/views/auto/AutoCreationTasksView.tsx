@@ -23,9 +23,10 @@ const statusLabels: Record<AutoCreationStatus, string> = {
   stopped: '已停止',
   completed: '已完成',
   failed: '失败',
+  superseded: '已替代',
 };
 
-const terminalStatuses = new Set<AutoCreationStatus>(['completed', 'stopped', 'failed']);
+const terminalStatuses = new Set<AutoCreationStatus>(['completed', 'stopped', 'failed', 'superseded']);
 const statusTones: Record<AutoCreationStatus, string> = {
   planning: 'bg-surface-subtle text-ink-secondary',
   awaiting_confirmation: 'bg-warn-soft text-warn-text',
@@ -35,6 +36,7 @@ const statusTones: Record<AutoCreationStatus, string> = {
   stopped: 'bg-surface-subtle text-ink-secondary',
   completed: 'bg-keep-soft text-keep-text',
   failed: 'bg-danger-soft text-danger-text',
+  superseded: 'bg-surface-subtle text-ink-muted',
 };
 
 function fileName(path: string) {

@@ -75,6 +75,7 @@ export async function encodeImageUrl(
   pngOnly = false,
   preferPng?: boolean,
   grayscale = false,
+  jpegQuality = 0.86,
 ): Promise<EncodedReferenceImage> {
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
@@ -108,7 +109,7 @@ export async function encodeImageUrl(
   }
   const isPng = preferPng ?? (/^data:image\/png(?:;|,)/i.test(url) || /\.png(?:[?#]|$)/i.test(url));
   const mimeType = pngOnly || (isPng && width * height <= 512 * 512) ? 'image/png' : 'image/jpeg';
-  const dataUrl = canvas.toDataURL(mimeType, mimeType === 'image/jpeg' ? 0.86 : undefined);
+  const dataUrl = canvas.toDataURL(mimeType, mimeType === 'image/jpeg' ? jpegQuality : undefined);
   const dataBase64 = dataUrl.split(',')[1] ?? '';
   if (!dataBase64) throw new Error('参考图编码结果为空');
   return { dataBase64, mimeType };

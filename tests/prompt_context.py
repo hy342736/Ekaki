@@ -480,7 +480,7 @@ def verify(page):
     approval_dialog = page.get_by_role('dialog', name='更新个人审美档案')
     approval_dialog.wait_for()
     pre_text = approval_dialog.locator('pre').inner_text()
-    assert '更新方式：增量更新档案' in pre_text and '偏爱细腻半厚涂' in pre_text and '\\n' not in pre_text, pre_text
+    assert '更新方式：整体替换原视觉审美档案' in pre_text and '偏爱细腻半厚涂' in pre_text and '\\n' not in pre_text, pre_text
     approval_dialog.get_by_role('button', name='仅允许这次', exact=True).click()
     assert page.evaluate("window.profileSavePromise") is True
     assert page.evaluate("store.getState().visualProfile.includes('偏爱细腻半厚涂')")

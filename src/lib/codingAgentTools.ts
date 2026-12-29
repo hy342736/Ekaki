@@ -98,6 +98,19 @@ export function createCodingAgentCapability({
     const project = activeProjectId ? state.projects.find((p) => p.id === activeProjectId) : undefined;
     return project?.folderPath?.trim() || comfyInstallPath.trim() || undefined;
   };
+  const resolvedCwds = new WeakMap<object, string | undefined>();
+  const resolveCwd = (args: { cwd?: string }) => {
+    if (resolvedCwds.has(args)) return resolvedCwds.get(args);
+    const cwd = args.cwd?.trim() || defaultCwd();
+    resolvedCwds.set(args, cwd);
+    return cwd;
+  };
+  const detectHighRiskCommand = (command: string): string | undefined => {
+    if (/\b(?:Remove-Item\b[^\n]*-Recurse|rm\s+-[^\n]*r|format(?:\.com)?\s+[a-z]:|reg\s+delete|del\s+\/[sqf]|rmdir\s+\/s|diskpart|shutdown\b|Stop-Computer|Clear-Content)\b/i.test(command)) {
+      return '检测到高危或不可逆删除/系统级命令，请仔细核对目标路径与影响范围后再批准。';
+    }
+    return undefined;
+  };
 
   const listDir: AgentTool<typeof listDirParams> = {
     name: 'list_local_dir',
@@ -168,7 +181,7 @@ export function createCodingAgentCapability({
       try {
         const res = await codingRunCommand({
           command: args.command,
-          cwd: args.cwd?.trim() || defaultCwd(),
+          cwd: resolveCwd(args),
           timeoutSec: args.timeoutSec,
           runId,
         });
@@ -193,6 +206,7 @@ export function createCodingAgentCapability({
       {
         tool: writeFile,
         requiresApproval: true,
+        alwaysAsk: true,
         scope: '在本机新建或覆盖写入文件，请核对路径与内容预览。',
         codingApproval: (rawArgs) => {
           const args = rawArgs as { path: string; content: string };
@@ -208,6 +222,7 @@ export function createCodingAgentCapability({
       {
         tool: editFile,
         requiresApproval: true,
+        alwaysAsk: true,
         scope: '修改本机文件，请核对路径与变更 Diff。',
         codingApproval: (rawArgs) => {
           const args = rawArgs as { path: string; edits: Array<{ target: string; replacement: string }> };
@@ -222,6 +237,7 @@ export function createCodingAgentCapability({
       {
         tool: runCommand,
         requiresApproval: true,
+        alwaysAsk: true,
         scope: isRemoteComfy
           ? '注意：该命令将在你的本机电脑执行（并非远端云主机）。请核对完整命令后允许。'
           : '在你的本机电脑执行终端命令。请核对工作目录与完整命令后允许。',
@@ -230,15 +246,22 @@ export function createCodingAgentCapability({
           return {
             kind: 'command',
             command: args.command,
-            cwd: args.cwd?.trim() || defaultCwd(),
+            cwd: resolveCwd(args),
             timeoutSec: args.timeoutSec ?? 60,
+            highRiskReason: detectHighRiskCommand(args.command),
+            remoteHostWarning: isRemoteComfy
+              ? '当前 ComfyUI 为远端地址；此命令只会在你本机 Windows 电脑执行，无法操作云主机。'
+              : undefined,
           };
         },
       },
     ],
     instructions: [
       '你具备本机通用文件读写与终端执行能力（list_local_dir / read_local_file / search_local_files / write_local_file / edit_local_file / run_local_command），可在用户批准下协助排查错误、安装插件依赖、修改配置或编写脚本。',
-      '修改前先读取确认现状；写入与终端命令一律由审批弹窗确认，严禁读取、打印或外发任何 API Key、密钥环或系统凭据。run_local_command 始终运行在用户本机而非远端云主机。',
+      '修改前先读取确认现状；写入已有超过 200 行的文件必须改用 edit_local_file；写文件与终端命令在任何权限模式下都必须由用户弹窗确认，严禁读取、打印或外发任何 API Key、密钥环或系统凭据。run_local_command 始终运行在用户本机而非远端云主机。',
+      ...(isRemoteComfy
+        ? ['当前连接的是远端 ComfyUI：禁止建议或执行本机 pip install / git clone 来修复远端缺失节点；请引导用户在云主机上处理或通过 ComfyUI-Manager 安装。']
+        : []),
     ].join('\n'),
   };
 }

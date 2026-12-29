@@ -18,6 +18,7 @@ import { ToolStepsTrace } from '@/components/chat/ToolStepsTrace';
 import { ShotImageFrame } from '@/components/comfy/ShotImageFrame';
 import { WhiteboxRecipeCard } from '@/components/recipe/WhiteboxRecipeCard';
 import { RecipeProposalList } from '@/components/recipe/RecipeProposalList';
+import { AutoCreationPlanEditor } from '@/components/views/auto/AutoCreationPlanEditor';
 import { draftFromRecipe } from '@/lib/cardDraft';
 import { formatFileSize } from '@/lib/documentAttachments';
 import type { ReferenceCardDraft } from '@/components/views/cards/CharacterCardsView';
@@ -502,7 +503,13 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highli
   const runProposalVariant = useStudioStore((s) => s.runProposalVariant);
   const runAllProposalVariants = useStudioStore((s) => s.runAllProposalVariants);
   const workflowId = useStudioStore((s) => msg.proposals ? s.selectedComfyWorkflow : '');
-  const task = useStudioStore((s) => msg.id.startsWith('msg_auto_') ? s.autoCreationRuns.find((run) => run.messageId === msg.id) : undefined);
+  const task = useStudioStore((s) =>
+    msg.planRunId
+      ? s.autoCreationRuns.find((run) => run.id === msg.planRunId)
+      : msg.id.startsWith('msg_auto_')
+        ? s.autoCreationRuns.find((run) => run.messageId === msg.id)
+        : undefined,
+  );
   const running = useStudioStore((s) => !!msg.proposals && s.agentControllers.has(msg.sessionId));
   const [copied, setCopied] = useState(false);
 
@@ -670,16 +677,74 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highli
         </details>
       )}
 
-      {task && <div className="flex flex-wrap items-center gap-3 text-xs text-primary-text">
-        {task.status === 'running' && <button type="button" onClick={() => useStudioStore.getState().pauseAutoCreation(task.id)}>暂停</button>}
-        {task.status === 'paused' && !task.plan?.some((item) => item.status === 'failed') &&
-          <button type="button" onClick={() => void useStudioStore.getState().resumeAutoCreation(task.id)}>继续</button>}
-        {['running', 'paused', 'planning', 'awaiting_confirmation'].includes(task.status) &&
-          <button type="button" className="text-danger-text" onClick={() => void useStudioStore.getState().stopAutoCreation(task.id)}>停止</button>}
-        <button type="button" onClick={() => useStudioStore.getState().setNavSection('auto-tasks')}>
-          {task.status === 'awaiting_confirmation' ? '查看并确认清单' : '查看任务'}
-        </button>
-      </div>}
+      {task && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-primary-text">
+            {task.status === 'running' && <button type="button" onClick={() => useStudioStore.getState().pauseAutoCreation(task.id)}>暂停</button>}
+            {task.status === 'paused' && !task.plan?.some((item) => item.status === 'failed') &&
+              <button type="button" onClick={() => void useStudioStore.getState().resumeAutoCreation(task.id)}>继续</button>}
+            {['running', 'paused', 'planning', 'awaiting_confirmation'].includes(task.status) &&
+              <button type="button" className="text-danger-text" onClick={() => void useStudioStore.getState().stopAutoCreation(task.id)}>停止</button>}
+            <button type="button" onClick={() => useStudioStore.getState().setNavSection('auto-tasks')}>
+              {task.status === 'awaiting_confirmation' ? '查看并确认清单' : '查看任务'}
+            </button>
+          </div>
+          {task.plan && task.plan.length > 0 && (msg.planRunId === task.id || task.origin !== 'chat') && (
+            <details
+              open={task.status === 'awaiting_confirmation'}
+              data-inline-plan-card={task.id}
+              className="overflow-hidden rounded-card border border-border-subtle/80 bg-surface shadow-subtle"
+            >
+              <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 bg-canvas px-3 py-2 text-[12px] hover:bg-app/70">
+                <span className="rounded-chip bg-primary-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-primary-text">
+                  {task.status === 'awaiting_confirmation'
+                    ? '待确认清单'
+                    : task.status === 'running'
+                      ? '生成中'
+                      : task.status === 'paused'
+                        ? '已暂停'
+                        : task.status === 'completed'
+                          ? '已完成'
+                          : task.status === 'superseded'
+                            ? '已替代'
+                            : task.status === 'stopped'
+                              ? '已停止'
+                              : '失败'}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-semibold text-ink">{task.request}</span>
+                <span className="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums">
+                  {task.completedCount}/{task.plan.length} 张 · v{task.revision ?? 1}
+                </span>
+                {task.status === 'awaiting_confirmation' && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      useStudioStore.getState().confirmAutoCreationPlan(task.id, task.revision ?? 1);
+                    }}
+                    className="shrink-0 rounded-full bg-primary px-3 py-1 text-[11.5px] font-semibold text-ink-on-dark hover:bg-primary-hover"
+                  >
+                    确认并开始生成
+                  </button>
+                )}
+              </summary>
+              <div className="border-t border-border-subtle/70 px-3 py-3">
+                <AutoCreationPlanEditor
+                  items={task.plan}
+                  confirmed={Boolean(task.planConfirmed)}
+                  disabled={['completed', 'stopped', 'failed', 'superseded'].includes(task.status)}
+                  busy={task.status === 'running' || task.status === 'stopping'}
+                  onChangeItems={(items) => useStudioStore.getState().updateAutoCreationPlan(task.id, items)}
+                  onConfirm={() => { useStudioStore.getState().confirmAutoCreationPlan(task.id, task.revision ?? 1); }}
+                  onRetryItem={(itemId) => useStudioStore.getState().retryAutoCreationPlanItem(task.id, itemId)}
+                  onSkipItem={(itemId) => useStudioStore.getState().skipAutoCreationPlanItem(task.id, itemId)}
+                />
+              </div>
+            </details>
+          )}
+        </div>
+      )}
 
       {/* Multi-Variant Interactive Proposal Cards */}
       {msg.proposals && msg.proposals.length > 0 ? (() => {

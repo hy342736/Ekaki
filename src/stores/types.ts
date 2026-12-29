@@ -326,7 +326,27 @@ export interface AutoCreationSlice {
   resumeAutoCreation: (runId: string) => Promise<void>;
   stopAutoCreation: (runId: string) => Promise<void>;
   updateAutoCreationPlan: (runId: string, items: AutoCreationPlanItem[]) => void;
-  confirmAutoCreationPlan: (runId: string) => void;
+  confirmAutoCreationPlan: (runId: string, expectedRevision?: number) => boolean;
+  draftChatCreationPlan: (params: {
+    sessionId: string;
+    projectId: string;
+    assistantMessageId: string;
+    brief: string;
+    checklistFile?: import('@/types/studio').DocumentAttachment;
+    count?: number;
+  }) => Promise<{ ok: true; runId: string; revision: number; items: AutoCreationPlanItem[] } | { ok: false; error: string }>;
+  reviseChatCreationPlan: (params: {
+    sessionId: string;
+    runId?: string;
+    baseRevision?: number;
+    sharedConstraints?: string;
+    patch?: Array<
+      | { op: 'update'; key: string; set: { title?: string; promptDraft?: string; fixedConstraints?: string; variableNotes?: string; dependsOnId?: string | null } }
+      | { op: 'insert'; after?: string | null; title: string; promptDraft: string; fixedConstraints?: string; variableNotes?: string }
+      | { op: 'remove'; key: string }
+      | { op: 'move'; key: string; after?: string | null }
+    >;
+  }) => { ok: true; runId: string; revision: number; changedKeys: string[]; items: AutoCreationPlanItem[] } | { ok: false; error: string };
   retryAutoCreationPlanItem: (runId: string, itemId: string) => void;
   skipAutoCreationPlanItem: (runId: string, itemId: string) => void;
   restoreAutoCreationRuns: (runs: AutoCreationRun[]) => void;

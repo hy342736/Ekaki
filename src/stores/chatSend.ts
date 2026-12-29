@@ -191,6 +191,58 @@ export function runSendChatPrompt(
   const session = state.sessions.find((sess) => sess.id === sessionId);
   const activeProjectId = session?.projectId ?? null;
   const sessionTitle = session?.title ?? '当前会话';
+  if (!options?.direct && !options?.intent && !options?.generationOverrides &&
+      !options?.retryAttachments && !options?.retryDocuments && !options?.firstImage &&
+      state.draftAttachments.length === 0 && !hasDocs && !trimmed.startsWith('/')) {
+    const pendingRuns = state.autoCreationRuns.filter((run) =>
+      run.sessionId === sessionId &&
+      run.status === 'awaiting_confirmation' &&
+      !run.planConfirmed &&
+      (run.plan?.length ?? 0) > 0,
+    );
+    if (pendingRuns.length === 1) {
+      const target = pendingRuns[0];
+      const lastMsg = state.messages.filter((item) => item.sessionId === sessionId).at(-1);
+      const directlyAfterPlan = Boolean(lastMsg && (
+        lastMsg.id === target.messageId ||
+        lastMsg.planRunId === target.id ||
+        lastMsg.toolSteps?.some((step) => step.name === 'creation_plan')
+      ));
+      const confirmPattern = directlyAfterPlan
+        ? /^(?:确认|确认计划|确认生成|开始生成|开始|开跑|就这样|好的?|可以|没问题|ok|go)[!！。.~～]*$/i
+        : /^(?:确认计划|确认生成|确认开始生成|开始执行清单)[!！。.~～]*$/i;
+      if (confirmPattern.test(trimmed)) {
+        const tsNow = formatTimestamp();
+        const hadRunMessage = state.messages.some((message) => message.id === target.messageId);
+        set((s) => ({
+          navSection: 'workspace',
+          sessions: promoteSession(s.sessions, sessionId, (title) => title),
+          messages: [
+            ...s.messages,
+            { id: `msg_u_${Date.now()}`, sessionId, role: 'user', content: trimmed, timestamp: tsNow },
+          ],
+        }));
+        const ok = get().confirmAutoCreationPlan(target.id, target.revision ?? 1);
+        if (!ok || hadRunMessage) {
+          set((s) => ({
+            messages: [
+              ...s.messages,
+              {
+                id: `msg_a_${crypto.randomUUID()}`,
+                sessionId,
+                role: 'assistant',
+                content: ok
+                  ? `已确认素材清单（共 ${target.plan!.length} 张），开始按顺序生成，进度见上方计划卡。`
+                  : '清单校验未通过，请根据提示修改上方计划卡后再确认。',
+                timestamp: tsNow,
+              },
+            ],
+          }));
+        }
+        return;
+      }
+    }
+  }
   const avoided = /^\/avoid\s+(.+)$/i.exec(command)?.[1]?.trim();
   if (avoided) {
     void (async () => {
@@ -376,7 +428,7 @@ export function runSendChatPrompt(
   }, true);
 
   const generationOverrides = options?.generationOverrides;
-  const comfyTurn = { intent, workflowAdvice, reverseStyle, styleAnalysisOnly, state, get, set, sessionId, activeProjectId, promptBody, mentions, msgId, direct, dailyDate, compileStep, updateMessage };
+  const comfyTurn = { intent, workflowAdvice, reverseStyle, styleAnalysisOnly, state, get, set, sessionId, activeProjectId, promptBody, mentions, msgId, direct, dailyDate, compileStep, updateMessage, documents: documentsSnapshot };
   return (async () => {
     const controller = !direct ? new AbortController() : null;
     if (controller) {
@@ -447,7 +499,7 @@ export function runSendChatPrompt(
       }
 
       const persistedRefMap = new Map<string, string>();
-      const imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item) => {
+      let imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item) => {
         const uploaded = attachmentsSnapshot.find((att) => att.id === item.id);
         const cacheable = !item.shotId && !item.id.startsWith('card:');
         let encodedResult: { dataBase64: string; mimeType: string } | undefined;
@@ -489,6 +541,19 @@ export function runSendChatPrompt(
         }
         return { type: 'image', data: encodedResult.dataBase64, mimeType: encodedResult.mimeType };
       }));
+      if (inheritedImages.length > 0 && imageContents.length >= 2) {
+        const totalBase64 = imageContents.reduce((sum, img) => sum + img.data.length, 0);
+        if (totalBase64 > 450_000) {
+          imageContents = await Promise.all(imageContents.map(async (img) => {
+            try {
+              const shrunk = await encodeImageUrl(`data:${img.mimeType};base64,${img.data}`, 768, false, false, false, 0.78);
+              return { type: 'image' as const, data: shrunk.dataBase64, mimeType: shrunk.mimeType };
+            } catch {
+              return img;
+            }
+          }));
+        }
+      }
       if (persistedRefMap.size > 0) {
         const attachRefPath = (att: ReferenceAttachment): ReferenceAttachment => {
           const saved = persistedRefMap.get(att.id);
@@ -547,8 +612,12 @@ export function runSendChatPrompt(
       const creative = createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides, lockedCustomSize });
       // Keep the same tool prefix across ordinary chat and design turns. Only load research guidance when relevant.
       const search = webSearchDecision(promptBody, !workflowAdvice && !styleAnalysisOnly);
+      const wantsLoraSearch = /lora/i.test(promptBody);
+      const hasSatisfiedSearch = (message?: ChatMessage) =>
+        Boolean(message?.webSources?.length) ||
+        (wantsLoraSearch && Boolean(message?.toolSteps?.some((step) => step.name === 'search_remote_loras' && step.status === 'done')));
       await runAgentTurn({
-        needsSources: search === 'required' ? () => !get().messages.find((message) => message.id === msgId)?.webSources?.length : undefined,
+        needsSources: search === 'required' ? () => !hasSatisfiedSearch(get().messages.find((message) => message.id === msgId)) : undefined,
         sessionId,
         sessionTitle,
         userMessageId: userMsg.id,
@@ -619,9 +688,9 @@ export function runSendChatPrompt(
         })),
       });
       const response = get().messages.find((message) => message.id === msgId);
-      if (search === 'required' && !response?.webSources?.length) {
+      if (search === 'required' && !hasSatisfiedSearch(response)) {
         if (response?.webSources) throw new Error('未找到相关公开资料，请换一组关键词再试。');
-        const failure = response?.toolSteps?.find((step) => ['search_web', 'search_images'].includes(step.name) && step.status === 'error');
+        const failure = response?.toolSteps?.find((step) => ['search_web', 'search_images', 'search_remote_loras'].includes(step.name) && step.status === 'error');
         throw new Error(failure?.detail || '本轮模型未调用联网搜索。可用 /search 加关键词直接查询。');
       }
       const proposal = response?.proposals;

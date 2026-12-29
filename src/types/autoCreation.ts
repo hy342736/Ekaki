@@ -48,7 +48,7 @@ export interface AutoCreationLedgerEntry {
 
 export type AutoCreationCount = number | 'continuous' | 'checklist';
 export type AutoCreationMode = 'explore' | 'series' | 'checklist';
-export type AutoCreationStatus = 'planning' | 'awaiting_confirmation' | 'running' | 'paused' | 'stopping' | 'stopped' | 'completed' | 'failed';
+export type AutoCreationStatus = 'planning' | 'awaiting_confirmation' | 'running' | 'paused' | 'stopping' | 'stopped' | 'completed' | 'failed' | 'superseded';
 export type AutoCreationPlanItemStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 
 export interface AutoCreationSettingsSnapshot {
@@ -95,6 +95,7 @@ export interface AutoCreationPlanItem {
   fixedConstraints: string;
   variableNotes: string;
   status: AutoCreationPlanItemStatus;
+  userEdited?: boolean;
   shotId?: string;
   error?: string;
 }
@@ -107,6 +108,8 @@ export interface AutoCreationRun {
   messageIds?: string[];
   userMessageIds?: string[];
   adjustmentCount?: number;
+  origin?: 'composer' | 'chat';
+  revision?: number;
   request: string;
   checklistFile?: DocumentAttachment;
   mode?: AutoCreationMode;

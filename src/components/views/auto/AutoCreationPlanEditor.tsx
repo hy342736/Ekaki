@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, SkipForward, Trash2 } from 'lucide-react';
+import { nextStablePlanItemId } from '@/lib/autoCreationPlanner';
 import type { AutoCreationPlanItem, AutoCreationPlanItemStatus } from '@/types/autoCreation';
 
 export interface AutoCreationPlanEditorProps {
@@ -31,10 +32,7 @@ const textButton =
   'flex h-7 items-center gap-1 rounded-chip px-2.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45';
 
 function nextItemId(items: readonly AutoCreationPlanItem[]): string {
-  const taken = new Set(items.map((item) => item.id));
-  let index = items.length + 1;
-  while (taken.has(`item-${index}`)) index += 1;
-  return `item-${index}`;
+  return nextStablePlanItemId(items);
 }
 
 function withValidDependencies(items: AutoCreationPlanItem[]): AutoCreationPlanItem[] {
@@ -103,6 +101,7 @@ export function AutoCreationPlanEditor({
         fixedConstraints: '',
         variableNotes: '',
         status: 'pending',
+        userEdited: true,
       },
     ]);
 
@@ -208,6 +207,11 @@ export function AutoCreationPlanEditor({
                     {String(index + 1).padStart(2, '0')}
                   </span>
                   <span className={`rounded-chip px-1.5 py-0.5 text-[11px] font-semibold ${meta.chip}`}>{meta.label}</span>
+                  {item.userEdited && (
+                    <span className="rounded-chip bg-iris-soft px-1.5 py-0.5 text-[10.5px] font-medium text-iris-text">
+                      已手改
+                    </span>
+                  )}
                   {note && (
                     <span className={`text-[11px] ${staleDependency ? 'text-warn-text' : 'text-ink-muted'}`}>{note}</span>
                   )}

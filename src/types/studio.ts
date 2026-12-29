@@ -427,6 +427,7 @@ export interface ChatMessage {
   };
   recipe?: RecipeData;
   recipeExpanded?: boolean;
+  planRunId?: string;
   timestamp: string;
 }
 

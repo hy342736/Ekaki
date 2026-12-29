@@ -954,33 +954,58 @@ pub async fn fetch_llm_completion(
         .await
         .map_err(|e| e.to_string())??;
     let client = HttpClientFactory::from_settings(&app, &endpoint)?;
-    let mut outgoing = config.api.authorize(
-        client.post(completion_url).json(&request.body),
-        &endpoint,
-        api_key,
-    )?;
-    if matches!(config.api, LlmApi::OpenaiResponses | LlmApi::OpenaiCompletions) {
-        for (name, value) in [
-            ("session-id", request.session_id),
-            ("x-session-id", request.relay_session_id),
-            ("x-session-affinity", request.session_affinity),
-            ("thread-id", request.thread_id),
-            ("x-client-request-id", request.client_request_id),
-        ] {
-            if let Some(value) = value {
-                outgoing = outgoing.header(name, value);
+    let mut last_detail = String::new();
+    let mut sent_response = None;
+    for attempt in 0..2 {
+        let mut outgoing = config.api.authorize(
+            client.post(&completion_url).json(&request.body),
+            &endpoint,
+            api_key.clone(),
+        )?;
+        if matches!(config.api, LlmApi::OpenaiResponses | LlmApi::OpenaiCompletions) {
+            for (name, value) in [
+                ("session-id", request.session_id.as_deref()),
+                ("x-session-id", request.relay_session_id.as_deref()),
+                ("x-session-affinity", request.session_affinity.as_deref()),
+                ("thread-id", request.thread_id.as_deref()),
+                ("x-client-request-id", request.client_request_id.as_deref()),
+            ] {
+                if let Some(value) = value {
+                    outgoing = outgoing.header(name, value);
+                }
+            }
+        }
+        if config.api == LlmApi::OpenaiResponses {
+            if let Some(value) = request.turn_state.as_deref() {
+                outgoing = outgoing.header("x-codex-turn-state", value);
+            }
+        }
+        match outgoing.send().await {
+            Ok(resp) => {
+                sent_response = Some(resp);
+                break;
+            }
+            Err(e) => {
+                let retryable = attempt == 0 && (e.is_connect() || e.is_request() || e.is_timeout());
+                last_detail = format_reqwest_error(e);
+                if retryable {
+                    tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                    continue;
+                }
+                break;
             }
         }
     }
-    if config.api == LlmApi::OpenaiResponses {
-        if let Some(value) = request.turn_state {
-            outgoing = outgoing.header("x-codex-turn-state", value);
+    let response = match sent_response {
+        Some(resp) => resp,
+        None => {
+            crate::logging::record(
+                "ERROR",
+                &format!("fetch_llm_completion: {}", crate::logging::redact(&last_detail)),
+            );
+            return Err(format!("LLM 请求失败：{last_detail}"));
         }
-    }
-    let response = outgoing.send().await.map_err(|e| {
-        crate::logging::command_error("fetch_llm_completion");
-        format!("LLM 请求失败：{}", e.without_url())
-    })?;
+    };
     let mut result =
         axum::http::Response::builder().header("x-upstream-status", response.status().as_str());
     if let Some(content_type) = response.headers().get(reqwest::header::CONTENT_TYPE) {
@@ -996,9 +1021,58 @@ pub async fn fetch_llm_completion(
         .map_err(|e| e.to_string())
 }
 
+fn format_reqwest_error(err: reqwest::Error) -> String {
+    let class = if err.is_timeout() && err.is_connect() {
+        "连接超时"
+    } else if err.is_timeout() {
+        "读取响应超时"
+    } else if err.is_connect() {
+        "连接失败"
+    } else {
+        "发送请求失败"
+    };
+    let mut sources = Vec::new();
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&err);
+    let mut depth = 0usize;
+    while let Some(source) = cur {
+        if depth >= 4 {
+            break;
+        }
+        let text = crate::logging::redact(&source.to_string());
+        if !text.is_empty() && !sources.iter().any(|existing| existing == &text) {
+            sources.push(text);
+        }
+        cur = source.source();
+        depth += 1;
+    }
+    let head = crate::logging::redact(&err.without_url().to_string());
+    let mut parts = vec![head];
+    for s in sources {
+        if !parts.iter().any(|existing| existing == &s) {
+            parts.push(s);
+        }
+    }
+    format!("{class}（{}）", parts.join(" -> "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn format_reqwest_error_includes_source_and_redacts_secrets() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_millis(200))
+            .build()
+            .unwrap();
+        let err = client.get("http://127.0.0.1:1/v1/responses").send().await.unwrap_err();
+        let msg = format_reqwest_error(err);
+        assert!(msg.contains("连接失败") || msg.contains("超时") || msg.contains("发送请求失败"), "{msg}");
+        assert!(!msg.contains("127.0.0.1:1/v1/responses"), "{msg}");
+        let secret_msg = crate::logging::redact("Bearer sk-test-secret-12345678");
+        assert_eq!(secret_msg, "[敏感信息已隐藏]");
+    }
 
     #[test]
     fn existing_service_keeps_its_credential_when_grouped() {

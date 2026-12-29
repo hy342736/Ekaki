@@ -15,6 +15,7 @@ export interface AgentCapability {
     tool: AgentTool;
     scope: string;
     requiresApproval: boolean;
+    alwaysAsk?: boolean;
     previewOnly?: boolean;
     disabledReason?: string;
     approvalParameters?: (args: unknown) => unknown;
@@ -96,7 +97,7 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
       if (['search_web', 'search_images', 'read_webpage'].includes(toolCall.name) && ++researchCalls > 4)
         return { block: true, reason: '本轮检索已达上限。', terminate: true };
       if (['generate_image', 'generate_custom_workflow', 'revise_image_prompt', 'propose_recipe_variants'].includes(toolCall.name)
-        && (turn.needsSources?.() || assistantMessage.content.some((part) => part.type === 'toolCall' && ['search_web', 'search_images', 'read_webpage'].includes(part.name))))
+        && (turn.needsSources?.() || assistantMessage.content.some((part) => part.type === 'toolCall' && ['search_web', 'search_images', 'read_webpage', 'search_remote_loras'].includes(part.name))))
         return { block: true, reason: '请先查到本轮可用的公开资料，阅读结果后再设计配方。', terminate: ++blockedDesigns > 1 };
       if (entry?.previewOnly && !denied && !signal?.aborted) return;
       if (entry && !denied && await approveAgentAction(turn.permissionMode, {
@@ -104,6 +105,7 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
         scope: entry.scope,
         session: turn.sessionTitle,
         requiresApproval: entry.requiresApproval,
+        alwaysAsk: entry.alwaysAsk,
         parameters: entry.approvalParameters ? entry.approvalParameters(args) : args,
         codingPreview: entry.codingApproval?.(args),
         generation: entry.generationApproval?.(args),

@@ -101,6 +101,16 @@ function ApprovalForm({ request }: { request: ReturnType<typeof useAgentApproval
         )}
         {request.codingPreview?.kind === 'command' && (
           <div className="grid gap-1.5 rounded-chip border border-border-subtle bg-app p-2.5 text-xs">
+            {request.codingPreview.remoteHostWarning && (
+              <p role="alert" className="rounded-control border border-warn/40 bg-warn-soft px-2.5 py-1.5 font-medium text-warn-text">
+                {request.codingPreview.remoteHostWarning}
+              </p>
+            )}
+            {request.codingPreview.highRiskReason && (
+              <p role="alert" className="rounded-control border border-danger/40 bg-danger-soft px-2.5 py-1.5 font-medium text-danger-text">
+                {request.codingPreview.highRiskReason}
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 text-ink-muted">
               <span className="truncate font-mono">工作目录：{request.codingPreview.cwd || '默认当前目录'}</span>
               {request.codingPreview.timeoutSec ? (

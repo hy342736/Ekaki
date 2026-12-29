@@ -32,6 +32,14 @@ export function needsPlanConfirmation(request: string): boolean {
   return listedLines.length >= 3 || /素材表|素材清单|清单|Galgame|差分|分镜表|角色表|依赖项|前置条目|按顺序|先画.+再画/is.test(request);
 }
 
+export function nextStablePlanItemId(items: readonly AutoCreationPlanItem[]): string {
+  const nums = items.map((item) => {
+    const match = /^item-(\d+)$/.exec(item.id);
+    return match ? Number(match[1]) : 0;
+  });
+  return `item-${Math.max(0, ...nums) + 1}`;
+}
+
 export function normalizePlanItems(drafts: PlannedItemDraft[]): AutoCreationPlanItem[] {
   return drafts.map((draft, index) => {
     const dependsOnIndex = draft.dependsOnIndex;
@@ -75,6 +83,7 @@ export function selectNextPlanItem(items: AutoCreationPlanItem[]): NextPlanItem 
 }
 
 export function reconcilePlanAfterRestart(run: AutoCreationRun): AutoCreationRun {
+  if (run.status === 'superseded') return run;
   if (run.status === 'planning') {
     return { ...run, status: 'failed', error: '应用重启时计划拆解尚未完成，请重新创建任务。' };
   }

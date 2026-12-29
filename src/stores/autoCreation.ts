@@ -20,7 +20,7 @@ import { getWebSearchMode, webSearchDecision } from '@/lib/webSearchMode';
 import { asksForWebSearch } from '@/skills/intent';
 import { skill } from '@/skills';
 import { activeStack } from '@/lib/loraEvidence';
-import { needsPlanConfirmation, normalizePlanItems, requestedImageSizes, selectNextPlanItem, validatePlanForConfirm, reconcilePlanAfterRestart } from '@/lib/autoCreationPlanner';
+import { needsPlanConfirmation, nextStablePlanItemId, normalizePlanItems, requestedImageSizes, selectNextPlanItem, validatePlanForConfirm, reconcilePlanAfterRestart } from '@/lib/autoCreationPlanner';
 import { getLlmSettings } from '@/lib/tauri-ipc';
 import { clearAutoCreationCacheState, planAutoCreationChecklist, PlanningExhausted } from '@/lib/studioAgent';
 import { resolveMentions } from '@/lib/mentions';
@@ -191,8 +191,8 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         if (!run || run.status === 'stopped') cleanupRunRuntimeState(runId, run?.messageId);
         break;
       }
-      if (run.status === 'planning' || run.status === 'awaiting_confirmation' || run.status === 'failed' || run.status === 'completed') {
-        if (run.status === 'failed' || run.status === 'completed') cleanupRunRuntimeState(runId, run.messageId);
+      if (run.status === 'planning' || run.status === 'awaiting_confirmation' || run.status === 'failed' || run.status === 'completed' || run.status === 'superseded') {
+        if (run.status === 'failed' || run.status === 'completed' || run.status === 'superseded') cleanupRunRuntimeState(runId, run.messageId);
         break;
       }
 
@@ -252,7 +252,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
       if (run.status === 'paused') break;
 
       const nextPlan = run.planConfirmed ? selectNextPlanItem(run.plan ?? []) : undefined;
-      if (run.mode === 'checklist' && nextPlan?.kind === 'completed') {
+      if ((run.mode === 'checklist' || run.count === 'checklist') && nextPlan?.kind === 'completed') {
         cleanupRunRuntimeState(runId, run.messageId);
         const skipped = run.plan?.filter((item) => item.status === 'skipped').length ?? 0;
         set((current) => ({
@@ -294,21 +294,18 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         : run.mode === 'series'
           ? '创作方式：主题系列。严格锚定系列总设中的角色外观、核心服设、色调与主画风 LoRA，按本幕分镜推进镜头与情节。'
           : '';
-      const planPrompt = [modeHint, planItem ? [run.request, '本张以用户确认的计划条目为准：', planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes]
-        .filter(Boolean).join('\n') : nextPlan?.kind === 'completed'
-          ? `${run.request}\n计划条目已完成。请结合已完成条目的概念摘要与去前缀提示词，继续设计不重复的补充画面。`
-          : [run.request, run.checklistFile?.content.slice(0, 6000)].filter(Boolean).join('\n\n')].filter(Boolean).join('\n\n');
+      const groupRequest = [modeHint, run.request, (!planItem && run.checklistFile ? run.checklistFile.content.slice(0, 6000) : '')]
+        .filter(Boolean)
+        .join('\n\n');
       const deltaFromParent = planItem?.dependsOnId
         ? `严格沿用前置条目 ${planItem.dependsOnId} 的 fixedConstraints（${planItem.fixedConstraints || '保持主体与画风一致'}），仅按本条要求变化：${planItem.variableNotes || planItem.promptDraft}`
         : undefined;
       const itemSizeText = planItem && [planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes].join(' ');
-      const requestedSizes = itemSizeText ? requestedImageSizes(itemSizeText) : [];
+      const itemRequestedSizes = itemSizeText ? requestedImageSizes(itemSizeText) : [];
       const fallbackSizes = requestedImageSizes(run.request);
-      const effectiveRequestedSizes = requestedSizes.length
-        ? requestedSizes
-        : fallbackSizes.length
-          ? fallbackSizes
-          : requestedImageSizes(run.checklistFile?.content ?? '');
+      const groupRequestedSizes = fallbackSizes.length
+        ? fallbackSizes
+        : requestedImageSizes(run.checklistFile?.content ?? '');
       const previousPlanItems = run.plan?.filter((item) => item.status === 'completed' &&
         (planItem ? item.id === planItem.dependsOnId : true)).slice(planItem ? -1 : -5) ?? [];
       if (planItem) set((current) => ({
@@ -346,7 +343,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
       const capability = createComfyCapability({
         intent: 'generate', workflowAdvice: false, reverseStyle: false, styleAnalysisOnly: false,
         state: runState, get, set, sessionId: run.sessionId, activeProjectId: run.projectId,
-        promptBody: planPrompt, mentions, msgId: messageId, direct: false,
+        promptBody: groupRequest, mentions, msgId: messageId, direct: false,
         dailyDate: new Date().toLocaleDateString('sv-SE'),
         compileStep: { id: `auto_${run.id}`, name: 'auto_creation', label: '自动设计本张画面', status: 'running' },
         updateMessage,
@@ -447,11 +444,12 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
 
       try {
         const queued = await capability.generateDaily(new Date().toLocaleDateString('sv-SE'), {
-          request: planPrompt,
+          request: groupRequest,
           mode: run.mode,
           completedCount: run.completedCount,
           planItem,
-          requestedSizes: effectiveRequestedSizes,
+          requestedSizes: groupRequestedSizes,
+          itemRequestedSizes: itemRequestedSizes.length ? itemRequestedSizes : undefined,
           conceptLedger,
           allocatedSlot,
           pendingBatchSlots,
@@ -692,17 +690,21 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
   },
   deleteAutoCreationRun: (runId) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
-    if (!run || !['completed', 'stopped', 'failed'].includes(run.status)) return;
+    if (!run || !['completed', 'stopped', 'failed', 'superseded'].includes(run.status)) return;
     cleanupRunRuntimeState(runId, run.messageId);
-    const removedMsgIds = new Set([
-      run.messageId,
-      `msg_user_${runId}`,
-      ...(run.messageIds ?? []),
-      ...(run.userMessageIds ?? []),
-    ]);
+    const removedMsgIds = run.origin === 'chat'
+      ? new Set<string>()
+      : new Set([
+          run.messageId,
+          `msg_user_${runId}`,
+          ...(run.messageIds ?? []),
+          ...(run.userMessageIds ?? []),
+        ].filter((id) => id.startsWith('msg_auto_') || id.startsWith('msg_user_')));
     set((state) => ({
       autoCreationRuns: state.autoCreationRuns.filter((item) => item.id !== runId),
-      messages: state.messages.filter((message) => !removedMsgIds.has(message.id)),
+      messages: state.messages
+        .filter((message) => !removedMsgIds.has(message.id))
+        .map((message) => message.planRunId === runId ? { ...message, planRunId: undefined } : message),
     }));
     get().showToast('已删除任务记录，成图仍保留在图库中。', 'info');
   },
@@ -935,7 +937,7 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
 
   stopAutoCreation: async (runId) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
-    if (!run || ['completed', 'stopped', 'failed', 'stopping'].includes(run.status)) return;
+    if (!run || ['completed', 'stopped', 'failed', 'stopping', 'superseded'].includes(run.status)) return;
     cleanupRunRuntimeState(runId, run.messageId);
     set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId ? { ...item, status: 'stopping' } : item) }));
     planningControllers.get(runId)?.abort();
@@ -960,36 +962,315 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
   updateAutoCreationPlan: (runId, items) => set((state) => ({
     autoCreationRuns: state.autoCreationRuns.map((run) => {
       if (run.id !== runId || !run.plan || !['awaiting_confirmation', 'running', 'paused'].includes(run.status)) return run;
-      if (!run.planConfirmed) return { ...run, plan: items };
+      const prevById = new Map(run.plan.map((item) => [item.id, item]));
+      const markUserEdited = (prev: AutoCreationPlanItem | undefined, next: AutoCreationPlanItem) => {
+        if (!prev) return { ...next, userEdited: true };
+        const changed =
+          prev.title !== next.title ||
+          prev.promptDraft !== next.promptDraft ||
+          prev.fixedConstraints !== next.fixedConstraints ||
+          prev.variableNotes !== next.variableNotes ||
+          prev.dependsOnId !== next.dependsOnId;
+        return changed ? { ...next, userEdited: true } : next;
+      };
+      const nextRevision = (run.revision ?? 1) + 1;
+      if (!run.planConfirmed) {
+        return {
+          ...run,
+          revision: nextRevision,
+          plan: items.map((item) => markUserEdited(prevById.get(item.id), item)),
+        };
+      }
       return {
         ...run,
+        revision: nextRevision,
         plan: run.plan.map((item) => {
           if (item.status !== 'pending') return item;
           const edited = items.find((entry) => entry.id === item.id);
-          return edited ? {
-            ...item,
-            title: edited.title,
-            promptDraft: edited.promptDraft,
-            fixedConstraints: edited.fixedConstraints,
-            variableNotes: edited.variableNotes,
-          } : item;
+          return edited
+            ? markUserEdited(item, {
+                ...item,
+                title: edited.title,
+                promptDraft: edited.promptDraft,
+                fixedConstraints: edited.fixedConstraints,
+                variableNotes: edited.variableNotes,
+              })
+            : item;
         }),
       };
     }),
   })),
 
-  confirmAutoCreationPlan: (runId) => {
+  confirmAutoCreationPlan: (runId, expectedRevision) => {
     const run = get().autoCreationRuns.find((item) => item.id === runId);
-    if (!run || run.status !== 'awaiting_confirmation' || run.planConfirmed) return;
+    if (!run || run.status !== 'awaiting_confirmation' || run.planConfirmed) return false;
+    if (expectedRevision !== undefined && (run.revision ?? 1) !== expectedRevision) {
+      get().showToast('清单已更新，请核对最新内容后再确认。', 'warn');
+      return false;
+    }
     const plan = run.plan ?? [];
     const error = validatePlanForConfirm(plan);
-    if (error) return get().showToast(error, 'warn');
-    if (plan.length > (typeof run.count === 'number' ? run.count : 50)) {
-      return get().showToast(`本次最多生成 ${typeof run.count === 'number' ? run.count : 50} 张，请删除多余计划条目。`, 'warn');
+    if (error) {
+      get().showToast(error, 'warn');
+      return false;
     }
-    set((state) => ({ autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId
-      ? { ...item, count: item.mode === 'checklist' ? plan.length : item.count, status: 'running', planConfirmed: true, error: undefined } : item) }));
+    const limit = typeof run.count === 'number' ? run.count : 50;
+    if (plan.length > limit) {
+      get().showToast(`本次最多生成 ${limit} 张，请删除多余计划条目。`, 'warn');
+      return false;
+    }
+    const isChecklist = run.mode === 'checklist' || run.count === 'checklist';
+    set((state) => {
+      const hasRunMessage = state.messages.some((message) => message.id === run.messageId);
+      return {
+        autoCreationRuns: state.autoCreationRuns.map((item) => item.id === runId
+          ? {
+              ...item,
+              ...(isChecklist ? { mode: 'checklist' as const, count: plan.length } : {}),
+              status: 'running',
+              planConfirmed: true,
+              error: undefined,
+              ...(!hasRunMessage ? { messageIds: [...new Set([...(item.messageIds ?? []), item.messageId])] } : {}),
+            }
+          : item),
+        ...(!hasRunMessage ? {
+          messages: [
+            ...state.messages,
+            {
+              id: run.messageId,
+              sessionId: run.sessionId,
+              role: 'assistant' as const,
+              content: `已确认素材清单（共 ${plan.length} 张），开始按顺序生成…`,
+              timestamp: formatTimestamp(),
+              toolSteps: [],
+            },
+          ],
+        } : {}),
+      };
+    });
     void runQueue(runId, get, set);
+    return true;
+  },
+
+  draftChatCreationPlan: async ({ sessionId, projectId, assistantMessageId, brief, checklistFile, count }) => {
+    const state = get();
+    if (!isLoopbackEndpoint(state.comfyEndpoint)) {
+      return { ok: false, error: '批量素材清单需要连接本机 ComfyUI。' };
+    }
+    const route = await getLlmSettings();
+    if (!route) return { ok: false, error: '请先在设置中选择对话模型。' };
+    const displayRequest = brief.trim() || checklistFile?.previewTitle || checklistFile?.name || '素材清单';
+    const loraState = state.freshMix ?? state;
+    const mentionSource = [displayRequest, checklistFile?.content].filter(Boolean).join('\n');
+    const cardSnapshot = resolveMentions(mentionSource, state.characters, state.inheritedCardIds, state.excludedContext).cards
+      .map(({ id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile, portable }) => ({
+        id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile,
+        portable: portable && { ...portable, reference_images: [] },
+      }));
+    const memoryInstructions = creativeMemoryInstructions(state, projectId, state.excludedContext, sessionId, { includeAesthetic: false });
+    const recentRequests = state.excludedContext.includes('history') ? undefined : state.messages
+      .filter((message) => message.sessionId === sessionId && message.role === 'user' && !/^\/search(?:\s|$)/i.test(message.content))
+      .map((message) => message.content.replace(/^自动创作 · [^\n]*\n?/, '').trim().slice(0, 600))
+      .filter(Boolean)
+      .slice(-8);
+    const project = state.projects.find((item) => item.id === projectId);
+    const dimensions = project?.pinnedContext?.dimensions;
+    const width = Number(state.composerOverridesDraft.width) || Number(dimensions?.width);
+    const height = Number(state.composerOverridesDraft.height) || Number(dimensions?.height);
+    const id = crypto.randomUUID();
+    const internalMessageId = `msg_auto_${id}`;
+    const controller = new AbortController();
+    planningControllers.set(id, controller);
+    try {
+      const result = await planAutoCreationChecklist(
+        route,
+        state.llmReasoning[route.id],
+        memoryInstructions,
+        {
+          request: displayRequest,
+          ...(checklistFile ? {
+            checklistFile: {
+              name: checklistFile.name,
+              localPath: checklistFile.localPath,
+              lineCount: checklistFile.lineCount,
+              content: checklistFile.content,
+            },
+          } : {}),
+          recentRequests,
+          ...(typeof count === 'number' && { targetCount: count }),
+          characters: cardSnapshot.map(({ name, kind, triggerWord, appearanceTags, negativeAvoid }) =>
+            ({ name, kind, triggerWord: kind === 'style' ? '' : triggerWord, appearanceTags, negativeAvoid })),
+        },
+        controller.signal,
+        () => {},
+      );
+      const plan = normalizePlanItems(result.items);
+      const run: AutoCreationRun = {
+        id,
+        projectId,
+        sessionId,
+        messageId: internalMessageId,
+        origin: 'chat',
+        revision: 1,
+        request: displayRequest,
+        ...(checklistFile ? { checklistFile } : {}),
+        mode: 'checklist',
+        count: typeof count === 'number' ? count : 'checklist',
+        planConfirmed: false,
+        status: 'awaiting_confirmation',
+        createdAt: new Date().toISOString(),
+        completedCount: 0,
+        shotIds: [],
+        conceptLedger: [],
+        plan,
+        settings: {
+          comfyEndpoint: state.comfyEndpoint,
+          workflowId: state.selectedComfyWorkflow,
+          checkpoint: state.selectedCheckpoint,
+          modelKind: state.selectedModelKind,
+          profileId: state.activeProfileId,
+          ...(Number.isInteger(width) && width > 0 && { width }),
+          ...(Number.isInteger(height) && height > 0 && { height }),
+          pipelineMode: state.pipelineMode ?? 'single_pass',
+          composition: state.composition,
+          autoLoras: loraState.autoLoras,
+          selectedLoras: loraState.selectedLoras,
+          removedLoras: state.removedLoras,
+          excludedContext: state.excludedContext,
+          inheritedCardIds: state.inheritedCardIds,
+          memoryInstructions,
+          recentRequests,
+          cardSnapshot,
+        },
+      };
+      set((current) => ({
+        autoCreationRuns: [
+          ...current.autoCreationRuns.map((item) =>
+            item.sessionId === sessionId && item.origin === 'chat' && item.status === 'awaiting_confirmation' && !item.planConfirmed
+              ? { ...item, status: 'superseded' as const }
+              : item,
+          ),
+          run,
+        ],
+        messages: current.messages.map((message) =>
+          message.id === assistantMessageId ? { ...message, planRunId: id } : message,
+        ),
+      }));
+      return { ok: true, runId: id, revision: 1, items: plan };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      if (planningControllers.get(id) === controller) planningControllers.delete(id);
+    }
+  },
+
+  reviseChatCreationPlan: ({ sessionId, runId, baseRevision, sharedConstraints, patch }) => {
+    const state = get();
+    const candidates = state.autoCreationRuns.filter(
+      (item) => item.sessionId === sessionId && (item.status === 'awaiting_confirmation' || (item.status === 'paused' && item.plan?.some((p) => p.status === 'pending'))),
+    );
+    const target = runId ? candidates.find((item) => item.id === runId) : candidates.at(-1);
+    if (!target || !target.plan) {
+      return { ok: false, error: '当前会话没有可修改的素材清单计划。' };
+    }
+    const currentRevision = target.revision ?? 1;
+    if (baseRevision !== undefined && baseRevision !== currentRevision) {
+      return { ok: false, error: `计划版本已更新至 v${currentRevision}，请先查看最新状态再提交修改。` };
+    }
+    const working = target.plan.map((item) => ({ ...item }));
+    const changedKeys = new Set<string>();
+    const lockedByUser: string[] = [];
+
+    for (const op of patch ?? []) {
+      if (op.op === 'insert') {
+        if (target.planConfirmed) return { ok: false, error: '已确认的任务不支持插入新条目。' };
+        const id = nextStablePlanItemId(working);
+        const item: AutoCreationPlanItem = {
+          id,
+          title: op.title.trim(),
+          promptDraft: op.promptDraft.trim(),
+          fixedConstraints: (op.fixedConstraints ?? '').trim(),
+          variableNotes: (op.variableNotes ?? '').trim(),
+          status: 'pending',
+        };
+        const afterIdx = op.after ? working.findIndex((entry) => entry.id === op.after) : -1;
+        working.splice(op.after && afterIdx >= 0 ? afterIdx + 1 : working.length, 0, item);
+        changedKeys.add(id);
+        continue;
+      }
+      const idx = working.findIndex((entry) => entry.id === op.key);
+      if (idx === -1) return { ok: false, error: `找不到条目 ${op.key}。` };
+      const existing = working[idx];
+      if (target.planConfirmed && existing.status !== 'pending') {
+        return { ok: false, error: `条目 ${op.key} 已开始或已完成，不能修改。` };
+      }
+      if (existing.userEdited) {
+        lockedByUser.push(`${op.key}（${existing.title || '未命名'}）`);
+        continue;
+      }
+      if (op.op === 'update') {
+        working[idx] = {
+          ...existing,
+          ...(op.set.title !== undefined ? { title: op.set.title.trim() } : {}),
+          ...(op.set.promptDraft !== undefined ? { promptDraft: op.set.promptDraft.trim() } : {}),
+          ...(op.set.fixedConstraints !== undefined ? { fixedConstraints: op.set.fixedConstraints.trim() } : {}),
+          ...(op.set.variableNotes !== undefined ? { variableNotes: op.set.variableNotes.trim() } : {}),
+          ...(op.set.dependsOnId !== undefined ? { dependsOnId: op.set.dependsOnId || undefined } : {}),
+        };
+        changedKeys.add(op.key);
+      } else if (op.op === 'remove') {
+        if (target.planConfirmed) return { ok: false, error: '已确认的任务不支持删除条目。' };
+        working.splice(idx, 1);
+        for (let i = 0; i < working.length; i++) {
+          if (working[i].dependsOnId === op.key) working[i] = { ...working[i], dependsOnId: undefined };
+        }
+        changedKeys.add(op.key);
+      } else if (op.op === 'move') {
+        if (target.planConfirmed) return { ok: false, error: '已确认的任务不支持调整顺序。' };
+        const [moved] = working.splice(idx, 1);
+        const afterIdx = op.after ? working.findIndex((entry) => entry.id === op.after) : -1;
+        working.splice(op.after === null ? 0 : afterIdx >= 0 ? afterIdx + 1 : working.length, 0, moved);
+        changedKeys.add(op.key);
+      }
+    }
+
+    if (sharedConstraints !== undefined) {
+      for (let i = 0; i < working.length; i++) {
+        const entry = working[i];
+        if (target.planConfirmed && entry.status !== 'pending') continue;
+        if (entry.userEdited) {
+          if (!lockedByUser.some((label) => label.startsWith(`${entry.id}（`))) {
+            lockedByUser.push(`${entry.id}（${entry.title || '未命名'}）`);
+          }
+          continue;
+        }
+        working[i] = { ...entry, fixedConstraints: sharedConstraints.trim() };
+        changedKeys.add(entry.id);
+      }
+    }
+
+    if (lockedByUser.length > 0) {
+      return {
+        ok: false,
+        error: `以下条目由用户手改过，不可由 AI 自动覆盖：${lockedByUser.join('、')}。请在计划卡中手动调整。`,
+      };
+    }
+    if (working.length > 50) return { ok: false, error: '清单最多支持 50 条。' };
+    const invalid = validatePlanForConfirm(working);
+    if (invalid) return { ok: false, error: invalid };
+    const nextRevision = currentRevision + 1;
+    set((current) => ({
+      autoCreationRuns: current.autoCreationRuns.map((item) =>
+        item.id === target.id ? { ...item, plan: working, revision: nextRevision } : item,
+      ),
+    }));
+    return {
+      ok: true,
+      runId: target.id,
+      revision: nextRevision,
+      changedKeys: [...changedKeys],
+      items: working,
+    };
   },
 
   retryAutoCreationPlanItem: (runId, itemId) => {

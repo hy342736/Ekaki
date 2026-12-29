@@ -48,6 +48,9 @@ export function conversationHistory(sessionMessages: ChatMessage[], model: strin
       if (entry.role === 'toolResult' && ['search_web', 'read_webpage', 'search_images'].includes(entry.toolName)) {
         return { ...entry, content: [{ type: 'text', text: '网页摘录已省略，见当时的答复。' }] };
       }
+      if (entry.role === 'toolResult' && ['read_local_file', 'search_local_files', 'list_local_dir', 'run_local_command'].includes(entry.toolName)) {
+        return { ...entry, content: [{ type: 'text', text: '历史本机文件/命令输出已省略，按需重新读取或执行。' }] };
+      }
       // Inventory and gallery results contain ratings that may have changed or been disabled.
       if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_compatible_loras') {
         return { ...entry, content: [{ type: 'text', text: '历史 LoRA 清单已省略，按需重新查询当前清单与评分。' }] };

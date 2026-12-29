@@ -672,6 +672,150 @@ def verify(page):
     page.wait_for_function("lastRun().status==='completed'", timeout=8000)
     print("PASS auto-creation remembers skipped missing card LoRAs for the whole run")
 
+    # Regression check for #17: creation_plan draft -> inline card -> userEdited lock -> zero-LLM pure confirm -> finite 2-item stop + frozen static prefix.
+    page.evaluate(r"""() => {
+      window.chatScript = [];
+      window.chatPlanBodies = [];
+      window.compileBodies = [];
+      window.loraSearchHits = 0;
+      window.exaCalls = 0;
+      store.getState().createNewSession();
+      localStorage.setItem('ekaki.webSearchMode', 'auto');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ekaki.webSearchMode', newValue: 'auto' }));
+      store.setState({
+        comfyEndpoint: 'http://127.0.0.1:8188',
+        comfyConnected: true,
+        selectedComfyWorkflow: '内置：Anima',
+        excludedContext: [],
+        freshMix: undefined,
+        agentPermissionMode: 'full',
+      });
+      window.jobsBeforeChatPlan = jobs.length;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'search_web') { exaCalls++; return []; }
+        if (cmd === 'search_civitai_resources') {
+          loraSearchHits++;
+          return {
+            items: [{
+              id: 9012, name: 'Anime Wash', creator: 'artist_a', description: '<p>Anime wash</p>',
+              downloads: 1200, likes: 340, tags: ['style'],
+              versions: [{
+                id: 4567, name: 'v1.0', base_model: 'Anima', description: '',
+                trigger_words: ['anime_wash'], prompt_examples: [], published_at: '2026-10-01T00:00:00Z',
+                preview_urls: [],
+                files: [{ id: 8899, name: 'anime_wash.safetensors', size_kb: 51200, format: 'SafeTensor', precision: 'fp16', primary: true }],
+              }],
+            }],
+            next_cursor: null,
+          };
+        }
+        if (cmd !== 'fetch_llm_completion') return originalInvoke(cmd, args);
+        const { channel, request } = args;
+        const body = request.body;
+        const isChecklist = body.tools?.some(t => t.function?.name === 'creation_checklist');
+        const isCompile = body.tools?.some(t => t.function?.name === 'compiled_prompt');
+        if (isCompile) {
+          compileBodies.push(body);
+          const idx = compileBodies.length;
+          const params = { positive: 'scene ' + idx, negative: 'bad', steps: 20, cfg: 4, loras: [] };
+          const chunk = { id: 'c' + idx, object: 'chat.completion.chunk', created: 1, model: 'fixture',
+            choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'tc' + idx, type: 'function', function: { name: 'compiled_prompt', arguments: JSON.stringify(params) } }] }, finish_reason: 'tool_calls' }] };
+          channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+          channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n') });
+          channel.onmessage({ type: 'done' });
+          return;
+        }
+        if (isChecklist) {
+          const params = { items: [
+            { title: '第1页', promptDraft: 'morning town', fixedConstraints: 'watercolor', variableNotes: 'wide' },
+            { title: '第2页', promptDraft: 'sunset hill', dependsOnIndex: 0, fixedConstraints: 'watercolor', variableNotes: 'close' },
+          ] };
+          const chunk = { id: 'cl', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+            choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'tcl', type: 'function', function: { name: 'creation_checklist', arguments: JSON.stringify(params) } }] }, finish_reason: 'tool_calls' }] };
+          channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+          channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n') });
+          channel.onmessage({ type: 'done' });
+          return;
+        }
+        chatPlanBodies.push(body);
+        const next = chatScript.shift() || { text: 'done' };
+        const delta = next.tool
+          ? { role: 'assistant', tool_calls: [{ index: 0, id: 'ct_' + chatPlanBodies.length, type: 'function', function: { name: next.tool, arguments: JSON.stringify(next.args) } }] }
+          : { role: 'assistant', content: next.text };
+        const chunk = { id: 'ch_' + chatPlanBodies.length, object: 'chat.completion.chunk', created: 1, model: 'fixture',
+          choices: [{ index: 0, delta, finish_reason: next.tool ? 'tool_calls' : 'stop' }] };
+        channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+        channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n') });
+        channel.onmessage({ type: 'done' });
+      };
+      chatScript.push(
+        { tool: 'creation_plan', args: { op: 'draft', brief: '2 页小漫画', count: 2 } },
+        { text: '已生成 2 页小漫画清单卡。' },
+      );
+    }""")
+    page.evaluate("store.getState().sendChatPrompt('帮我整理一份 2 页小漫画清单')")
+    page.wait_for_function("!store.getState().agentControllers.size && lastRun().origin === 'chat'")
+    run_id = page.evaluate("lastRun().id")
+    inline_card = page.locator(f'[data-inline-plan-card="{run_id}"]')
+    expect(inline_card).to_be_visible()
+    inline_card.get_by_label("提示词草稿").first.fill("user edited morning town")
+    assert page.evaluate("lastRun().plan[0].userEdited === true && lastRun().revision === 2")
+
+    page.evaluate("""() => {
+      chatScript.push(
+        { tool: 'creation_plan', args: { op: 'revise', patch: [{ op: 'update', key: 'item-1', promptDraft: 'ai overwrite' }] } },
+        { text: '无法覆盖你手改过的第 1 页。' },
+      );
+    }""")
+    page.evaluate("store.getState().sendChatPrompt('把第 1 页改成雪夜')")
+    page.wait_for_function("!store.getState().agentControllers.size")
+    assert page.evaluate("""() => {
+      const m = store.getState().messages.at(-1);
+      const errStep = m.toolSteps?.find(s => s.name === 'creation_plan' && s.status === 'error');
+      return !!errStep && errStep.detail.includes('手改') && lastRun().plan[0].promptDraft === 'user edited morning town';
+    }""")
+
+    # Pure confirm bypasses LLM completely and finishes finitely after exactly 2 shots.
+    page.evaluate("window.chatCallsBeforeConfirm = chatPlanBodies.length;")
+    page.evaluate("store.getState().sendChatPrompt('确认')")
+    assert page.evaluate("chatPlanBodies.length === chatCallsBeforeConfirm && lastRun().status === 'running' && lastRun().count === 2")
+    queued()
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().completedCount === 1 && lastRun().currentShotId")
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().status === 'completed'")
+    assert page.locator(f'[data-inline-plan-card="{run_id}"]').count() == 1
+    assert page.evaluate("""(runId) => {
+      const msgs = store.getState().messages;
+      const planMsg = msgs.find(m => m.planRunId === runId);
+      const execMsg = msgs.find(m => m.id === 'msg_auto_' + runId);
+      return jobs.length === jobsBeforeChatPlan + 2
+        && compileBodies.length === 2
+        && compileBodies[0].messages[1].content === compileBodies[1].messages[1].content
+        && planMsg?.content === '已生成 2 页小漫画清单卡。'
+        && (execMsg?.shotIds?.length ?? 0) === 2;
+    }""", run_id), page.evaluate("(runId) => [jobs.length, jobsBeforeChatPlan, compileBodies.length, store.getState().messages.find(m => m.planRunId === runId)?.content, store.getState().messages.find(m => m.id === 'msg_auto_' + runId)?.shotIds?.length]", run_id)
+    print("PASS #17 inline creation_plan card, userEdited lock, zero-LLM pure confirm, finite 2-item stop & frozen checklist static prefix")
+
+    # Regression check for #17: search_remote_loras satisfies needsSources when user asks for LoRA web search.
+    page.evaluate("""() => {
+      window.exaCalls = 0;
+      window.loraSearchHits = 0;
+      chatScript.push(
+        { tool: 'search_remote_loras', args: { query: 'anime illustration', baseModel: 'Anima' } },
+        { tool: 'list_compatible_loras', args: {} },
+        { tool: 'propose_recipe_variants', args: { variants: [{ title: '日系插画', rationale: 'test', positive: 'anime girl', loras: [] }] } },
+        { text: '已联网检索 LoRA 并给出方案。' },
+      );
+    }""")
+    page.evaluate("store.getState().sendChatPrompt('重新搭配lora，请你联网搜索')")
+    page.wait_for_function("!store.getState().agentControllers.size")
+    assert page.evaluate("""() => {
+      const m = store.getState().messages.at(-1);
+      return !m.isError && loraSearchHits === 1 && exaCalls === 0 && m.proposals?.length === 1;
+    }"""), page.evaluate("store.getState().messages.at(-1)")
+    print("PASS #17 search_remote_loras satisfies LoRA web search requirement without hitting Exa")
+
 
 if __name__ == "__main__":
     with sync_playwright() as p:
