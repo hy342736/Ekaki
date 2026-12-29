@@ -1,7 +1,7 @@
 import { type ClipboardEvent, useEffect, useRef, useState } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowUp, AtSign, Check, FileUp, ChevronDown, Globe, ImagePlus, Layers, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Square, Terminal, X } from 'lucide-react';
+import { ArrowUp, AtSign, Check, FileText, FileUp, ChevronDown, Globe, ImagePlus, Layers, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Square, Terminal, X } from 'lucide-react';
 import { CompositionMenu } from '@/components/layout/CompositionMenu';
 import { ConversationContext, ConversationContextChips } from '@/components/layout/ConversationContext';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -11,6 +11,12 @@ import { LoraSelectionMenu } from '@/components/layout/LoraSelectionMenu';
 import { GenerationFields } from '@/components/recipe/GenerationFields';
 import { BUILTIN_PROFILES } from '@/data/modelProfiles';
 import { isCustomWorkflow, listCustomWorkflows, prepareCustomWorkflow, type SavedWorkflow, type WorkflowBindings } from '@/lib/customWorkflows';
+import {
+  formatFileSize,
+  isSupportedDocumentFile,
+  mergeChecklistDocuments,
+  SUPPORTED_DOC_ACCEPT,
+} from '@/lib/documentAttachments';
 import { ASPECT_RATIO_PRESETS, readGenerationDraft, type GenerationDraft } from '@/lib/generationOverrides';
 import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
@@ -57,6 +63,9 @@ export function BottomAgentComposer() {
   const addDraftAttachment = useStudioStore((s) => s.addDraftAttachment);
   const removeDraftAttachment = useStudioStore((s) => s.removeDraftAttachment);
   const setDraftAttachmentRole = useStudioStore((s) => s.setDraftAttachmentRole);
+  const draftDocuments = useStudioStore((s) => s.draftDocuments);
+  const addDraftDocument = useStudioStore((s) => s.addDraftDocument);
+  const removeDraftDocument = useStudioStore((s) => s.removeDraftDocument);
   const comfyEnv = useStudioStore((s) => s.comfyEnv);
   const selectedCheckpoint = useStudioStore((s) => s.selectedCheckpoint);
   const selectedModelKind = useStudioStore((s) => s.selectedModelKind);
@@ -81,6 +90,7 @@ export function BottomAgentComposer() {
   const popOverlay = useStudioStore((s) => s.popOverlay);
 
   const fileInput = useRef<HTMLInputElement>(null);
+  const docInput = useRef<HTMLInputElement>(null);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [cardsOpen, setCardsOpen] = useState(false);
@@ -216,10 +226,10 @@ export function BottomAgentComposer() {
       return;
     }
     const commandOnly = /^\/(gen|plan)$/i.exec(text.trim());
-    const imageOnly = agentMode && (!text.trim() || commandOnly);
+    const imageOnly = agentMode && !draftDocuments.length && (!text.trim() || commandOnly);
     const promptText = imageOnly ? includedImages.map((image, index) =>
       `图 ${index + 1}：${referenceActions[image.role]}`).join('。') : text.trim();
-    if (!promptText) return;
+    if (!promptText && !(agentMode && draftDocuments.length > 0)) return;
     if (/^\/search(?:\s|$)/i.test(promptText)) {
       if (sendChatPrompt(promptText) !== false) setDraft('');
       return;
@@ -239,12 +249,13 @@ export function BottomAgentComposer() {
       const state = useStudioStore.getState();
       if (!comfyConnected) return state.showToast('请先连接本机 ComfyUI。', 'warn');
       if (invalidCount) return state.showToast('请输入 1 到 50 之间的整数。', 'warn');
-      if (includedImages.length) return state.showToast('自动创作暂不读取附件。请先在对话中提取画风或角色，再开启自动创作。', 'warn');
+      if (includedImages.length) return state.showToast('自动创作暂不读取参考图附件。请先在对话中提取画风或角色，再开启自动创作。', 'warn');
       if (positive || negative) return state.showToast('请将提示词要求写入对话，清空本轮固定提示词后开始自动创作。', 'warn');
       void state.createAutoCreation(promptText, count, {
         mode: autoMode, width, height, steps, cfg,
         pipelineMode: (plan ? plan.second : twoStage) ? 'two_stage_hires' : 'single_pass',
         composition: plan ?? null,
+        checklistFile: mergeChecklistDocuments(draftDocuments),
       });
       return;
     }
@@ -303,17 +314,42 @@ export function BottomAgentComposer() {
           addReferences(event.target.files);
           event.target.value = '';
         }} />
+        <input ref={docInput} type="file" accept={SUPPORTED_DOC_ACCEPT} multiple hidden onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          void (async () => {
+            for (const file of files) {
+              if (!isSupportedDocumentFile(file, automatic)) {
+                useStudioStore.getState().showToast(`暂不支持该文件格式：${file.name}`, 'warn');
+                continue;
+              }
+              const doc = await addDraftDocument(file, automatic ? { replace: true } : undefined);
+              if (doc && automatic) setAutoMode('checklist');
+            }
+          })();
+        }} />
         <div
           onDragOver={(event) => { event.preventDefault(); if (agentMode) setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(event) => {
-            if (event.dataTransfer.files[0]?.name.toLowerCase().endsWith('.json')) {
+            const files = Array.from(event.dataTransfer.files);
+            if (!automatic && files.length === 1 && files[0].name.toLowerCase().endsWith('.json')) {
               setDragOver(false);
               return;
             }
             event.preventDefault();
             setDragOver(false);
-            if (agentMode) addReferences(event.dataTransfer.files);
+            if (!agentMode) return;
+            void (async () => {
+              for (const file of files) {
+                if (file.type.startsWith('image/')) {
+                  addDraftAttachment(file);
+                } else if (isSupportedDocumentFile(file, automatic)) {
+                  const doc = await addDraftDocument(file, automatic ? { replace: true } : undefined);
+                  if (doc && automatic) setAutoMode('checklist');
+                }
+              }
+            })();
           }}
           className={`rounded-[24px] border bg-composer px-4 pt-3.5 pb-2.5 shadow-composer transition-all duration-150 focus-within:border-border-strong/90 focus-within:shadow-composer-focus ${dragOver ? 'border-primary ring-2 ring-primary/15' : 'border-border-subtle/75'}`}
         >
@@ -365,6 +401,79 @@ export function BottomAgentComposer() {
             </div>
           )}
 
+          {agentMode && draftDocuments.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {draftDocuments.map((doc) => (
+                <div
+                  key={doc.id}
+                  data-document-card={doc.name}
+                  className="flex min-w-0 max-w-full items-center gap-2 rounded-card border border-border-subtle/80 bg-canvas/85 p-1.5 shadow-subtle"
+                >
+                  <div className="grid size-8 shrink-0 place-items-center rounded-chip bg-primary-soft text-primary-text">
+                    <FileText className="size-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="max-w-48 truncate text-[12px] font-medium text-ink" title={doc.localPath || doc.name}>
+                        {doc.name}
+                      </span>
+                      {doc.localPath && (
+                        <span className="shrink-0 rounded-chip bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary">
+                          本机路径
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-[10.5px] text-ink-muted tabular-nums">
+                      <span>{doc.lineCount} 行 · {formatFileSize(doc.sizeBytes)}</span>
+                      <Popover.Root>
+                        <Popover.Trigger asChild>
+                          <button type="button" className="font-sans text-[11px] font-semibold text-primary-text hover:underline">
+                            预览
+                          </button>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content
+                            side="top"
+                            align="start"
+                            sideOffset={8}
+                            collisionPadding={10}
+                            className="z-50 w-[min(28rem,calc(100vw-20px))] rounded-card border border-border-subtle bg-surface p-3 shadow-float"
+                          >
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <span className="truncate text-[12px] font-semibold text-ink">{doc.name}</span>
+                              <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+                                {doc.lineCount} 行 · {formatFileSize(doc.sizeBytes)}
+                              </span>
+                            </div>
+                            {doc.localPath && (
+                              <p className="mb-1.5 truncate font-mono text-[10.5px] text-ink-muted" title={doc.localPath}>
+                                {doc.localPath}
+                              </p>
+                            )}
+                            <pre className="max-h-60 overflow-auto rounded-control border border-border-subtle/70 bg-canvas p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-ink-secondary">
+                              {doc.content.split(/\r?\n/).slice(0, 40).join('\n')}
+                            </pre>
+                            {(doc.truncated || doc.lineCount > 40) && (
+                              <p className="mt-1 text-[10.5px] text-ink-muted">仅预览前 40 行，发送后模型可读取完整内容。</p>
+                            )}
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeDraftDocument(doc.id)}
+                    aria-label={`移除文件：${doc.name}`}
+                    className={toolButton}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <textarea
             ref={prompt}
             value={draft}
@@ -381,8 +490,17 @@ export function BottomAgentComposer() {
               }
             }}
             onPaste={handlePaste}
-            placeholder={automatic ? '描述创作目标、要延续的画风，或粘贴素材清单…' : direct ? '输入完整提示词，直接提交 ComfyUI…'
-              : includedImages.some((item) => item.revision) ? '想保留什么，改动哪里？' : '描述画面，或拖入参考图…'}
+            placeholder={
+              automatic && draftDocuments.length > 0
+                ? '可选：补充风格、页数范围或特殊要求，也可留空直接开始…'
+                : automatic
+                  ? '描述创作目标，或拖入 / 导入 .md、.txt 清单文件…'
+                  : direct
+                    ? '输入完整提示词，直接提交 ComfyUI…'
+                    : includedImages.some((item) => item.revision)
+                      ? '想保留什么，改动哪里？'
+                      : '描述画面，或拖入参考图 / 文档文件…'
+            }
             aria-label={direct ? '本机 ComfyUI 提示词' : 'Ekaki 对话输入框'}
             className="block max-h-36 min-h-12 [field-sizing:content] w-full resize-none bg-transparent px-1 text-[14.5px] leading-[1.6] text-ink placeholder:text-ink-muted/85 focus:shadow-none focus:outline-none"
           />
@@ -390,9 +508,14 @@ export function BottomAgentComposer() {
           <div className="mt-1.5 flex min-w-0 items-center gap-1">
             <div className="flex shrink-0 items-center" aria-label="创作素材">
               {agentMode && (
-                <button type="button" className={toolButton} title="添加参考图（供对话模型识图）" aria-label="添加参考图" onClick={() => fileInput.current?.click()}>
-                  <ImagePlus className="size-4" aria-hidden="true" />
-                </button>
+                <>
+                  <button type="button" className={toolButton} title="添加参考图（供对话模型识图）" aria-label="添加参考图" onClick={() => fileInput.current?.click()}>
+                    <ImagePlus className="size-4" aria-hidden="true" />
+                  </button>
+                  <button type="button" className={toolButton} title="添加文档、代码或清单文件" aria-label="添加文档或清单文件" onClick={() => docInput.current?.click()}>
+                    <FileText className="size-4" aria-hidden="true" />
+                  </button>
+                </>
               )}
 
               <Popover.Root open={cardsOpen} onOpenChange={setCardsOpen}>
@@ -632,7 +755,7 @@ export function BottomAgentComposer() {
                 <button
                   type="button"
                   onClick={() => handleSend()}
-                  disabled={automatic ? !draft.trim() || invalidCount : !draft.trim() && (!agentMode || !includedImages.length)}
+                  disabled={automatic ? (!draft.trim() && !draftDocuments.length) || invalidCount : !draft.trim() && (!agentMode || (!includedImages.length && !draftDocuments.length))}
                   aria-label={automatic ? '开始自动创作' : agentMode ? '发送创作需求' : '生成图片'}
                   title={automatic ? '开始自动创作' : agentMode ? '发送 (Enter)' : '生成图片'}
                   className={cn(
@@ -741,20 +864,16 @@ export function BottomAgentComposer() {
                 </>}
                 <label className="relative ml-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-primary-text hover:bg-app focus-within:ring-1">
                   <FileUp className="size-3.5" aria-hidden="true" />导入清单
-                  <input type="file" className="sr-only" aria-label="导入创作清单文件" accept=".txt,.md,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+                  <input type="file" className="sr-only" aria-label="导入创作清单文件" accept=".txt,.md,.markdown,.csv,.tsv,.json,text/plain,text/markdown,text/csv,application/json"
                     onChange={async (event) => {
                       const file = event.target.files?.[0];
                       event.target.value = '';
                       if (!file) return;
                       const session = useStudioStore.getState().activeSessionId;
-                      try {
-                        const text = await file.text();
-                        const state = useStudioStore.getState();
-                        if (session !== state.activeSessionId || !state.autoCreationOpen) return;
-                        setDraft([state.composerDraft, text].filter(Boolean).join('\n'));
+                      const doc = await addDraftDocument(file, { replace: true });
+                      const state = useStudioStore.getState();
+                      if (doc && session === state.activeSessionId && state.autoCreationOpen) {
                         setAutoMode('checklist');
-                      } catch (error) {
-                        useStudioStore.getState().showToast('清单读取失败。' + String(error), 'warn');
                       }
                     }} />
                 </label>

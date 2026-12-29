@@ -9,6 +9,7 @@ import {
   CornerUpLeft,
   Expand,
   ExternalLink,
+  FileText,
   Images,
   Loader2,
   RotateCcw,
@@ -18,6 +19,7 @@ import { ShotImageFrame } from '@/components/comfy/ShotImageFrame';
 import { WhiteboxRecipeCard } from '@/components/recipe/WhiteboxRecipeCard';
 import { RecipeProposalList } from '@/components/recipe/RecipeProposalList';
 import { draftFromRecipe } from '@/lib/cardDraft';
+import { formatFileSize } from '@/lib/documentAttachments';
 import type { ReferenceCardDraft } from '@/components/views/cards/CharacterCardsView';
 import { readShotReference } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
@@ -522,6 +524,46 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highli
           <div className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.65] text-ink">
             {renderInlineMarkdown(msg.content)}
           </div>
+
+          {msg.documents && msg.documents.length > 0 ? (
+            <div className="mt-2 flex flex-col gap-1.5">
+              {msg.documents.map((doc) => (
+                <details
+                  key={doc.id}
+                  data-user-document-card={doc.name}
+                  className="overflow-hidden rounded-[12px] border border-border-subtle/60 bg-surface/95"
+                >
+                  <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-2 text-[12px] hover:bg-app/60">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-chip bg-primary-soft text-primary-text">
+                      <FileText className="size-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-ink" title={doc.localPath || doc.name}>
+                      {doc.name}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+                      {doc.lineCount} 行 · {formatFileSize(doc.sizeBytes)}
+                    </span>
+                    <span className="shrink-0 text-[11px] font-medium text-primary-text">
+                      预览
+                    </span>
+                  </summary>
+                  <div className="border-t border-border-subtle/60 bg-canvas px-2.5 py-2">
+                    {doc.localPath && (
+                      <p className="mb-1.5 truncate font-mono text-[10.5px] text-ink-muted" title={doc.localPath}>
+                        {doc.localPath}
+                      </p>
+                    )}
+                    <pre className="max-h-56 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-ink-secondary">
+                      {doc.content}
+                    </pre>
+                    {doc.truncated && (
+                      <p className="mt-1 text-[10.5px] text-ink-muted">仅保存前段预览，完整内容以本机文件为准。</p>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </div>
+          ) : null}
 
           {msg.attachments && msg.attachments.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-2">

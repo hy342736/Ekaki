@@ -259,6 +259,63 @@ def verify(page):
     assert page.evaluate("deletedRefSessions.includes(refSessionId)")
     print("PASS Module 3: read-only auto, forced diff/command approvals, refusal guard, abort kill & deleteSession ref cleanup")
 
+    # ── Module 4: General Chat Document Attachments & Coding Agent localPath Handoff ──
+    page.evaluate("""() => {
+      window.ekaki = { getPathForFile: (file) => 'D:\\\\Ekaki\\\\' + file.name };
+      scriptedTurns.push({ text: '已阅读 notes.md。' });
+    }""")
+    page.locator('input[accept*=".md"]').set_input_files({
+        "name": "notes.md",
+        "mimeType": "text/markdown",
+        "buffer": "# 创作备注\n保持清冷色调与柔和阴影。".encode("utf-8"),
+    })
+    expect(page.locator('[data-document-card="notes.md"]')).to_be_visible()
+    expect(page.get_by_label("Ekaki 对话输入框")).to_have_value("")
+    page.get_by_role("button", name="发送创作需求", exact=True).click()
+    page.wait_for_function("!store.getState().agentControllers.size")
+    expect(page.locator('[data-user-document-card="notes.md"]')).to_be_visible()
+    assert page.evaluate("""() => {
+      const req = JSON.stringify(llmCalls.at(-1));
+      const userMsg = store.getState().messages.filter(m => m.role === 'user').at(-1);
+      return req.includes('[本轮附带文件]')
+        && req.includes('保持清冷色调与柔和阴影')
+        && !userMsg.content.includes('保持清冷色调');
+    }""")
+
+    # Large 30KB Python file with mocked localPath: hand off read_local_file path instead of dumping 30KB inline.
+    large_py = "\n".join(f"line_{i} = 'payload_{i}_padding_text_abcdef'" for i in range(900)).encode("utf-8")
+    assert len(large_py) > 28000
+    page.evaluate("scriptedTurns.push({ text: '收到大文件路径，将按需读取。' });")
+    page.locator('input[accept*=".md"]').set_input_files({
+        "name": "big_node.py",
+        "mimeType": "text/x-python",
+        "buffer": large_py,
+    })
+    expect(page.locator('[data-document-card="big_node.py"]')).to_be_visible()
+    expect(page.locator('[data-document-card="big_node.py"]').get_by_text("本机路径")).to_be_visible()
+    page.get_by_label("Ekaki 对话输入框").fill("排查这个节点的报错")
+    page.get_by_role("button", name="发送创作需求", exact=True).click()
+    page.wait_for_function("!store.getState().agentControllers.size")
+    assert page.evaluate("""() => {
+      const serialized = JSON.stringify(llmCalls.at(-1));
+      return serialized.includes('read_local_file')
+        && serialized.includes('D:\\\\\\\\Ekaki\\\\\\\\big_node.py')
+        && !serialized.includes('line_850');
+    }""")
+
+    # Turn 2 follow-up replays compact [当时附带的文件] summary with local path.
+    page.evaluate("scriptedTurns.push({ text: '好的，我继续检查。' });")
+    page.evaluate("store.getState().sendChatPrompt('继续检查那个大文件')")
+    page.wait_for_function("!store.getState().agentControllers.size")
+    assert page.evaluate("""() => {
+      const serialized = JSON.stringify(llmCalls.at(-1));
+      return serialized.includes('[当时附带的文件]')
+        && serialized.includes('big_node.py')
+        && serialized.includes('D:\\\\\\\\Ekaki\\\\\\\\big_node.py');
+    }""")
+    page.evaluate("delete window.ekaki;")
+    print("PASS Module 4: chat document file cards, inline small doc, large-file localPath handoff & replay summary")
+
 
 if __name__ == "__main__":
     with sync_playwright() as p:

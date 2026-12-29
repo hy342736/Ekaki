@@ -32,6 +32,12 @@ export function conversationHistory(sessionMessages: ChatMessage[], model: strin
       const references = reply?.agentRun?.references;
       const messages: AgentMessage[] = [{ role: 'user', content: message.content, timestamp: 0 }];
       if (references) messages.push({ role: 'user', content: `[当时的参考图] ${references}`, timestamp: 0 });
+      if (message.documents?.length) {
+        const docSummary = message.documents
+          .map((doc) => `${doc.name}（${doc.lineCount} 行${doc.localPath ? ` · 路径：${doc.localPath}` : ''}）`)
+          .join('；');
+        messages.push({ role: 'user', content: `[当时附带的文件] ${docSummary}`, timestamp: 0 });
+      }
       history.push({ id: message.id, messages });
       continue;
     }

@@ -1,6 +1,6 @@
 import type { ChatSlice } from '@/stores/types';
 
-type DraftContext = Pick<ChatSlice, 'draftAttachments' | 'freshMix' | 'removedLoras' | 'excludedContext' | 'inheritedCardIds'>;
+type DraftContext = Pick<ChatSlice, 'draftAttachments' | 'draftDocuments' | 'freshMix' | 'removedLoras' | 'excludedContext' | 'inheritedCardIds'>;
 
 // Encoding and sending can finish while the user is in another session.
 export function updateSessionDraft(state: ChatSlice, sessionId: string, update: (draft: DraftContext) => Partial<DraftContext>): Partial<ChatSlice> {

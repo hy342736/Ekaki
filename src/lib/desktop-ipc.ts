@@ -29,7 +29,7 @@ export async function invokeDesktop<T = unknown>(
 ): Promise<T> {
   if (typeof window !== 'undefined') {
     const bridge = window.ekaki;
-    if (bridge) return bridge.invoke<T>(command, args);
+    if (bridge?.invoke) return bridge.invoke<T>(command, args);
     const legacyInvoke = window.__TAURI_INTERNALS__?.invoke;
     if (legacyInvoke) return legacyInvoke<T>(command, args);
   }
@@ -353,4 +353,13 @@ export async function installDesktopUpdate(installerPath: string): Promise<void>
     throw new Error('请在 Ekaki 桌面端安装更新');
   }
   await install(installerPath);
+}
+
+export function getDesktopFilePath(file: File): string | null {
+  try {
+    const value = getBridge()?.getPathForFile?.(file);
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
 }

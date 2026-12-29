@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, ChevronDown, Image, ListTodo, Pause, Play, Search, Square, Trash2 } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, FileText, Image, ListTodo, Pause, Play, Search, Square, Trash2 } from 'lucide-react';
 import { AutoCreationPlanEditor } from '@/components/views/auto/AutoCreationPlanEditor';
 import { AutoCreationTaskResults } from '@/components/views/auto/AutoCreationTaskResults';
 import { isCustomWorkflow, listCustomWorkflows, type SavedWorkflow } from '@/lib/customWorkflows';
+import { formatFileSize } from '@/lib/documentAttachments';
 import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
 import { useStudioStore } from '@/stores/studioStore';
 import type { AutoCreationRun, AutoCreationStatus } from '@/types/autoCreation';
@@ -91,6 +92,29 @@ function TaskRecord({ run, workflowName, workflowOptions, projectName, sessionNa
             )}
             <span className={`rounded-chip px-2 py-0.5 text-[11px] font-semibold ${statusTones[run.status]}`}>{statusLabels[run.status]}</span>
           </div>
+          {run.checklistFile && (
+            <details className="mt-1.5 overflow-hidden rounded-control border border-border-subtle/70 bg-canvas">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] hover:bg-app/60">
+                <FileText className="size-3.5 shrink-0 text-primary-text" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-medium text-ink" title={run.checklistFile.localPath || run.checklistFile.name}>
+                  {run.checklistFile.name}
+                </span>
+                <span className="shrink-0 font-mono text-[10.5px] text-ink-muted tabular-nums">
+                  {run.checklistFile.lineCount} 行 · {formatFileSize(run.checklistFile.sizeBytes)}
+                </span>
+              </summary>
+              <div className="border-t border-border-subtle/60 px-2.5 py-2">
+                {run.checklistFile.localPath && (
+                  <p className="mb-1 truncate font-mono text-[10.5px] text-ink-muted" title={run.checklistFile.localPath}>
+                    {run.checklistFile.localPath}
+                  </p>
+                )}
+                <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-ink-secondary">
+                  {run.checklistFile.content}
+                </pre>
+              </div>
+            </details>
+          )}
           <p className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-ink-secondary">
             <span>{run.mode === 'checklist' && !run.plan ? '按清单完成' : `${run.completedCount} / ${total ? `${total} 张` : '持续'}`}</span>
             <span aria-hidden="true">·</span><span>{workflow}</span>

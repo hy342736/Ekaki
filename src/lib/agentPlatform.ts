@@ -31,6 +31,7 @@ interface AgentTurn {
   prompt: string;
   images?: ImageContent[];
   attachmentSummary?: string;
+  documentContext?: string;
   signal?: AbortSignal;
   userSystemPrompt?: string;
   memoryInstructions: string[];
@@ -64,6 +65,7 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
     ...turn.memoryInstructions,
     ...modules.map((capability) => capability.turnContext),
     turn.attachmentSummary && `本轮参考图：${turn.attachmentSummary}`,
+    turn.documentContext,
     taskUpdate,
   ].filter(Boolean).join('\n');
   turn.onModel({

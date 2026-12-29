@@ -20,6 +20,7 @@ import type {
 import type {
   CharacterCard,
   ChatMessage,
+  DocumentAttachment,
   ImageRequest,
   LoraSelection,
   NavSection,
@@ -245,6 +246,10 @@ export interface ChatSlice {
   activeSessionId: string;
   recipePresets: RecipePreset[];
   draftAttachments: ReferenceAttachment[];
+  draftDocuments: DocumentAttachment[];
+  addDraftDocument: (file: File, options?: { replace?: boolean }) => Promise<DocumentAttachment | null>;
+  removeDraftDocument: (id: string) => void;
+  clearDraftDocuments: () => void;
   excludedContext: ContextSource[];
   inheritedCardIds: string[];
   setExcludedContext: (sources: ContextSource[], inheritedCardIds?: string[]) => void;
@@ -254,7 +259,7 @@ export interface ChatSlice {
   removedLoras: string[];
   freshMix?: Pick<SettingsSlice, 'selectedLoras' | 'autoLoras'>;
   composerOverridesDraft: GenerationDraft;
-  inactiveComposerDrafts: Map<string, Pick<ChatSlice, 'composerDraft' | 'freshMix' | 'removedLoras' | 'composerOverridesDraft' | 'draftAttachments' | 'excludedContext' | 'inheritedCardIds'>>;
+  inactiveComposerDrafts: Map<string, Pick<ChatSlice, 'composerDraft' | 'freshMix' | 'removedLoras' | 'composerOverridesDraft' | 'draftAttachments' | 'draftDocuments' | 'excludedContext' | 'inheritedCardIds'>>;
   sentAttachmentsByMessage: Map<string, ReferenceAttachment[]>;
   agentControllers: Map<string, AbortController>;
   messages: ChatMessage[];
@@ -329,6 +334,7 @@ export interface AutoCreationSlice {
 
 export interface SendChatOptions {
   retryAttachments?: ReferenceAttachment[];
+  retryDocuments?: DocumentAttachment[];
   retryContextImages?: ReferenceAttachment[];
   intent?: 'plan' | 'generate';
   firstImage?: true;

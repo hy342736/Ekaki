@@ -11,6 +11,7 @@ import {
   setSetupState,
 } from '@/lib/s1Api';
 import { isTauriRuntime } from '@/lib/tauri-ipc';
+import { PERSISTED_DOC_PREVIEW_CHARS } from '@/lib/documentAttachments';
 import { defaultSessionDraft, resolveSessionLoraMix } from '@/stores/chat';
 import { useStudioStore } from '@/stores/studioStore';
 import type { AutoCreationRun } from '@/types/autoCreation';
@@ -73,6 +74,21 @@ function hydratePersistedAttachments(
   }));
 }
 
+function sanitizePersistedDocuments(items?: ChatMessage['documents']) {
+  if (!items?.length) return undefined;
+  return items.map((doc) => {
+    const cap = doc.localPath && doc.content.length > PERSISTED_DOC_PREVIEW_CHARS
+      ? 4_000
+      : PERSISTED_DOC_PREVIEW_CHARS;
+    if (doc.content.length <= cap) return doc;
+    return {
+      ...doc,
+      content: doc.content.slice(0, cap),
+      truncated: true,
+    };
+  });
+}
+
 function snapshot(state: State, galleryUnchanged: boolean) {
   const gallery = galleryUnchanged ? undefined : state.shots.flatMap((shot): SavedShot[] => {
     const { imageUrl, cancelRequested, samplingStep, totalSteps, status, output, ...metadata } = shot;
@@ -87,12 +103,14 @@ function snapshot(state: State, galleryUnchanged: boolean) {
     sessions: state.sessions,
     activeSessionId: state.activeSessionId,
     preferences: preferences(state),
-    messages: state.messages.map(({ attachments, contextImages, recipe, recipeExpanded, shotIds, ...message }) => {
+    messages: state.messages.map(({ attachments, documents, contextImages, recipe, recipeExpanded, shotIds, ...message }) => {
       const persistedAttachments = sanitizePersistedAttachments(attachments);
+      const persistedDocuments = sanitizePersistedDocuments(documents);
       const persistedContextImages = sanitizePersistedAttachments(contextImages);
       return {
         ...message,
         ...(persistedAttachments && { attachments: persistedAttachments }),
+        ...(persistedDocuments && { documents: persistedDocuments }),
         ...(persistedContextImages && { contextImages: persistedContextImages }),
       };
     }),

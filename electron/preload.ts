@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 type LlmStreamMsg =
   | { streamId: string; type: 'headers'; status: number; contentType: string | null; turnState: string | null }
@@ -154,5 +154,14 @@ contextBridge.exposeInMainWorld('ekaki', {
 
   installDownloadedUpdate(installerPath: string): Promise<void> {
     return ipcRenderer.invoke('ekaki:install-update', installerPath) as Promise<void>;
+  },
+
+  getPathForFile(file: File): string | null {
+    try {
+      const value = webUtils.getPathForFile(file);
+      return typeof value === 'string' && value.trim() ? value.trim() : null;
+    } catch {
+      return null;
+    }
   },
 });

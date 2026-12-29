@@ -7,7 +7,9 @@ const MAX_VISIBLE_TICKS = 24;
 
 function summarizeMessage(msg: ChatMessage): string {
   const trimmed = msg.content.replace(/\s+/g, ' ').trim();
-  if (trimmed) return trimmed;
+  const docNames = msg.documents?.length ? msg.documents.map((doc) => doc.name).join('、') : '';
+  if (trimmed) return docNames ? `${trimmed} · ${docNames}` : trimmed;
+  if (docNames) return `[文件：${docNames}]`;
   if (msg.attachments?.length) return `[参考图 × ${msg.attachments.length}]`;
   return '（空消息）';
 }

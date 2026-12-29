@@ -11,6 +11,7 @@ import { inferCheckpointFamily, stripCardPrefixes } from '@/lib/tasteVocab';
 import { planSeriesBible } from '@/lib/studioAgent';
 import type { AutoCreationLedgerEntry, MicroBatchSeed, SeriesBible } from '@/types/autoCreation';
 import { isLoopbackEndpoint } from '@/lib/comfyOutput';
+import { formatFileSize } from '@/lib/documentAttachments';
 import { creativeMemoryInstructions, NEW_CREATION_EXCLUDED } from '@/lib/creativeMemory';
 import { updateSessionDraft } from '@/stores/draftImages';
 import { aestheticAdvice, aestheticInstructions, researchTaste } from '@/lib/aestheticMemory';
@@ -136,6 +137,14 @@ async function planChecklist(run: AutoCreationRun, get: () => StudioState, set: 
       currentMemory(settings, get()),
       {
         request: run.request,
+        ...(run.checklistFile ? {
+          checklistFile: {
+            name: run.checklistFile.name,
+            localPath: run.checklistFile.localPath,
+            lineCount: run.checklistFile.lineCount,
+            content: run.checklistFile.content,
+          },
+        } : {}),
         recentRequests: settings.recentRequests,
         公开技法参考: settings.researchBrief,
         ...(typeof count === 'number' && { targetCount: count }),
@@ -288,13 +297,18 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
       const planPrompt = [modeHint, planItem ? [run.request, '本张以用户确认的计划条目为准：', planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes]
         .filter(Boolean).join('\n') : nextPlan?.kind === 'completed'
           ? `${run.request}\n计划条目已完成。请结合已完成条目的概念摘要与去前缀提示词，继续设计不重复的补充画面。`
-          : run.request].filter(Boolean).join('\n\n');
+          : [run.request, run.checklistFile?.content.slice(0, 6000)].filter(Boolean).join('\n\n')].filter(Boolean).join('\n\n');
       const deltaFromParent = planItem?.dependsOnId
         ? `严格沿用前置条目 ${planItem.dependsOnId} 的 fixedConstraints（${planItem.fixedConstraints || '保持主体与画风一致'}），仅按本条要求变化：${planItem.variableNotes || planItem.promptDraft}`
         : undefined;
       const itemSizeText = planItem && [planItem.title, planItem.promptDraft, planItem.fixedConstraints, planItem.variableNotes].join(' ');
       const requestedSizes = itemSizeText ? requestedImageSizes(itemSizeText) : [];
-      const effectiveRequestedSizes = requestedSizes.length ? requestedSizes : requestedImageSizes(run.request);
+      const fallbackSizes = requestedImageSizes(run.request);
+      const effectiveRequestedSizes = requestedSizes.length
+        ? requestedSizes
+        : fallbackSizes.length
+          ? fallbackSizes
+          : requestedImageSizes(run.checklistFile?.content ?? '');
       const previousPlanItems = run.plan?.filter((item) => item.status === 'completed' &&
         (planItem ? item.id === planItem.dependsOnId : true)).slice(planItem ? -1 : -5) ?? [];
       if (planItem) set((current) => ({
@@ -323,7 +337,12 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           ? [] : state.shots.filter((shot) => shot.sessionId === run.sessionId),
         characters: settings.cardSnapshot.map((card) => ({ ...card, avatarUrl: '' })),
       } : state;
-      const mentions = resolveMentions(run.request, runState.characters, runState.inheritedCardIds, runState.excludedContext);
+      const mentions = resolveMentions(
+        [run.request, run.checklistFile?.content].filter(Boolean).join('\n'),
+        runState.characters,
+        runState.inheritedCardIds,
+        runState.excludedContext,
+      );
       const capability = createComfyCapability({
         intent: 'generate', workflowAdvice: false, reverseStyle: false, styleAnalysisOnly: false,
         state: runState, get, set, sessionId: run.sessionId, activeProjectId: run.projectId,
@@ -365,6 +384,12 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           const generated = route
             ? await planSeriesBible(route, get().llmReasoning[route.id], settings?.memoryInstructions ?? [], {
                 request: run.request,
+                ...(run.checklistFile ? {
+                  checklistFile: {
+                    name: run.checklistFile.name,
+                    content: run.checklistFile.content.slice(0, 12000),
+                  },
+                } : {}),
                 recentRequests: settings?.recentRequests,
                 targetCount,
                 cards: (settings?.cardSnapshot ?? []).map((c) => ({ name: c.name, kind: c.kind, triggerWord: c.triggerWord, appearanceTags: c.appearanceTags })),
@@ -700,8 +725,11 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
 
   createAutoCreation: async (request, count, options?: AutoCreationCreateOptions) => {
     const state = get();
+    const checklistFile = options?.checklistFile;
     const trimmed = request.trim();
-    if (!trimmed) return;
+    if (!trimmed && !checklistFile) return;
+    const displayRequest = trimmed || checklistFile?.previewTitle || checklistFile?.name || '';
+    const mentionSource = [trimmed, checklistFile?.content].filter(Boolean).join('\n');
     if (getWebSearchMode() === 'off' && asksForWebSearch(trimmed)) {
       state.showToast('联网已关闭，可在输入框的地球菜单中开启。', 'info');
       return;
@@ -714,13 +742,20 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     const session = state.sessions.find((item) => item.id === state.activeSessionId);
     if (!session) return;
     const project = state.projects.find((item) => item.id === session.projectId);
-    const needsPlan = options?.mode === 'checklist' || options?.requirePlan === true || needsPlanConfirmation(trimmed);
+    const needsPlan = options?.mode === 'checklist' || Boolean(checklistFile) || options?.requirePlan === true || needsPlanConfirmation(trimmed);
     if (!await approveAgentAction(state.agentPermissionMode, {
       label: '开始自动创作',
       scope: `AI 将根据你的需求逐张设计并提交${count === 'checklist' ? '清单中的全部任务' : count === 'continuous' ? '不限数量' : `最多 ${count} 张`}到本机 ComfyUI。任务运行期间不会逐张再次询问。`,
       session: session.title,
       requiresApproval: true,
-      parameters: { 数量: count, 需求: trimmed },
+      parameters: checklistFile
+        ? {
+            数量: count,
+            清单文件: `${checklistFile.name}（${checklistFile.lineCount} 行 · ${formatFileSize(checklistFile.sizeBytes)}）`,
+            ...(checklistFile.localPath ? { 本机路径: checklistFile.localPath } : {}),
+            ...(trimmed ? { 补充要求: trimmed } : {}),
+          }
+        : { 数量: count, 需求: trimmed },
     })) {
       state.showToast(agentApprovalDenied, 'info');
       return;
@@ -728,7 +763,7 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
     const id = crypto.randomUUID();
     const messageId = `msg_auto_${id}`;
     const loraState = state.freshMix ?? state;
-    const cardSnapshot = resolveMentions(trimmed, state.characters, state.inheritedCardIds, state.excludedContext).cards
+    const cardSnapshot = resolveMentions(mentionSource, state.characters, state.inheritedCardIds, state.excludedContext).cards
       .map(({ id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile, portable }) => ({
         id, kind, name, triggerWord, loraName, loraReady, defaultWeight, appearanceTags, negativeAvoid, recommendedProfile,
         portable: portable && { ...portable, reference_images: [] },
@@ -776,7 +811,9 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       id, projectId: session.projectId, sessionId: state.activeSessionId, messageId,
       messageIds: [messageId],
       userMessageIds: [`msg_user_${id}`],
-      request: trimmed, mode: runMode, count, planConfirmed: needsPlan ? false : undefined, status: needsPlan || research !== 'none' ? 'planning' : 'running', createdAt: new Date().toISOString(),
+      request: displayRequest,
+      ...(checklistFile ? { checklistFile } : {}),
+      mode: runMode, count, planConfirmed: needsPlan ? false : undefined, status: needsPlan || research !== 'none' ? 'planning' : 'running', createdAt: new Date().toISOString(),
       completedCount: 0, shotIds: [], conceptLedger: [],
       settings: {
         comfyEndpoint: state.comfyEndpoint,
@@ -799,9 +836,10 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
         cardSnapshot,
       },
     };
+    const countLabel = count === 'checklist' ? '按清单完成' : count === 'continuous' ? '持续生成' : `${count} 张`;
     set((current) => ({
-      ...(current.activeSessionId === session.id && current.autoCreationOpen && current.composerDraft.trim() === trimmed
-        ? { composerDraft: '', autoCreationOpen: false } : {}),
+      ...(current.activeSessionId === session.id && current.autoCreationOpen && (current.composerDraft.trim() === trimmed || checklistFile)
+        ? { composerDraft: '', draftDocuments: [], autoCreationOpen: false } : {}),
       ...updateSessionDraft(current, session.id, (draft) =>
         draft.excludedContext.length === NEW_CREATION_EXCLUDED.length &&
         NEW_CREATION_EXCLUDED.every((key) => draft.excludedContext.includes(key))
@@ -809,7 +847,14 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
           : {}),
       autoCreationRuns: [...current.autoCreationRuns, run],
       messages: [...current.messages,
-        { id: `msg_user_${id}`, sessionId: session.id, role: 'user', content: `自动创作 · ${count === 'checklist' ? '按清单完成' : count === 'continuous' ? '持续生成' : `${count} 张`}\n${trimmed}`, timestamp: formatTimestamp() },
+        {
+          id: `msg_user_${id}`,
+          sessionId: session.id,
+          role: 'user',
+          content: trimmed ? `自动创作 · ${countLabel}\n${trimmed}` : `自动创作 · ${countLabel}`,
+          ...(checklistFile ? { documents: [checklistFile] } : {}),
+          timestamp: formatTimestamp(),
+        },
         { id: messageId, sessionId: session.id, role: 'assistant', content: research !== 'none' ? '正在核对创作资料…' : needsPlan ? '正在整理素材清单…' : '正在准备自动创作…', timestamp: formatTimestamp(), toolSteps: [] },
       ],
     }));

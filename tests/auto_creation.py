@@ -202,10 +202,36 @@ def verify(page):
         "mimeType": "text/markdown",
         "buffer": "角色立绘\n表情差分\n事件 CG".encode(),
     })
-    expect(page.get_by_label("Ekaki 对话输入框")).to_have_value("角色立绘\n表情差分\n事件 CG")
-    page.get_by_label("Ekaki 对话输入框").fill("")
+    expect(page.get_by_label("Ekaki 对话输入框")).to_have_value("")
+    expect(page.locator('[data-document-card="素材清单.md"]')).to_be_visible()
+    expect(mode).to_have_value("checklist")
+    page.evaluate("store.setState({ agentPermissionMode: 'auto' })")
+    button("开始自动创作").click()
+    approval_dialog = page.get_by_role("dialog", name="开始自动创作")
+    expect(approval_dialog).to_be_visible()
+    expect(approval_dialog.get_by_text("素材清单.md")).to_be_visible()
+    assert page.evaluate("!document.querySelector('[role=\"dialog\"]')?.textContent?.includes('表情差分')")
+    approval_dialog.get_by_role("button", name="仅允许这次", exact=True).click()
+    page.wait_for_function("lastRun()?.status === 'awaiting_confirmation' || lastRun()?.error")
+    assert page.evaluate("""() => {
+      const run = lastRun();
+      const userMsg = store.getState().messages.find(m => m.id === 'msg_user_' + run.id);
+      const sentPayload = JSON.parse(plans.at(-1).messages.at(-1).content);
+      return run.checklistFile?.name === '素材清单.md'
+        && !userMsg.content.includes('表情差分')
+        && userMsg.documents?.[0]?.name === '素材清单.md'
+        && sentPayload.checklistFile?.content === '角色立绘\\n表情差分\\n事件 CG';
+    }"""), page.evaluate("[lastRun()?.error, lastRun()?.status]")
+    expect(page.locator('[data-user-document-card="素材清单.md"]')).to_be_visible()
+    page.evaluate("""async () => {
+      const run = lastRun();
+      await store.getState().stopAutoCreation(run.id);
+      store.getState().deleteAutoCreationRun(run.id);
+      plans.length = 0;
+      store.setState({ agentPermissionMode: 'full', autoCreationOpen: true });
+    }""")
     mode.select_option("series")
-    print("PASS importing a UTF-8 material checklist into the request")
+    print("PASS importing a UTF-8 material checklist as a file card without pasting raw text")
 
     def start(request, count):
         page.get_by_label("Ekaki 对话输入框").fill(request)

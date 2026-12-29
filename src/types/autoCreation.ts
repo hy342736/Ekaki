@@ -1,5 +1,5 @@
 import type { ContextSource } from '@/lib/creativeMemory';
-import type { CharacterCard, Composition, LoraSelection, PipelineMode } from '@/types/studio';
+import type { CharacterCard, Composition, DocumentAttachment, LoraSelection, PipelineMode } from '@/types/studio';
 import type { ShotConcept, SlotSourceKind, FeatureKey } from '@/types/taste';
 
 export interface MicroBatchSeed {
@@ -84,6 +84,7 @@ export interface AutoCreationCreateOptions {
   composition?: Composition | null;
   requirePlan?: boolean;
   mode?: AutoCreationMode;
+  checklistFile?: DocumentAttachment;
 }
 
 export interface AutoCreationPlanItem {
@@ -107,6 +108,7 @@ export interface AutoCreationRun {
   userMessageIds?: string[];
   adjustmentCount?: number;
   request: string;
+  checklistFile?: DocumentAttachment;
   mode?: AutoCreationMode;
   count: AutoCreationCount;
   settings?: AutoCreationSettingsSnapshot;

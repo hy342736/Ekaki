@@ -277,6 +277,7 @@ export async function planAutoCreationChecklist(
         '保留明确的顺序和前置关系。dependsOnIndex 使用从 0 开始的条目序号，只能指向更早条目。',
         'fixedConstraints 写整组作品都必须保持的角色外貌、画风、服装或设定。variableNotes 写允许变化的场景、动作、镜头和光线。',
         '每条 promptDraft 应具体到可继续编译为生图提示词。不要臆造用户没有提供的角色设定。',
+        '若输入包含 checklistFile，以 checklistFile.content 为清单原文，request 为补充说明；清单中出现的全篇统一画风、色板或角色造型基底应提炼并保留到各对应条目的 fixedConstraints 中。',
         ...memoryInstructions,
       ].join('\n'),
       messages: [{ role: 'user', content: JSON.stringify(input), timestamp: Date.now() }],

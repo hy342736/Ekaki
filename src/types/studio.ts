@@ -376,6 +376,17 @@ export interface ImageRequest {
   prompt: string;
 }
 
+export interface DocumentAttachment {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  lineCount: number;
+  localPath?: string;
+  content: string;
+  truncated?: boolean;
+  previewTitle?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sessionId: string;
@@ -395,6 +406,7 @@ export interface ChatMessage {
   toolSteps?: ToolStep[];
   shotIds?: string[];
   attachments?: ReferenceAttachment[];
+  documents?: DocumentAttachment[];
   /** Visual context of this reply, available only while the workspace is open. */
   contextImages?: ReferenceAttachment[];
   meta?: {
@@ -407,6 +419,7 @@ export interface ChatMessage {
   proposals?: RecipeProposalVariant[];
   retryDraft?: {
     images?: Pick<ReferenceAttachment, 'id' | 'role'>[];
+    documents?: DocumentAttachment[];
     intent?: 'plan' | 'generate';
     prompt: string;
     direct?: boolean;

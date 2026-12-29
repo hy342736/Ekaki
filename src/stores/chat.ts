@@ -10,6 +10,7 @@ import {
   sessionHasPriorActivity,
   type ContextSource,
 } from '@/lib/creativeMemory';
+import { MAX_DRAFT_DOCUMENTS, readDocumentAttachment } from '@/lib/documentAttachments';
 import { cacheEncodedAttachment, encodeReferenceImage, evictEncodedAttachment } from '@/lib/imageEncoding';
 import { distillSessionToCarryOver, sessionCarryOverAttachments } from '@/lib/projectContext';
 import {
@@ -94,6 +95,7 @@ function activeProjectIdForSession(state: StudioState, sessionId = state.activeS
 
 export interface SessionDraftDefaults {
   draftAttachments: ReferenceAttachment[];
+  draftDocuments?: import('@/types/studio').DocumentAttachment[];
   excludedContext: ContextSource[];
   freshMix?: Pick<SettingsSlice, 'selectedLoras' | 'autoLoras'>;
 }
@@ -121,6 +123,7 @@ export function defaultSessionDraft(
   }
   return {
     draftAttachments: [],
+    draftDocuments: [],
     excludedContext: [...NEW_CREATION_EXCLUDED],
     freshMix: { selectedLoras: [], autoLoras: true },
   };
@@ -135,6 +138,7 @@ function switchComposerDraft(state: StudioState, sessionId: string, defaults: Se
     composerDraft: state.composerDraft,
     composerOverridesDraft: state.composerOverridesDraft,
     draftAttachments: state.draftAttachments,
+    draftDocuments: state.draftDocuments,
     excludedContext: state.excludedContext,
     inheritedCardIds: state.inheritedCardIds,
   });
@@ -148,6 +152,7 @@ function switchComposerDraft(state: StudioState, sessionId: string, defaults: Se
     composerOverridesDraft: draft?.composerOverridesDraft ?? {},
     draftAttachments: draft?.draftAttachments.filter((item) =>
       !item.shotId || state.shots.some((shot) => shot.id === item.shotId && (item.revision || shot.status === 'kept'))) ?? defaults.draftAttachments,
+    draftDocuments: draft?.draftDocuments ?? [],
     excludedContext: draft?.excludedContext ?? defaults.excludedContext,
     inheritedCardIds: draft?.inheritedCardIds ?? [],
     inactiveComposerDrafts,
@@ -197,6 +202,7 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
   activeSessionId: INITIAL_SESSIONS[0].id,
   recipePresets: [],
   draftAttachments: [],
+  draftDocuments: [],
   composerDraft: '',
   removedLoras: [],
   freshMix: { selectedLoras: [], autoLoras: true },
@@ -804,6 +810,31 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
     draftAttachments: s.draftAttachments.map((item) => item.id === id ? { ...item, role } : item),
   })),
 
+  addDraftDocument: async (file, options) => {
+    const { activeSessionId, draftDocuments } = get();
+    if (!options?.replace && draftDocuments.length >= MAX_DRAFT_DOCUMENTS) {
+      get().showToast(`每轮最多添加 ${MAX_DRAFT_DOCUMENTS} 个文档附件。`, 'info');
+      return null;
+    }
+    try {
+      const doc = await readDocumentAttachment(file);
+      set((s) => updateSessionDraft(s, activeSessionId, (draft) => ({
+        draftDocuments: options?.replace ? [doc] : [...draft.draftDocuments, doc],
+      })));
+      return doc;
+    } catch (error) {
+      get().showToast(`读取文件「${file.name}」失败：${error instanceof Error ? error.message : String(error)}`, 'warn');
+      return null;
+    }
+  },
+
+  removeDraftDocument: (id) =>
+    set((s) => ({
+      draftDocuments: s.draftDocuments.filter((doc) => doc.id !== id),
+    })),
+
+  clearDraftDocuments: () => set({ draftDocuments: [] }),
+
   setComposerDraft: (composerDraft) => set({ composerDraft }),
 
   appendComposerDraft: (snippet) =>
@@ -829,21 +860,27 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
       state.showToast('输入舱最多保留 4 张参考图，请先移除一张再恢复。', 'info');
       return;
     }
+    const existingDocIds = new Set(state.draftDocuments.map((doc) => doc.id));
+    const restoredDocs = (message.retryDraft.documents ?? []).filter((doc) => !existingDocIds.has(doc.id));
     set({
       navSection: 'workspace',
       sessionTab: 'chat',
       composerDraft: message.retryDraft.prompt,
       composerOverridesDraft: overridesToDraft(message.retryDraft.generationOverrides),
       draftAttachments: [...state.draftAttachments, ...attachments],
+      draftDocuments: [...state.draftDocuments, ...restoredDocs].slice(0, MAX_DRAFT_DOCUMENTS),
     });
-    state.showToast(attachments.length ? '已恢复原输入和参考图到输入框' : '已恢复原输入到输入框', 'info');
+    state.showToast(
+      attachments.length || restoredDocs.length ? '已恢复原输入和附件到输入框' : '已恢复原输入到输入框',
+      'info',
+    );
   },
 
   retryFailedMessage: (messageId) => {
     const state = get();
     const message = state.messages.find((item) => item.id === messageId);
     if (!message?.retryDraft) return;
-    const { prompt, images, ...options } = message.retryDraft;
+    const { prompt, images, documents, ...options } = message.retryDraft;
     const sent = state.sentAttachmentsByMessage.get(messageId) ?? [];
     const retryAttachments: ReferenceAttachment[] = [];
     for (const { id, role } of images ?? []) {
@@ -854,7 +891,12 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
       }
       retryAttachments.push({ ...original, role });
     }
-    const result = state.sendChatPrompt(prompt, { ...options, retryAttachments, retryContextImages: message.contextImages ?? [] });
+    const result = state.sendChatPrompt(prompt, {
+      ...options,
+      retryAttachments,
+      retryDocuments: documents,
+      retryContextImages: message.contextImages ?? [],
+    });
     if (result !== false) set((s) => {
       const sentAttachmentsByMessage = new Map(s.sentAttachmentsByMessage);
       sentAttachmentsByMessage.delete(messageId);

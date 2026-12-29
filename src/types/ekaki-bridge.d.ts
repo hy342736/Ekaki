@@ -48,6 +48,7 @@ export interface EkakiDesktopBridge {
   getAppVersion?: () => Promise<string>;
   openExternalUrl?: (url: string) => Promise<void>;
   installDownloadedUpdate?: (installerPath: string) => Promise<void>;
+  getPathForFile?: (file: File) => string | null;
 }
 
 declare global {

@@ -1,4 +1,5 @@
 import { previousImages } from '@/lib/conversationHistory';
+import { formatChatDocumentContext } from '@/lib/documentAttachments';
 import { skill } from '@/skills';
 import { asksForStyleReverse, asksForWebResearch, asksForWebSearch, asksForWorkflowAdvice, asksNotToGenerate } from '@/skills/intent';
 import { publicQuery, publicWebSearch, webSearchCapability } from '@/lib/webSearch';
@@ -156,12 +157,19 @@ export function runSendChatPrompt(
   set: SetFn,
 ): Promise<GenerationResult | void> | void | false {
   const trimmed = text.trim();
-  if (!trimmed) return;
   const snapshot = get();
   const dailyDate = options?.dailyDate;
   const state = snapshot.freshMix && !dailyDate ? { ...snapshot, ...snapshot.freshMix } : snapshot;
   const generationCommand = !options?.direct && /^\/gen(?:\s|$)/i.test(trimmed);
   const searchCommand = !options?.direct && /^\/search(?:\s|$)/i.test(trimmed);
+  const documentsSnapshot = options?.direct || searchCommand || options?.firstImage
+    ? []
+    : options?.retryDocuments ?? state.draftDocuments;
+  const hasDocs = documentsSnapshot.length > 0;
+  if (!trimmed && !hasDocs) return;
+  const displayText = trimmed || (documentsSnapshot.length === 1
+    ? `请阅读附件「${documentsSnapshot[0].name}」`
+    : `请阅读这 ${documentsSnapshot.length} 个附件文件`);
   if (!options?.direct && !dailyDate && getWebSearchMode() === 'off' && (searchCommand || asksForWebSearch(trimmed))) {
     state.showToast('联网已关闭，可在输入框的地球菜单中开启。', 'info');
     return false;
@@ -254,35 +262,44 @@ export function runSendChatPrompt(
     id: `msg_u_${Date.now()}`,
     sessionId,
     role: 'user',
-    content: trimmed,
+    content: displayText,
     attachments: userAttachments.length ? userAttachments : undefined,
+    documents: hasDocs ? documentsSnapshot : undefined,
     timestamp: ts,
   };
 
   const retryDraft = dailyDate || options?.firstImage
     ? undefined
     : {
-        prompt: trimmed,
+        prompt: displayText,
         images: attachmentsSnapshot.map(({ id, role }) => ({ id, role })),
+        ...(hasDocs ? { documents: documentsSnapshot } : {}),
         intent,
         direct: options?.direct,
         generationOverrides: options?.generationOverrides,
       };
 
-  // Only creative turns consume reference images from the composer.
+  // Only creative turns consume reference images and document attachments from the composer.
   const commitTurn = (assistantMsg: ChatMessage, consumeAttachments = false) => {
     set((s) => ({
       ...(options?.firstImage ? {} : { navSection: 'workspace' }),
       sessions: promoteSession(s.sessions, sessionId, (title) =>
         title === '新创作会话' || title === '续接创作会话'
-          ? trimmed.replace(/^\/(?:gen|plan|search)\s+/i, '').slice(0, 18) ||
-            trimmed.slice(0, 18)
+          ? displayText.replace(/^\/(?:gen|plan|search)\s+/i, '').slice(0, 18) ||
+            displayText.slice(0, 18)
           : title,
       ),
-      ...(consumeAttachments && attachmentsSnapshot.length && {
-        sentAttachmentsByMessage: new Map(s.sentAttachmentsByMessage).set(assistantMsg.id, attachmentsSnapshot),
+      ...(consumeAttachments && (attachmentsSnapshot.length || hasDocs) && {
+        ...(attachmentsSnapshot.length && {
+          sentAttachmentsByMessage: new Map(s.sentAttachmentsByMessage).set(assistantMsg.id, attachmentsSnapshot),
+        }),
         ...updateSessionDraft(s, sessionId, (draft) => ({
-          draftAttachments: draft.draftAttachments.filter((item) => !attachmentsSnapshot.some((sent) => sent.id === item.id)),
+          ...(attachmentsSnapshot.length && {
+            draftAttachments: draft.draftAttachments.filter((item) => !attachmentsSnapshot.some((sent) => sent.id === item.id)),
+          }),
+          ...(hasDocs && {
+            draftDocuments: draft.draftDocuments.filter((item) => !documentsSnapshot.some((sent) => sent.id === item.id)),
+          }),
         })),
       }),
       messages: [...s.messages, userMsg, assistantMsg],
@@ -536,9 +553,10 @@ export function runSendChatPrompt(
         sessionTitle,
         userMessageId: userMsg.id,
         permissionMode: state.agentPermissionMode,
-        prompt: trimmed,
+        prompt: displayText,
         images: imageContents.length ? imageContents : undefined,
         attachmentSummary,
+        documentContext: formatChatDocumentContext(documentsSnapshot) || undefined,
         signal: controller?.signal,
         userSystemPrompt: state.excludedContext.includes('system') ? undefined : state.userPreferences.system_prompt.trim(),
         memoryInstructions: creativeMemoryInstructions(state, activeProjectId, [...state.excludedContext, 'system'], sessionId),
