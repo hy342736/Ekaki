@@ -922,6 +922,168 @@ export function clearTasteThumbs(filenames: string[] = []): Promise<number> {
   return invoke('clear_taste_thumbs', { filenames });
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Session reference persistence, workflow builder & coding agent IPC wrappers
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function saveSessionRef(
+  sessionId: string,
+  refId: string,
+  bytes: number[],
+  ext: 'webp' | 'jpg' | 'png' = 'jpg',
+): Promise<string> {
+  return invoke('save_session_ref', { sessionId, refId, bytes, ext });
+}
+
+export function readSessionRef(relPath: string): Promise<ArrayBuffer> {
+  return invoke('read_session_ref', { relPath });
+}
+
+export function deleteSessionRefs(sessionId: string): Promise<number> {
+  return invoke('delete_session_refs', { sessionId });
+}
+
+export function queryComfyNodes(params: {
+  endpoint: string;
+  query?: string;
+  classTypes?: string[];
+  limit?: number;
+}): Promise<{ total_registered: number | null; matched: number; nodes: unknown[] }> {
+  return invoke('query_comfy_nodes', {
+    endpoint: params.endpoint,
+    query: params.query ?? null,
+    classTypes: params.classTypes ?? null,
+    limit: params.limit ?? null,
+  });
+}
+
+export function inspectComfyHistory(params: {
+  endpoint: string;
+  promptId?: string;
+  limit?: number;
+}): Promise<{ items: unknown[] }> {
+  return invoke('inspect_comfy_history', {
+    endpoint: params.endpoint,
+    promptId: params.promptId ?? null,
+    limit: params.limit ?? null,
+  });
+}
+
+export interface ValidateAndSaveWorkflowResult {
+  valid: boolean;
+  saved: { id: string; name: string; outputId: string; bindings: Record<string, unknown> } | null;
+  comfy_online: boolean;
+  errors: string[];
+  warnings: string[];
+  missing_nodes: string[];
+  detected_output_id: string | null;
+  detected_bindings: Record<string, unknown>;
+}
+
+export function validateAndSaveWorkflow(params: {
+  endpoint: string;
+  id?: string;
+  name: string;
+  workflowJson: string;
+  outputId?: string;
+  bindings?: Record<string, unknown>;
+  validateOnly?: boolean;
+}): Promise<ValidateAndSaveWorkflowResult> {
+  return invoke('validate_and_save_workflow', {
+    endpoint: params.endpoint,
+    id: params.id ?? null,
+    name: params.name,
+    workflowJson: params.workflowJson,
+    outputId: params.outputId ?? null,
+    bindings: params.bindings ?? null,
+    validateOnly: params.validateOnly ?? null,
+  });
+}
+
+export function codingListDir(params: {
+  path: string;
+  maxDepth?: number;
+  maxEntries?: number;
+}): Promise<{ root: string; entries: Array<{ relPath: string; kind: 'dir' | 'file'; sizeBytes: number }>; truncated: boolean }> {
+  return invoke('coding_list_dir', {
+    path: params.path,
+    maxDepth: params.maxDepth ?? null,
+    maxEntries: params.maxEntries ?? null,
+  });
+}
+
+export function codingReadFile(params: {
+  path: string;
+  startLine?: number;
+  endLine?: number;
+  maxBytes?: number;
+}): Promise<{ path: string; totalLines: number; startLine: number; endLine: number; truncated: boolean; content: string }> {
+  return invoke('coding_read_file', {
+    path: params.path,
+    startLine: params.startLine ?? null,
+    endLine: params.endLine ?? null,
+    maxBytes: params.maxBytes ?? null,
+  });
+}
+
+export function codingSearchFiles(params: {
+  root: string;
+  pattern: string;
+  caseSensitive?: boolean;
+  glob?: string;
+  maxResults?: number;
+}): Promise<{ root: string; pattern: string; matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }> {
+  return invoke('coding_search_files', {
+    root: params.root,
+    pattern: params.pattern,
+    caseSensitive: params.caseSensitive ?? null,
+    glob: params.glob ?? null,
+    maxResults: params.maxResults ?? null,
+  });
+}
+
+export function codingWriteFile(params: {
+  path: string;
+  content: string;
+  createDirs?: boolean;
+}): Promise<{ path: string; bytesWritten: number; created: boolean }> {
+  return invoke('coding_write_file', {
+    path: params.path,
+    content: params.content,
+    createDirs: params.createDirs ?? null,
+  });
+}
+
+export function codingEditFile(params: {
+  path: string;
+  edits: Array<{ target: string; replacement: string }>;
+  replaceAll?: boolean;
+}): Promise<{ path: string; replacements: number; diffPreview: string }> {
+  return invoke('coding_edit_file', {
+    path: params.path,
+    edits: params.edits,
+    replaceAll: params.replaceAll ?? null,
+  });
+}
+
+export function codingRunCommand(params: {
+  command: string;
+  cwd?: string;
+  timeoutSec?: number;
+  runId?: string;
+}): Promise<{ exitCode: number | null; timedOut: boolean; cancelled: boolean; durationMs: number; stdout: string; stderr: string; cwd: string }> {
+  return invoke('coding_run_command', {
+    command: params.command,
+    cwd: params.cwd ?? null,
+    timeoutSec: params.timeoutSec ?? null,
+    runId: params.runId ?? null,
+  });
+}
+
+export function codingKillCommand(runId: string): Promise<boolean> {
+  return invoke('coding_kill_command', { runId });
+}
+
 export function subscribeComfyEvents(
   handlers: ComfyEventHandlers,
 ): () => void {

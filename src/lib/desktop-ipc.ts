@@ -37,7 +37,7 @@ export async function invokeDesktop<T = unknown>(
 }
 
 export function buildMediaUrl(
-  scheme: 'comfy-output' | 'image-output',
+  scheme: 'comfy-output' | 'image-output' | 'session-ref',
   path: string,
   query?: URLSearchParams,
 ): string {

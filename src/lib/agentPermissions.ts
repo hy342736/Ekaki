@@ -7,6 +7,32 @@ export type AgentPermissionMode = typeof agentPermissionModes[number];
 
 export const agentApprovalDenied = '用户拒绝了本次操作。';
 
+export type CodingDiffLine = {
+  kind: 'meta' | 'add' | 'del' | 'context';
+  text: string;
+};
+
+export type CodingApprovalPreview =
+  | {
+      kind: 'command';
+      command: string;
+      cwd?: string;
+      timeoutSec?: number;
+    }
+  | {
+      kind: 'edit' | 'write';
+      path: string;
+      diffLines: CodingDiffLine[];
+      summary?: string;
+    }
+  | {
+      kind: 'workflow';
+      name: string;
+      isUpdate: boolean;
+      nodeCount: number;
+      nodeSummary: string[];
+    };
+
 export interface AgentAction {
   label: string;
   scope: string;
@@ -14,6 +40,7 @@ export interface AgentAction {
   requiresApproval: boolean;
   parameters?: unknown;
   missingLoras?: string[];
+  codingPreview?: CodingApprovalPreview;
   generation?: {
     draft: GenerationDraft;
     revision?: { title: string; recipe: RecipeData; find?: string; text: string };

@@ -23,6 +23,16 @@ export function registerPrivilegedSchemes() {
         stream: true,
       },
     },
+    {
+      scheme: 'session-ref',
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
+      },
+    },
   ]);
 }
 
@@ -46,5 +56,20 @@ export function installMediaProtocols(core: CoreSupervisor) {
           : `${parsed.hostname}${parsed.pathname}`.replace(/^\/+/, '');
     const fileSegment = decodeURIComponent(rawSegment);
     return core.proxyMedia(`/media/image-output/${encodeURIComponent(fileSegment)}${parsed.search}`);
+  });
+
+  protocol.handle('session-ref', async (request) => {
+    const parsed = new URL(request.url);
+    const joined =
+      parsed.hostname === 'local'
+        ? parsed.pathname.replace(/^\/+/, '')
+        : `${parsed.hostname}${parsed.pathname}`.replace(/^\/+/, '');
+    const parts = joined.split('/').filter(Boolean).map(decodeURIComponent);
+    if (parts.length !== 2) {
+      return new Response('Bad Request', { status: 400 });
+    }
+    return core.proxyMedia(
+      `/media/session-ref/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}${parsed.search}`,
+    );
   });
 }

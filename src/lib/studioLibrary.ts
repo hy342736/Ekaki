@@ -1,4 +1,4 @@
-import { invokeDesktop as invoke } from '@/lib/desktop-ipc';
+import { buildMediaUrl, invokeDesktop as invoke } from '@/lib/desktop-ipc';
 import { agentPermissionModes } from '@/lib/agentPermissions';
 import { buildShotImageUrl } from '@/lib/comfyOutput';
 import { buildS11MockFixtures } from '@/lib/mocks/s11';
@@ -45,6 +45,34 @@ function preferences(state: State) {
   };
 }
 
+function sanitizePersistedAttachments(items?: ChatMessage['attachments']) {
+  if (!items?.length) return undefined;
+  return items.map(({ id, name, role, shotId, revision, persistedRefPath }) => ({
+    id,
+    name,
+    role,
+    previewUrl: '',
+    ...(shotId !== undefined && { shotId }),
+    ...(revision !== undefined && { revision }),
+    ...(persistedRefPath !== undefined && { persistedRefPath }),
+  }));
+}
+
+function hydratePersistedAttachments(
+  items: ChatMessage['attachments'] | undefined,
+  shotUrlById: Map<string, string>,
+) {
+  if (!items?.length) return undefined;
+  return items.map((att) => ({
+    ...att,
+    previewUrl: att.persistedRefPath
+      ? buildMediaUrl('session-ref', att.persistedRefPath)
+      : att.shotId
+        ? shotUrlById.get(att.shotId) ?? ''
+        : '',
+  }));
+}
+
 function snapshot(state: State, galleryUnchanged: boolean) {
   const gallery = galleryUnchanged ? undefined : state.shots.flatMap((shot): SavedShot[] => {
     const { imageUrl, cancelRequested, samplingStep, totalSteps, status, output, ...metadata } = shot;
@@ -59,7 +87,15 @@ function snapshot(state: State, galleryUnchanged: boolean) {
     sessions: state.sessions,
     activeSessionId: state.activeSessionId,
     preferences: preferences(state),
-    messages: state.messages.map(({ attachments, contextImages, recipe, recipeExpanded, shotIds, ...message }) => message),
+    messages: state.messages.map(({ attachments, contextImages, recipe, recipeExpanded, shotIds, ...message }) => {
+      const persistedAttachments = sanitizePersistedAttachments(attachments);
+      const persistedContextImages = sanitizePersistedAttachments(contextImages);
+      return {
+        ...message,
+        ...(persistedAttachments && { attachments: persistedAttachments }),
+        ...(persistedContextImages && { contextImages: persistedContextImages }),
+      };
+    }),
     recipes: state.messages.flatMap((message) => message.recipe ? [{
       id: message.id,
       sessionId: message.sessionId,
@@ -226,12 +262,17 @@ export function initializeStudioLibrary(): Promise<void> {
         const savedRuns = library.autoCreationRuns ?? [];
         const interruptedPlanning = new Map(savedRuns.filter((run) => run.status === 'planning')
           .map((run) => [run.messageId, '应用重启时计划拆解尚未完成，请重新创建任务。']));
+        const shotUrlById = new Map(shots.map((shot) => [shot.id, shot.imageUrl]));
         const messages: ChatMessage[] = savedMessages.map((message) => {
           const interruptedPlanMessage = interruptedPlanning.get(message.id);
           const interrupted = message.toolSteps?.some((step) => step.status === 'running' &&
             !(step.name === 'queue_txt2img' && pendingMessages.has(message.id)));
+          const hydratedAttachments = hydratePersistedAttachments(message.attachments, shotUrlById);
+          const hydratedContextImages = hydratePersistedAttachments(message.contextImages, shotUrlById);
           return {
             ...message,
+            ...(hydratedAttachments && { attachments: hydratedAttachments }),
+            ...(hydratedContextImages && { contextImages: hydratedContextImages }),
             ...recipes.get(message.id),
             shotIds: shotsByMessage.get(message.id),
             ...(interruptedPlanMessage && { isError: true }),

@@ -530,11 +530,17 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highli
                   key={att.id}
                   className="flex items-center gap-2 rounded-[12px] border border-border-subtle/55 bg-surface p-1.5"
                 >
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    className="size-12 rounded-chip object-cover"
-                  />
+                  {att.previewUrl ? (
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="size-12 rounded-chip object-cover"
+                    />
+                  ) : (
+                    <div className="grid size-12 place-items-center rounded-chip bg-app font-mono text-[10px] text-ink-muted">
+                      IMG
+                    </div>
+                  )}
                   <div className="flex flex-col pr-1">
                     <span className="max-w-[120px] truncate text-[11px] font-medium text-ink">
                       {att.name}

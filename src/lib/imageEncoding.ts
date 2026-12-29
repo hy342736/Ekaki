@@ -1,4 +1,4 @@
-import { readShotReference, readTasteThumb } from '@/lib/tauri-ipc';
+import { readSessionRef, readShotReference, readTasteThumb } from '@/lib/tauri-ipc';
 import type { ShotItem } from '@/types/studio';
 
 export interface EncodeImageOptions {
@@ -23,6 +23,16 @@ export async function encodeTasteMemoryThumb(thumbPath: string, options?: Encode
       ? 'image/webp'
       : 'image/jpeg';
   return encodeReferenceImage(new File([bytes], thumbPath, { type: mime }), options?.maxSide ?? 512, options?.pngOnly, options?.grayscale);
+}
+
+export async function encodeSessionRef(relPath: string, options?: EncodeImageOptions) {
+  const bytes = await readSessionRef(relPath);
+  const mime = relPath.toLowerCase().endsWith('.png')
+    ? 'image/png'
+    : relPath.toLowerCase().endsWith('.webp')
+      ? 'image/webp'
+      : 'image/jpeg';
+  return encodeReferenceImage(new File([bytes], relPath.split('/').pop() ?? relPath, { type: mime }), options?.maxSide ?? 1024, options?.pngOnly, options?.grayscale);
 }
 
 export interface EncodedReferenceImage {

@@ -1,4 +1,4 @@
-use crate::{comfy, context::CoreContext, llm, providers, rpc};
+use crate::{comfy, context::CoreContext, library, llm, providers, rpc};
 use axum::{
     extract::{
         rejection::JsonRejection,
@@ -30,6 +30,10 @@ pub fn router(ctx: CoreContext, token: &str) -> Router {
         .route(
             "/media/image-output/{filename}",
             get(providers::openai_images::serve_image),
+        )
+        .route(
+            "/media/session-ref/{session_id}/{filename}",
+            get(library::serve_session_ref),
         )
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(

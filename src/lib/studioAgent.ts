@@ -1003,6 +1003,8 @@ function cacheUserText(payload: unknown, workbench: string) {
 const rereadableTools = new Set([
   'list_local_models', 'list_compatible_loras', 'list_custom_workflows', 'inspect_local_workflow',
   'inspect_custom_workflow', 'explain_workflow_topology', 'list_session_images', 'inspect_image_recipe',
+  'list_session_references', 'list_local_dir', 'read_local_file', 'search_local_files',
+  'query_comfy_nodes', 'read_workflow_json', 'diagnose_workflow', 'inspect_comfy_history',
 ]);
 
 function prepareStudioRequests(turn: StudioAgentTurn, agent: Agent) {

@@ -1,4 +1,5 @@
 use crate::context::CoreContext;
+pub mod agent_tools;
 pub mod api;
 mod canvas_prompt;
 pub mod composition;

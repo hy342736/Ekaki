@@ -700,6 +700,178 @@ pub async fn clear_taste_thumbs(
         .map_err(|e| format!("清理审美缩略图任务失败：{e}"))?
 }
 
+fn session_refs_dir(app: &CoreContext) -> PathBuf {
+    app.data_dir.join("session_refs")
+}
+
+fn sanitize_ref_segment(raw: &str, label: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 80
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.contains('\0')
+    {
+        return Err(format!("{label}无效"));
+    }
+    let clean: String = trimmed
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() || clean.chars().all(|c| c == '_') {
+        return Err(format!("{label}无效"));
+    }
+    Ok(clean)
+}
+
+fn validate_session_ref_rel(rel_path: &str) -> Result<(String, String), String> {
+    let normalized = rel_path.trim().replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').collect();
+    if parts.len() != 2 {
+        return Err("会话参考图路径无效".into());
+    }
+    let session_id = sanitize_ref_segment(parts[0], "会话 ID")?;
+    let filename = validate_thumb_filename(parts[1])?;
+    if session_id != parts[0] {
+        return Err("会话 ID 包含非法字符".into());
+    }
+    Ok((session_id, filename))
+}
+
+fn save_session_ref_to(
+    root: &Path,
+    session_id: &str,
+    ref_id: &str,
+    bytes: &[u8],
+    ext: &str,
+) -> Result<String, String> {
+    const MAX_REF_BYTES: usize = 8 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_REF_BYTES {
+        return Err("参考图大小超出限制（最大 8MB）".into());
+    }
+    let ext = match ext
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "webp" => "webp",
+        "jpg" | "jpeg" => "jpg",
+        "png" => "png",
+        _ => return Err("仅支持 webp/jpg/png 参考图".into()),
+    };
+    let clean_session = sanitize_ref_segment(session_id, "会话 ID")?;
+    let clean_ref = sanitize_ref_segment(ref_id, "参考图 ID")?;
+    let dir = root.join(&clean_session);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建参考图目录失败：{e}"))?;
+    let filename = format!("{clean_ref}.{ext}");
+    let target = dir.join(&filename);
+    let tmp = dir.join(format!("{clean_ref}.{}.tmp", uuid::Uuid::new_v4()));
+    {
+        let mut file =
+            fs::File::create(&tmp).map_err(|e| format!("写入参考图临时文件失败：{e}"))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("写入参考图失败：{e}"))?;
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&target);
+        if let Err(e2) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("保存参考图失败：{e} / {e2}"));
+        }
+    }
+    Ok(format!("{clean_session}/{filename}"))
+}
+
+fn read_session_ref_from(root: &Path, rel_path: &str) -> Result<Vec<u8>, String> {
+    let (session_id, filename) = validate_session_ref_rel(rel_path)?;
+    fs::read(root.join(session_id).join(filename)).map_err(|e| format!("读取参考图失败：{e}"))
+}
+
+fn delete_session_refs_in(root: &Path, session_id: &str) -> Result<usize, String> {
+    let clean_session = sanitize_ref_segment(session_id, "会话 ID")?;
+    let dir = root.join(clean_session);
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut deleted = 0usize;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry.path().is_file() {
+                deleted += 1;
+            }
+        }
+    }
+    fs::remove_dir_all(&dir).map_err(|e| format!("清理会话参考图目录失败：{e}"))?;
+    Ok(deleted)
+}
+
+pub async fn save_session_ref(
+    app: CoreContext,
+    session_id: String,
+    ref_id: String,
+    bytes: Vec<u8>,
+    ext: String,
+) -> Result<String, String> {
+    let root = session_refs_dir(&app);
+    tokio::task::spawn_blocking(move || {
+        save_session_ref_to(&root, &session_id, &ref_id, &bytes, &ext)
+    })
+    .await
+    .map_err(|e| format!("保存参考图任务失败：{e}"))?
+}
+
+pub async fn read_session_ref(app: CoreContext, rel_path: String) -> Result<Vec<u8>, String> {
+    let root = session_refs_dir(&app);
+    tokio::task::spawn_blocking(move || read_session_ref_from(&root, &rel_path))
+        .await
+        .map_err(|e| format!("读取参考图任务失败：{e}"))?
+}
+
+pub async fn delete_session_refs(app: CoreContext, session_id: String) -> Result<usize, String> {
+    let root = session_refs_dir(&app);
+    tokio::task::spawn_blocking(move || delete_session_refs_in(&root, &session_id))
+        .await
+        .map_err(|e| format!("清理会话参考图任务失败：{e}"))?
+}
+
+pub async fn serve_session_ref(
+    axum::extract::State(ctx): axum::extract::State<CoreContext>,
+    axum::extract::Path((session_id, filename)): axum::extract::Path<(String, String)>,
+) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let rel = format!("{session_id}/{filename}");
+    let Ok((clean_session, clean_file)) = validate_session_ref_rel(&rel) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let content_type = if clean_file.to_ascii_lowercase().ends_with(".png") {
+        "image/png"
+    } else if clean_file.to_ascii_lowercase().ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    };
+    let path = session_refs_dir(&ctx).join(clean_session).join(clean_file);
+    match tokio::fs::read(path).await {
+        Ok(bytes) => (
+            [
+                ("content-type", content_type),
+                ("cache-control", "private, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 pub async fn export_library_json(
     app: CoreContext,
     target_path: Option<String>,
@@ -1197,5 +1369,14 @@ mod tests {
         assert_eq!(name2, "shot_02.jpg");
         assert_eq!(clear_taste_thumbs_in(&thumbs, vec![name]).unwrap(), 1);
         assert_eq!(clear_taste_thumbs_in(&thumbs, vec![]).unwrap(), 1);
+        let refs = dir.path().join("session_refs");
+        let rel = save_session_ref_to(&refs, "sess_01", "ref_01", b"PNGDATA", "png").unwrap();
+        assert_eq!(rel, "sess_01/ref_01.png");
+        assert_eq!(read_session_ref_from(&refs, &rel).unwrap(), b"PNGDATA");
+        assert!(read_session_ref_from(&refs, "../secret.png").is_err());
+        assert!(read_session_ref_from(&refs, "sess_01/a/b.png").is_err());
+        assert!(save_session_ref_to(&refs, "sess_01", "ref_x", b"x", "svg").is_err());
+        assert_eq!(delete_session_refs_in(&refs, "sess_01").unwrap(), 1);
+        assert!(read_session_ref_from(&refs, &rel).is_err());
     }
 }

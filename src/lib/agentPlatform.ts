@@ -18,6 +18,7 @@ export interface AgentCapability {
     previewOnly?: boolean;
     disabledReason?: string;
     approvalParameters?: (args: unknown) => unknown;
+    codingApproval?: (args: unknown) => AgentAction['codingPreview'];
     generationApproval?: (args: unknown) => AgentAction['generation'];
   }[];
 }
@@ -102,6 +103,7 @@ export async function runAgentTurn(turn: AgentTurn): Promise<void> {
         session: turn.sessionTitle,
         requiresApproval: entry.requiresApproval,
         parameters: entry.approvalParameters ? entry.approvalParameters(args) : args,
+        codingPreview: entry.codingApproval?.(args),
         generation: entry.generationApproval?.(args),
       }, signal)) return;
       denied = true;

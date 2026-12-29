@@ -1,4 +1,5 @@
 mod cards;
+mod coding;
 mod comfy;
 mod context;
 mod hardware;

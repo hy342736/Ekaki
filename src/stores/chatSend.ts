@@ -16,6 +16,7 @@ import { addAvoidRule } from '@/lib/s1Api';
 import {
   generateImageApi,
   isTauriRuntime,
+  saveSessionRef,
 } from '@/lib/tauri-ipc';
 import { handleSlashCommand } from '@/stores/comfyCommands';
 import {
@@ -428,40 +429,84 @@ export function runSendChatPrompt(
         return;
       }
 
+      const persistedRefMap = new Map<string, string>();
       const imageContents: ImageContent[] = await Promise.all(contextImages.map(async (item) => {
         const uploaded = attachmentsSnapshot.find((att) => att.id === item.id);
         const cacheable = !item.shotId && !item.id.startsWith('card:');
+        let encodedResult: { dataBase64: string; mimeType: string } | undefined;
         if (uploaded?.dataBase64 && uploaded.mimeType) {
-          if (cacheable) cacheEncodedAttachment(item.id, { dataBase64: uploaded.dataBase64, mimeType: uploaded.mimeType });
-          return { type: 'image', data: uploaded.dataBase64, mimeType: uploaded.mimeType };
+          encodedResult = { dataBase64: uploaded.dataBase64, mimeType: uploaded.mimeType };
+          if (cacheable) cacheEncodedAttachment(item.id, encodedResult);
+        } else if (cacheable) {
+          encodedResult = getCachedEncodedAttachment(item.id);
         }
-        if (cacheable) {
-          const cached = getCachedEncodedAttachment(item.id);
-          if (cached) return { type: 'image', data: cached.dataBase64, mimeType: cached.mimeType };
-        }
-        try {
-          if (item.shotId) {
-            const shot = state.shots.find((entry) => entry.id === item.shotId);
-            if (!shot) throw new Error('成图已不在图库');
-            const encoded = await encodeShotReference(shot);
-            return { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType };
+        if (!encodedResult) {
+          try {
+            if (item.shotId) {
+              const shot = state.shots.find((entry) => entry.id === item.shotId);
+              if (!shot) throw new Error('成图已不在图库');
+              encodedResult = await encodeShotReference(shot);
+            } else {
+              encodedResult = await encodeImageUrl(item.previewUrl);
+              if (cacheable) cacheEncodedAttachment(item.id, encodedResult);
+            }
+          } catch (error) {
+            throw new Error(`无法读取参考图「${item.name}」：${error instanceof Error ? error.message : String(error)}`);
           }
-          const encoded = await encodeImageUrl(item.previewUrl);
-          if (cacheable) cacheEncodedAttachment(item.id, encoded);
-          return { type: 'image', data: encoded.dataBase64, mimeType: encoded.mimeType };
-        } catch (error) {
-          throw new Error(`无法读取参考图「${item.name}」：${error instanceof Error ? error.message : String(error)}`);
         }
+        if (cacheable && !item.persistedRefPath && isTauriRuntime() && encodedResult.dataBase64) {
+          try {
+            const binary = atob(encodedResult.dataBase64);
+            const bytes = new Array<number>(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const ext = encodedResult.mimeType === 'image/png'
+              ? 'png'
+              : encodedResult.mimeType === 'image/webp'
+                ? 'webp'
+                : 'jpg';
+            const saved = await saveSessionRef(sessionId, item.id, bytes, ext);
+            if (typeof saved === 'string' && saved) persistedRefMap.set(item.id, saved);
+          } catch {
+            // Keep turn alive when running against minimal mock fixtures.
+          }
+        }
+        return { type: 'image', data: encodedResult.dataBase64, mimeType: encodedResult.mimeType };
       }));
+      if (persistedRefMap.size > 0) {
+        const attachRefPath = (att: ReferenceAttachment): ReferenceAttachment => {
+          const saved = persistedRefMap.get(att.id);
+          return saved ? { ...att, persistedRefPath: saved } : att;
+        };
+        set((s) => ({
+          messages: s.messages.map((message) => {
+            if (message.id === userMsg.id && message.attachments) {
+              return { ...message, attachments: message.attachments.map(attachRefPath) };
+            }
+            if (message.id === msgId && message.contextImages) {
+              return { ...message, contextImages: message.contextImages.map(attachRefPath) };
+            }
+            return message;
+          }),
+        }));
+      }
       const attachmentSummary = contextImages.map((item, index) => {
         const source = inheritedImages.length ? '沿用上轮' : '';
         const label = item.id.startsWith('card:') ? (item.role === 'style' ? '画风卡封面' : '角色卡封面') : '';
-        return `${source}${label}图 ${index + 1}（${item.revision && !inheritedImages.length ? '续改原图 · ' : ''}${item.name} · ${ROLE_DESC[item.role]}）`;
+        const refTag = !item.shotId && !item.id.startsWith('card:') ? ` · ref:${item.id}` : '';
+        return `${source}${label}图 ${index + 1}（${item.revision && !inheritedImages.length ? '续改原图 · ' : ''}${item.name} · ${ROLE_DESC[item.role]}${refTag}）`;
       }).join('、') || undefined;
 
-      const [{ runAgentTurn }, { createComfyCapability }, { isCustomWorkflow, prepareCustomWorkflow }] = await Promise.all([
+      const [
+        { runAgentTurn },
+        { createComfyCapability },
+        { createComfyWorkflowCapability },
+        { createCodingAgentCapability },
+        { isCustomWorkflow, prepareCustomWorkflow },
+      ] = await Promise.all([
         import('@/lib/agentPlatform'),
         import('@/stores/comfyCapability'),
+        import('@/lib/comfyWorkflowTools'),
+        import('@/lib/codingAgentTools'),
         import('@/lib/customWorkflows'),
       ]);
       // Keep earlier recipes and LoRA run evidence out of tool results when history is off.
@@ -501,7 +546,23 @@ export function runSendChatPrompt(
         reasoning: state.llmReasoning,
         capabilities: (compiler, planner) => {
           const comfy = creative.agentTools(compiler);
-          if (search === 'none') return [comfy];
+          if (styleAnalysisOnly) return [comfy];
+          if (workflowAdvice) {
+            if (state.excludedContext.includes('workflow') || !comfy.tools.length) return [comfy];
+            return [
+              comfy,
+              createComfyWorkflowCapability({ getState: get, endpoint: state.comfyEndpoint, readOnlyOnly: true }),
+            ];
+          }
+          const workflowTools = createComfyWorkflowCapability({ getState: get, endpoint: state.comfyEndpoint });
+          const codingTools = createCodingAgentCapability({
+            getState: get,
+            sessionId,
+            activeProjectId,
+            comfyEndpoint: state.comfyEndpoint,
+            comfyInstallPath: state.comfyInstallPath,
+          });
+          if (search === 'none') return [comfy, workflowTools, codingTools];
           const research = webSearchCapability(planner, search, (webSources) =>
             updateMessage((message) => ({ ...message, webSources })), state.characters, generationOverrides);
           if (search === 'required' || creative.designing || asksForWebResearch(promptBody)) {
@@ -511,7 +572,7 @@ export function runSendChatPrompt(
               !state.excludedContext.includes('preferences') && researchTaste(state.shots, state.messages),
             ].filter(Boolean).join('\n');
           }
-          return [comfy, research];
+          return [comfy, workflowTools, codingTools, research];
         },
         onModel: (agentRun) => updateMessage((message) => ({
           ...message,

@@ -170,6 +170,7 @@ export interface ReferenceAttachment {
   role: 'input' | 'composition' | 'character' | 'style';
   shotId?: string;
   revision?: boolean;
+  persistedRefPath?: string;
   dataBase64?: string;
   mimeType?: string;
 }

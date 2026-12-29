@@ -14,6 +14,7 @@ import { cacheEncodedAttachment, encodeReferenceImage, evictEncodedAttachment } 
 import { distillSessionToCarryOver, sessionCarryOverAttachments } from '@/lib/projectContext';
 import {
   compileModelRecipe,
+  deleteSessionRefs,
   importComfyWorkflow,
   inspectWorkflowTopology,
   isTauriRuntime,
@@ -298,6 +299,9 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
     const inactiveComposerDrafts = new Map(state.inactiveComposerDrafts);
     const sentAttachmentsByMessage = new Map(state.sentAttachmentsByMessage);
     releaseSessionImages(state, removed);
+    if (isTauriRuntime()) {
+      for (const id of removed) void deleteSessionRefs(id).catch(() => {});
+    }
     for (const id of removed) inactiveComposerDrafts.delete(id);
     for (const message of state.messages) {
       if (removed.has(message.sessionId)) sentAttachmentsByMessage.delete(message.id);
@@ -615,6 +619,9 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
 
     const removedShotIds = new Set(state.shots.filter((shot) => shot.sessionId === sessionId).map((shot) => shot.id));
     releaseSessionImages(get(), new Set([sessionId]));
+    if (isTauriRuntime()) {
+      void deleteSessionRefs(sessionId).catch(() => {});
+    }
 
     set((s) => {
       const inactiveComposerDrafts = new Map(s.inactiveComposerDrafts);

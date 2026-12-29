@@ -6,7 +6,7 @@ import { createRemoteLoraTools } from '@/lib/remoteLoraTools';
 import type { AutoCreationLedgerEntry, AutoCreationMode, MicroBatchSeed, SeriesBible, SeriesBibleAct } from '@/types/autoCreation';
 import type { ShotConcept } from '@/types/taste';
 import { getWebSearchMode } from '@/lib/webSearchMode';
-import { encodeShotReference } from '@/lib/imageEncoding';
+import { encodeImageUrl, encodeSessionRef, encodeShotReference, getCachedEncodedAttachment } from '@/lib/imageEncoding';
 import { skill } from '@/skills';
 import { asksNotToGenerate } from '@/skills/intent';
 import { compositionLabel } from '@/lib/generationOverrides';
@@ -1302,10 +1302,105 @@ export function createComfyCapability({
       };
       let viewedImagesCount = 0;
       const MAX_TURN_VIEW_IMAGES = 8;
+      const collectSessionReferences = () => {
+        const seen = new Map<string, {
+          refId: string;
+          name: string;
+          role: StudioState['draftAttachments'][number]['role'];
+          previewUrl: string;
+          persistedRefPath?: string;
+          turnIndex: number;
+        }>();
+        const sessionMsgs = get().messages.filter((m) => m.sessionId === sessionId);
+        let turnIndex = 0;
+        for (const msg of sessionMsgs) {
+          if (msg.role === 'user') turnIndex += 1;
+          for (const att of [...(msg.attachments ?? []), ...(msg.contextImages ?? [])]) {
+            if (!att.id || att.shotId || att.id.startsWith('card:')) continue;
+            const prev = seen.get(att.id);
+            if (!prev || (!prev.persistedRefPath && att.persistedRefPath)) {
+              seen.set(att.id, {
+                refId: att.id,
+                name: att.name,
+                role: att.role,
+                previewUrl: att.previewUrl || prev?.previewUrl || '',
+                persistedRefPath: att.persistedRefPath ?? prev?.persistedRefPath,
+                turnIndex: prev?.turnIndex ?? Math.max(1, turnIndex),
+              });
+            }
+          }
+        }
+        return [...seen.values()];
+      };
+      const loadSessionRefImage = async (refId: string, signal?: AbortSignal) => {
+        if (viewedImagesCount >= MAX_TURN_VIEW_IMAGES) {
+          return {
+            content: [{
+              type: 'text' as const,
+              text: `本轮已读取 ${MAX_TURN_VIEW_IMAGES} 张图片，已达单轮看图上限。`,
+            }],
+            details: undefined,
+          };
+        }
+        const cleanId = refId.replace(/^ref:/, '');
+        const entry = collectSessionReferences().find((item) => item.refId === cleanId);
+        if (!entry) throw new Error(`未找到本会话参考图：${refId}`);
+        let encoded = getCachedEncodedAttachment(entry.refId);
+        if (!encoded && entry.persistedRefPath) {
+          encoded = await encodeSessionRef(entry.persistedRefPath);
+        }
+        if (!encoded && entry.previewUrl) {
+          encoded = await encodeImageUrl(entry.previewUrl);
+        }
+        if (!encoded) {
+          throw new Error(`参考图「${entry.name}」的本地缓存不可用。`);
+        }
+        signal?.throwIfAborted();
+        viewedImagesCount += 1;
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: `本会话历史参考图《${entry.name}》 · ref:${entry.refId}（第 ${entry.turnIndex} 轮上传 · 用途：${entry.role}）（画面仅本轮可见）`,
+            },
+            { type: 'image' as const, data: encoded.dataBase64, mimeType: encoded.mimeType },
+          ],
+          details: undefined,
+        };
+      };
+      const listReferences: AgentTool = {
+        name: 'list_session_references',
+        label: '列出本会话历史参考图',
+        description: '列出本会话所有历史上传过的参考图（含 refId、文件名、用途与轮次），可配合 view_reference_image 随时回看原图，无需用户重发。',
+        parameters: Type.Object({}, { additionalProperties: false }),
+        execute: async () => ({
+          content: [{
+            type: 'text',
+            text: JSON.stringify(collectSessionReferences().map(({ refId, name, role, persistedRefPath, turnIndex }) => ({
+              refId,
+              name,
+              role,
+              persisted: Boolean(persistedRefPath),
+              turnIndex,
+            }))),
+          }],
+          details: undefined,
+        }),
+      };
+      const refImageParams = Type.Object({
+        refId: Type.String({ minLength: 1, description: 'list_session_references 返回的 refId（或历史文本中的 ref:...）' }),
+      }, { additionalProperties: false });
+      const viewReference: AgentTool<typeof refImageParams> = {
+        name: 'view_reference_image',
+        label: '回看历史参考图',
+        description: '按 refId 读取本会话任意早先回合上传过的参考图原图像素（重启后仍可读），切勿让用户重复上传。',
+        parameters: refImageParams,
+        execute: async (_id, { refId }, signal) => loadSessionRefImage(refId, signal),
+      };
       const viewImage: AgentTool<typeof artifactParameters> = {
         name: 'view_session_image',
         label: '查看成图画面',
-        description: '读取本会话或跨会话评分图库中的成图画面（单轮最多 8 张），用于评价、对比高低分作品与学习 5 星审美。引用来自 list_session_images。',
+        description: '读取本会话或跨会话评分图库中的成图画面（单轮最多 8 张），也可传入历史参考图 refId 回看。引用来自 list_session_images 或 list_session_references。',
         parameters: artifactParameters,
         execute: async (_id, { artifactId }, signal) => {
           if (viewedImagesCount >= MAX_TURN_VIEW_IMAGES) {
@@ -1319,6 +1414,11 @@ export function createComfyCapability({
           }
           const found = findReadableShot(artifactId);
           if (!found) {
+            const cleanRef = artifactId.replace(/^ref:/, '');
+            if (useHistory && !state.excludedContext.includes('images') &&
+              collectSessionReferences().some((item) => item.refId === cleanRef)) {
+              return loadSessionRefImage(cleanRef, signal);
+            }
             const archived = useGalleryTaste ? get().tasteMemories.find((entry) => entry.id === artifactId) : undefined;
             if (archived) {
               return {
@@ -1494,6 +1594,12 @@ export function createComfyCapability({
         shot.status !== 'generating' && shot.rating !== undefined && shot.output && !shot.output.source && shot.recipe &&
         shot.comfyEndpoint && isLoopbackEndpoint(shot.comfyEndpoint));
       const hasReadableShots = (useHistory && hasSessionShots) || (useGalleryTaste && hasGalleryShots);
+      const allowRefImages = useHistory && !state.excludedContext.includes('images');
+      const currentInlineIds = new Set(state.draftAttachments.map((item) => item.id));
+      const allSessionRefs = useHistory ? collectSessionReferences() : [];
+      const earlierRefs = allowRefImages
+        ? allSessionRefs.filter((item) => !currentInlineIds.has(item.refId))
+        : [];
       const canInspectTopology = local && !state.excludedContext.includes('workflow');
       const noGeneration = asksNotToGenerate(promptBody);
       const blockGenerationReason = wantsProposal
@@ -1572,11 +1678,27 @@ export function createComfyCapability({
 
         { tool: generateCustomImage, requiresApproval: true, disabledReason: blockGenerationReason, scope: submitScope },
       ];
+      if (useHistory) tools.push({
+        tool: listReferences,
+        requiresApproval: false,
+        disabledReason: allowRefImages ? undefined : '本轮已停用参考图读取。',
+        scope: '列出本会话历史上传的参考图索引。',
+      });
+      if (useHistory) tools.push({
+        tool: viewReference,
+        requiresApproval: false,
+        disabledReason: !allowRefImages
+          ? '本轮已停用参考图读取。'
+          : allSessionRefs.length > 0 ? undefined : '当前会话暂无历史上传的参考图。',
+        scope: '回看本会话早先回合上传的参考图原图。',
+      });
       if (allowViewImages) tools.push({
         tool: viewImage,
         requiresApproval: false,
-        disabledReason: hasReadableShots ? undefined : '当前暂无已完成的成图可供查看。',
-        scope: '读取本会话或跨会话评分图库中指定成图的缩略图，发送给本轮对话模型查看。',
+        disabledReason: hasReadableShots || (allowRefImages && allSessionRefs.length > 0)
+          ? undefined
+          : '当前暂无已完成的成图可供查看。',
+        scope: '读取本会话或跨会话评分图库中指定成图的缩略图，或按 refId 回看历史参考图。',
       });
       if (useHistory) tools.push({
         tool: revise, requiresApproval: true, disabledReason: blockGenerationReason, scope: submitScope,
@@ -1648,6 +1770,8 @@ export function createComfyCapability({
             ? '已配置提示词编译模型，给 generate_image 填完整画面描述。'
             : designing && defaultCompilerRules,
           allowViewImages && !hasReadableShots && '当前暂无已完成的成图，暂勿调用 view_session_image。',
+          earlierRefs.length > 0 &&
+            `本会话较早上传的参考图（需要核对原图细节时请直接调用 view_reference_image，切勿让用户重发）：${earlierRefs.map((r) => `ref:${r.refId}（${r.name} · ${r.role} · 第${r.turnIndex}轮）`).join('、')}`,
           local && useHistory && !canOpenInpaint && '本轮不要调用 open_local_inpaint。',
           useHistory && !canAdjustWeights && '本轮不要调用 adjust_lora_weights。',
           `当前出图档位：${state.composition ? compositionLabel(state.composition) : (generationOverrides?.pipelineMode ?? state.pipelineMode) === 'two_stage_hires' ? '双采直出' : '单采直出'}。严格沿用输入舱设置，忽略历史方案中的尺寸和采样档位。固定工作流以实际分支为准。`,
@@ -1671,6 +1795,7 @@ export function createComfyCapability({
         ].filter(Boolean).join('\n'),
         instructions: [
           allowViewImages && '评价或对比成图时，先 list_session_images 再 view_session_image（优先 selected，其次最新）；已附图无需重读，配方不能代替画面。区分观察与推测，缺图说明，只提问不生图。',
+          useHistory && '本会话早先上传的参考图已本地持久化：只要需要核对之前发过的参考图细节，直接调用 list_session_references / view_reference_image(refId) 读取原图，禁止让用户重复上传。',
           useGalleryTaste && '跨会话查阅 5 星标杆或做高低分对照时，调用 list_session_images(scope="five_star" 或 scope="gallery", maxRating=3)，按需用 view_session_image（单轮最多 8 张）与 inspect_image_recipe；需沉淀长期标准时调用 save_visual_profile（经用户确认保存）。',
           local && useHistory
             ? '局部修复已有成图（修手/脸/眼等）时，先 list_session_images 再 open_local_inpaint（优先 attached，其次 selected），勿改用整图生成；不可用时提示按 E 涂抹。'

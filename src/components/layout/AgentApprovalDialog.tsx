@@ -99,7 +99,65 @@ function ApprovalForm({ request }: { request: ReturnType<typeof useAgentApproval
             </div>}
           </div>
         )}
-        {!revision && parameters && parameters !== '{}' && (
+        {request.codingPreview?.kind === 'command' && (
+          <div className="grid gap-1.5 rounded-chip border border-border-subtle bg-app p-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-ink-muted">
+              <span className="truncate font-mono">工作目录：{request.codingPreview.cwd || '默认当前目录'}</span>
+              {request.codingPreview.timeoutSec ? (
+                <span className="shrink-0 font-mono tabular-nums">超时 {request.codingPreview.timeoutSec}s</span>
+              ) : null}
+            </div>
+            <pre className="max-h-44 overflow-auto rounded-control bg-island-dark px-2.5 py-2 font-mono text-[12px] whitespace-pre-wrap break-all text-ink-on-dark">
+              {request.codingPreview.command}
+            </pre>
+          </div>
+        )}
+        {(request.codingPreview?.kind === 'edit' || request.codingPreview?.kind === 'write') && (
+          <div className="grid gap-1.5 rounded-chip border border-border-subtle bg-app p-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="truncate font-mono font-semibold text-ink">{request.codingPreview.path}</span>
+              {request.codingPreview.summary ? (
+                <span className="shrink-0 text-ink-muted">{request.codingPreview.summary}</span>
+              ) : null}
+            </div>
+            <div className="max-h-56 overflow-auto rounded-control border border-border-subtle bg-surface font-mono text-[11.5px]">
+              {request.codingPreview.diffLines.map((line, index) => (
+                <div
+                  key={index}
+                  className={
+                    line.kind === 'add'
+                      ? 'bg-keep-soft px-2 py-0.5 whitespace-pre-wrap break-all text-keep-text'
+                      : line.kind === 'del'
+                        ? 'bg-danger-soft px-2 py-0.5 whitespace-pre-wrap break-all text-danger-text'
+                        : 'px-2 py-0.5 whitespace-pre-wrap break-all text-ink-muted'
+                  }
+                >
+                  {line.kind === 'add' ? `+ ${line.text}` : line.kind === 'del' ? `- ${line.text}` : line.text}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {request.codingPreview?.kind === 'workflow' && (
+          <div className="grid gap-1.5 rounded-chip border border-border-subtle bg-app p-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-semibold text-ink">
+                {request.codingPreview.isUpdate ? '更新工作流' : '新建工作流'} · {request.codingPreview.name}
+              </span>
+              <span className="shrink-0 font-mono text-ink-muted tabular-nums">
+                {request.codingPreview.nodeCount} 个节点
+              </span>
+            </div>
+            {request.codingPreview.nodeSummary.length > 0 && (
+              <ul className="max-h-40 overflow-auto rounded-control border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-[11px] text-ink-secondary">
+                {request.codingPreview.nodeSummary.map((line, idx) => (
+                  <li key={idx} className="truncate">{line}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {!revision && !request.codingPreview && parameters && parameters !== '{}' && (
           <pre className={`${isTextParameters ? 'max-h-60' : 'max-h-40'} overflow-auto rounded-chip bg-app p-2.5 font-mono text-[12px] whitespace-pre-wrap wrap-anywhere text-ink-secondary`}>
             {parameters}
           </pre>

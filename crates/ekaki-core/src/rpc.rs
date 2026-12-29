@@ -1,5 +1,5 @@
 use crate::{
-    cards, comfy, context::CoreContext, hardware, library, llm, logging, models, network,
+    cards, coding, comfy, context::CoreContext, hardware, library, llm, logging, models, network,
     providers, settings, setup, updater, web_search,
 };
 use axum::{
@@ -707,6 +707,58 @@ async fn dispatch(ctx: CoreContext, command: &str, body: &[u8]) -> Result<Respon
         "clear_taste_thumbs" => {
             args!(filenames: Vec<String>);
             json(library::clear_taste_thumbs(ctx, filenames).await?)
+        }
+        "save_session_ref" => {
+            args!(session_id: String, ref_id: String, bytes: Vec<u8>, ext: String);
+            json(library::save_session_ref(ctx, session_id, ref_id, bytes, ext).await?)
+        }
+        "read_session_ref" => {
+            args!(rel_path: String);
+            binary(library::read_session_ref(ctx, rel_path).await?)
+        }
+        "delete_session_refs" => {
+            args!(session_id: String);
+            json(library::delete_session_refs(ctx, session_id).await?)
+        }
+        "query_comfy_nodes" => {
+            args!(endpoint: String, query: Option<String>, class_types: Option<Vec<String>>, limit: Option<usize>);
+            json(comfy::agent_tools::query_comfy_nodes(endpoint, query, class_types, limit).await?)
+        }
+        "inspect_comfy_history" => {
+            args!(endpoint: String, prompt_id: Option<String>, limit: Option<usize>);
+            json(comfy::agent_tools::inspect_comfy_history(endpoint, prompt_id, limit).await?)
+        }
+        "validate_and_save_workflow" => {
+            args!(endpoint: String, id: Option<String>, name: String, workflow_json: String, output_id: Option<String>, bindings: Option<Value>, validate_only: Option<bool>);
+            json(comfy::agent_tools::validate_and_save_workflow(ctx, endpoint, id, name, workflow_json, output_id, bindings, validate_only).await?)
+        }
+        "coding_list_dir" => {
+            args!(path: String, max_depth: Option<usize>, max_entries: Option<usize>);
+            json(coding::coding_list_dir(path, max_depth, max_entries).await?)
+        }
+        "coding_read_file" => {
+            args!(path: String, start_line: Option<usize>, end_line: Option<usize>, max_bytes: Option<usize>);
+            json(coding::coding_read_file(path, start_line, end_line, max_bytes).await?)
+        }
+        "coding_search_files" => {
+            args!(root: String, pattern: String, case_sensitive: Option<bool>, glob: Option<String>, max_results: Option<usize>);
+            json(coding::coding_search_files(root, pattern, case_sensitive, glob, max_results).await?)
+        }
+        "coding_write_file" => {
+            args!(path: String, content: String, create_dirs: Option<bool>);
+            json(coding::coding_write_file(path, content, create_dirs).await?)
+        }
+        "coding_edit_file" => {
+            args!(path: String, edits: Vec<coding::FileEdit>, replace_all: Option<bool>);
+            json(coding::coding_edit_file(path, edits, replace_all).await?)
+        }
+        "coding_run_command" => {
+            args!(command: String, cwd: Option<String>, timeout_sec: Option<u64>, run_id: Option<String>);
+            json(coding::coding_run_command(command, cwd, timeout_sec, run_id).await?)
+        }
+        "coding_kill_command" => {
+            args!(run_id: String);
+            json(coding::coding_kill_command(run_id)?)
         }
         _ => (
             StatusCode::NOT_FOUND,

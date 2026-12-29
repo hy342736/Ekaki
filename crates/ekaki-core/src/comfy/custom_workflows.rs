@@ -73,7 +73,7 @@ impl Field {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Binding {
+pub(super) struct Binding {
     node_id: String,
     input: String,
     class_type: String,
@@ -168,7 +168,7 @@ fn is_protected_input(class: &str, input: &str) -> bool {
     ) || (class == "JoinStringMulti" && matches!(input, "inputcount" | "return_list"))
 }
 
-fn parse_api_workflow(raw: &str) -> Result<Graph, String> {
+pub(super) fn parse_api_workflow(raw: &str) -> Result<Graph, String> {
     let mut document = parse_workflow_json(raw.trim_start_matches('\u{feff}'))?;
     if document
         .get("prompt")
@@ -586,6 +586,56 @@ pub async fn list_custom_workflows(app: CoreContext) -> Result<Vec<SavedWorkflow
     }
     workflows.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Ok(workflows)
+}
+
+pub(super) struct AgentOutputSummary {
+    pub node_id: String,
+    pub fields: BTreeMap<String, Vec<Binding>>,
+}
+
+pub(super) fn describe_outputs_for_agent(graph: &Graph) -> Vec<AgentOutputSummary> {
+    describe_outputs(graph)
+        .into_iter()
+        .map(|out| AgentOutputSummary {
+            node_id: out.node_id,
+            fields: out
+                .fields
+                .into_iter()
+                .map(|(k, v)| {
+                    let key = serde_json::to_value(k)
+                        .ok()
+                        .and_then(|val| val.as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    (key, v.into_iter().map(|c| c.binding).collect())
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+pub(super) fn save_workflow_from_agent(
+    app: &CoreContext,
+    id: Option<String>,
+    name: String,
+    workflow_json: String,
+    output_id: String,
+    bindings_value: Value,
+) -> Result<SavedWorkflow, String> {
+    let bindings: Bindings = serde_json::from_value(bindings_value)
+        .map_err(|e| format!("工作流字段绑定格式无效：{e}"))?;
+    let directory = app.data_dir.join("workflows");
+    save_workflow(
+        &directory,
+        SaveInput {
+            source_canvas_json: None,
+            template: None,
+            id,
+            name,
+            workflow_json,
+            output_id,
+            bindings,
+        },
+    )
 }
 
 pub async fn save_custom_workflow(
