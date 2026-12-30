@@ -328,12 +328,19 @@ export function RecipeProposalList({
                   <p className="mt-1 text-[12.5px] leading-relaxed text-ink-secondary">
                     {source.rationale}
                   </p>
-                  {enabledLoras.map((item) => (
-                    <p key={item.filename} className="mt-1 break-words text-[12px] leading-relaxed text-ink-secondary">
-                      <span className="inline-block rounded-chip bg-surface-subtle/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink">{shortLoraName(item.filename)} × {item.weight}</span>
-                      {item.reason && <span className="ml-1.5">{item.reason}</span>}
-                    </p>
-                  ))}
+                  {enabledLoras.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {enabledLoras.map((item) => (
+                        <span
+                          key={item.filename}
+                          title={item.reason ? `${item.filename} · ${item.reason}` : item.filename}
+                          className="inline-block rounded-chip bg-surface-subtle/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-ink tabular-nums"
+                        >
+                          {shortLoraName(item.filename)} × {item.weight}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">

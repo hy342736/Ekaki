@@ -1141,7 +1141,7 @@ export function createComfyCapability({
               const entry = compatibleEntries.find((entry) => entry.filename === item.filename);
               const pick = variant.loras.find((pick) => resolveLoraEntry(compatibleEntries, pick.filename, idMap)?.filename === item.filename);
               const reason = loraConstraint || (item.locked ? '你已固定' : item.reason || pick?.reason?.trim())
-                || entry?.profile.effect || entry?.detected_effect || (pick ? undefined : '来自本轮引用');
+                || (pick ? undefined : '来自本轮引用');
               return { ...item, triggers: entry && loraTriggers(entry), reason };
             });
             const bindings = custom?.customWorkflow?.bindings;

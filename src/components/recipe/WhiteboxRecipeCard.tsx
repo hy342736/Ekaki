@@ -302,7 +302,6 @@ export function WhiteboxRecipeCard({ messageId, recipe }: { messageId: string; r
                       {loras.map((lora, index) => (
                         <li key={lora.filename} className="flex min-w-0 items-start gap-1">
                           <div className="min-w-0 flex-1">
-                            {lora.reason && <p className="text-xs text-ink-secondary">{lora.reason}</p>}
                             {loraEditable ? (
                               <LoraControls lora={lora} onChange={(value) => changeLoras(loras.map((entry, position) => position === index ? value : entry))} />
                             ) : (
