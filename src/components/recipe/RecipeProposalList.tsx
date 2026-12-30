@@ -77,6 +77,14 @@ function shortLoraName(filename: string): string {
   return base.replace(/\.(safetensors|ckpt|pt|bin)$/i, '');
 }
 
+const ARCHIVE_REASON_PREFIX = /^(?:作者(?:示例图|发布|称|描述|主打|介绍|标注)|据作者介绍|This style makes)/;
+
+function shortLoraReason(reason?: string): string | undefined {
+  const cleaned = reason?.replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > 60 || ARCHIVE_REASON_PREFIX.test(cleaned)) return undefined;
+  return cleaned;
+}
+
 function toDraft(variant: RecipeProposalVariant): VariantDraft {
   const source = variant;
   return {
@@ -328,19 +336,34 @@ export function RecipeProposalList({
                   <p className="mt-1 text-[12.5px] leading-relaxed text-ink-secondary">
                     {source.rationale}
                   </p>
-                  {enabledLoras.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      {enabledLoras.map((item) => (
-                        <span
-                          key={item.filename}
-                          title={item.reason ? `${item.filename} · ${item.reason}` : item.filename}
-                          className="inline-block rounded-chip bg-surface-subtle/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-ink tabular-nums"
-                        >
-                          {shortLoraName(item.filename)} × {item.weight}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  {enabledLoras.length > 0 && (() => {
+                    const items = enabledLoras.map((item) => ({ item, shortReason: shortLoraReason(item.reason) }));
+                    return items.some((entry) => entry.shortReason) ? (
+                      items.map(({ item, shortReason }) => (
+                        <p key={item.filename} className="mt-1 break-words text-[12px] leading-relaxed text-ink-secondary">
+                          <span
+                            title={item.filename}
+                            className="inline-block rounded-chip bg-surface-subtle/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink tabular-nums"
+                          >
+                            {shortLoraName(item.filename)} × {item.weight}
+                          </span>
+                          {shortReason && <span className="ml-1.5">{shortReason}</span>}
+                        </p>
+                      ))
+                    ) : (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {items.map(({ item }) => (
+                          <span
+                            key={item.filename}
+                            title={item.filename}
+                            className="inline-block rounded-chip bg-surface-subtle/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-ink tabular-nums"
+                          >
+                            {shortLoraName(item.filename)} × {item.weight}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">

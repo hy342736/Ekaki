@@ -907,7 +907,8 @@ def verify_compact_lora_evidence(page):
     card = page.get_by_role("region", name="创作方案").last
     expect(card).to_contain_text("× 0.55")
     expect(card).to_contain_text("× 1.15")
-    expect(card).not_to_contain_text("目录容错水彩")
+    expect(card).to_contain_text("目录容错水彩")
+    expect(card).not_to_contain_text("柔和逆光")
     print("PASS compact list_compatible_loras IDs, single-entry kept runs, inline/ref high-rated examples, negative mixes, exclusions, no-people constraints and subfolder/short-ID tolerance")
 
 

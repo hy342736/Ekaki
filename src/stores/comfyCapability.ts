@@ -121,7 +121,7 @@ const proposalParameters = Type.Object({
       negative: Type.Optional(Type.String({ description: '可选英文负向提示词' })),
       loras: Type.Array(Type.Object({
         filename: Type.String({ description: 'list_compatible_loras 返回的完整兼容文件名' }),
-        reason: Type.Optional(Type.String({ description: '用一句短语说明它如何满足本图需求、为什么用这个强度。' })),
+        reason: Type.Optional(Type.String({ description: '用一句 10–25 字短语说明它在本图的作用与权重依据，不要抄写 LoRA 档案长介绍。' })),
         weight: Type.Optional(Type.Number({ minimum: 0, maximum: 2, description: '按用户要求、档案或同底模保留图判断，省略时用已有依据。' })),
       }, { additionalProperties: false }), { description: '列出由 AI 管理的完整组合。复现用户喜爱的画风时逐项核对档案实跑配比，保留匹配的整套画风和光影。固定项由工作台合并，无需补充时传 []。' }),
       steps: Type.Optional(Type.Integer(samplingLimits.steps)),
