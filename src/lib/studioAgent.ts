@@ -259,6 +259,75 @@ async function retryPlanning<T>(request: () => Promise<T>, signal: AbortSignal, 
   }
 }
 
+const referenceVisualBriefParameters = Type.Object({
+  styleCues: Type.Optional(Type.String({ maxLength: 500, description: '可迁移的线条、笔触、上色层次、色彩与光影特征（含可直接落地的英文扩散词）。' })),
+  characterCues: Type.Optional(Type.String({ maxLength: 400, description: '仅当标注了角色参考或用户要求保留人物特征时填写外貌/服设锚点。' })),
+  compositionGuardrails: Type.String({ minLength: 1, maxLength: 300, description: '构图与取材边界（如：严禁照抄参考图机位、姿势、取景框和背景布局）。' }),
+  summary: Type.String({ minLength: 1, maxLength: 260, description: '给用户看的简短中文提取摘要。' }),
+}, { additionalProperties: false });
+
+export async function extractAutoCreationReferenceBrief(
+  route: LlmSettings,
+  reasoning: PlannerReasoning | undefined,
+  images: ImageContent[],
+  itemsMeta: ReadonlyArray<{ index: number; name: string; role: string }>,
+  request: string,
+  mode: 'explore' | 'series' | 'checklist',
+  signal: AbortSignal,
+  onRetry: (detail: string) => void,
+): Promise<string> {
+  const { model, streamFn } = llmRuntime(route.config, null, 'planner', route.id, reasoning);
+  const tool = {
+    name: 'reference_visual_brief',
+    description: '一次性提炼自动创作参考图的可迁移视觉简报与禁抄构图边界。',
+    parameters: referenceVisualBriefParameters,
+  };
+  const roleLabel: Record<string, string> = {
+    style: '画风参考',
+    character: '角色参考',
+    composition: '构图参考',
+    input: '仅输入',
+  };
+  const metaText = JSON.stringify({
+    创作模式: mode === 'explore' ? '灵感抽卡' : mode === 'series' ? '主题系列' : '按清单完成',
+    用户要求: request || '按参考图创作',
+    参考图清单: itemsMeta.map((item) => ({ 编号: `图 ${item.index}`, 文件名: item.name, 用途: roleLabel[item.role] ?? item.role })),
+  });
+  return retryPlanning(async () => {
+    const stream = await streamFn(model, normalizeContext({
+      systemPrompt: [
+        '你负责在自动创作开跑前一次性查看参考图，提炼可冻结复用给整组任务的视觉简报。只调用 reference_visual_brief。',
+        '1. styleCues：只提取跨画面可迁移的线条粗细与断续、笔触肌理、边缘软硬、上色层次、色板和光影质感，并给出可直接用于扩散模型的具体英文视觉关键词。不要把参考图里的偶发题材或背景当成画风。',
+        '2. characterCues：仅当某张图用途为「角色参考」或用户明确要求保留人物时填写稳定外貌/发色/瞳色/标志服饰锚点；否则省略。',
+        '3. compositionGuardrails：只要参考图用途为「画风参考」/「仅输入」、模式为「灵感抽卡」，或用户要求不要照抄原图构图，就必须明确禁止照抄参考图的机位、视角、人物站姿、取景框和背景布局。',
+        '4. summary：用一两句简洁中文告诉用户本组任务锁定了哪些特征、排除了哪些要素。严禁猜作者名、模型文件名或原提示词。',
+      ].join('\n'),
+      messages: [{
+        role: 'user',
+        content: [{ type: 'text', text: metaText }, ...images],
+        timestamp: Date.now(),
+      }],
+      tools: [tool],
+    }), { signal, maxRetries: 0 });
+    const reply = await stream.result();
+    if (reply.stopReason === 'length') throw new Error('参考图视觉简报输出超出上限，请调高最大输出。');
+    if (reply.stopReason === 'error' || reply.stopReason === 'aborted') {
+      throw new Error(reply.errorMessage ?? '参考图分析已中断');
+    }
+    const call = reply.content.find((part) => part.type === 'toolCall' && part.name === tool.name);
+    if (call?.type !== 'toolCall' || !Check(referenceVisualBriefParameters, call.arguments)) {
+      throw new Error('参考图分析未返回可用简报，请确认当前模型支持看图与工具调用。');
+    }
+    const { styleCues, characterCues, compositionGuardrails, summary } = call.arguments;
+    return [
+      `摘要：${summary.trim()}`,
+      styleCues?.trim() ? `可迁移画风/笔触：${styleCues.trim()}` : '',
+      characterCues?.trim() ? `角色锚点：${characterCues.trim()}` : '',
+      `禁抄边界：${compositionGuardrails.trim()}`,
+    ].filter(Boolean).join('\n').slice(0, 1000);
+  }, signal, onRetry);
+}
+
 export async function planAutoCreationChecklist(
   route: LlmSettings,
   reasoning: PlannerReasoning | undefined,

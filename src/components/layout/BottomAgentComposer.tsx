@@ -249,13 +249,16 @@ export function BottomAgentComposer() {
       const state = useStudioStore.getState();
       if (!comfyConnected) return state.showToast('请先连接本机 ComfyUI。', 'warn');
       if (invalidCount) return state.showToast('请输入 1 到 50 之间的整数。', 'warn');
-      if (includedImages.length) return state.showToast('自动创作暂不读取参考图附件。请先在对话中提取画风或角色，再开启自动创作。', 'warn');
+      if (includedImages.some((item) => !item.shotId && !item.dataBase64)) {
+        return state.showToast('参考图还在编码中，请稍候再开始。', 'info');
+      }
       if (positive || negative) return state.showToast('请将提示词要求写入对话，清空本轮固定提示词后开始自动创作。', 'warn');
       void state.createAutoCreation(promptText, count, {
         mode: autoMode, width, height, steps, cfg,
         pipelineMode: (plan ? plan.second : twoStage) ? 'two_stage_hires' : 'single_pass',
         composition: plan ?? null,
         checklistFile: mergeChecklistDocuments(draftDocuments),
+        attachments: includedImages.length ? includedImages : undefined,
       });
       return;
     }

@@ -1,5 +1,5 @@
 import type { ContextSource } from '@/lib/creativeMemory';
-import type { CharacterCard, Composition, DocumentAttachment, LoraSelection, PipelineMode } from '@/types/studio';
+import type { CharacterCard, Composition, DocumentAttachment, LoraSelection, PipelineMode, ReferenceAttachment } from '@/types/studio';
 import type { ShotConcept, SlotSourceKind, FeatureKey } from '@/types/taste';
 
 export interface MicroBatchSeed {
@@ -70,6 +70,8 @@ export interface AutoCreationSettingsSnapshot {
   inheritedCardIds: string[];
   memoryInstructions?: string[];
   researchBrief?: string;
+  referenceBrief?: string;
+  crossSessionAvoids?: string[];
   recentRequests?: string[];
   cardSnapshot: Omit<CharacterCard, 'avatarUrl'>[];
 }
@@ -85,6 +87,7 @@ export interface AutoCreationCreateOptions {
   requirePlan?: boolean;
   mode?: AutoCreationMode;
   checklistFile?: DocumentAttachment;
+  attachments?: ReferenceAttachment[];
 }
 
 export interface AutoCreationPlanItem {

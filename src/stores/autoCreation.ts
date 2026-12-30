@@ -1,18 +1,22 @@
+import type { ImageContent } from '@earendil-works/pi-ai';
 import { approveAgentAction, agentApprovalDenied } from '@/lib/agentPermissions';
 import {
   allocateExploreSlots,
+  buildCrossSessionExploreLedger,
   buildSeriesBibleFallback,
   shouldEarlyAbortBatch,
   validateAdjacentActs,
 } from '@/lib/autoCreationEngine';
 import { compileGenomeForMode, syncStatsIntoGenome } from '@/lib/aestheticGenome';
 import { computeSlotPreferencePriors } from '@/lib/aestheticMemory';
-import { inferCheckpointFamily, stripCardPrefixes } from '@/lib/tasteVocab';
-import { planSeriesBible } from '@/lib/studioAgent';
+import { featureValueLabel, inferCheckpointFamily, stripCardPrefixes } from '@/lib/tasteVocab';
+import { extractAutoCreationReferenceBrief, planSeriesBible } from '@/lib/studioAgent';
 import type { AutoCreationLedgerEntry, MicroBatchSeed, SeriesBible } from '@/types/autoCreation';
+import type { ReferenceAttachment } from '@/types/studio';
 import { isLoopbackEndpoint } from '@/lib/comfyOutput';
 import { formatFileSize } from '@/lib/documentAttachments';
 import { creativeMemoryInstructions, NEW_CREATION_EXCLUDED } from '@/lib/creativeMemory';
+import { encodeImageUrl, encodeSessionRef, encodeShotReference, getCachedEncodedAttachment } from '@/lib/imageEncoding';
 import { updateSessionDraft } from '@/stores/draftImages';
 import { aestheticAdvice, aestheticInstructions, researchTaste } from '@/lib/aestheticMemory';
 import { webSearchCapability } from '@/lib/webSearch';
@@ -21,7 +25,7 @@ import { asksForWebSearch } from '@/skills/intent';
 import { skill } from '@/skills';
 import { activeStack } from '@/lib/loraEvidence';
 import { needsPlanConfirmation, nextStablePlanItemId, normalizePlanItems, requestedImageSizes, selectNextPlanItem, validatePlanForConfirm, reconcilePlanAfterRestart } from '@/lib/autoCreationPlanner';
-import { getLlmSettings } from '@/lib/tauri-ipc';
+import { getLlmSettings, isTauriRuntime, saveSessionRef } from '@/lib/tauri-ipc';
 import { clearAutoCreationCacheState, planAutoCreationChecklist, PlanningExhausted } from '@/lib/studioAgent';
 import { resolveMentions } from '@/lib/mentions';
 import { createComfyCapability } from '@/stores/comfyCapability';
@@ -188,6 +192,7 @@ async function planChecklist(run: AutoCreationRun, get: () => StudioState, set: 
           },
         } : {}),
         recentRequests: settings.recentRequests,
+        ...(settings.referenceBrief ? { 参考图提炼简报: settings.referenceBrief } : {}),
         公开技法参考: settings.researchBrief,
         ...(typeof count === 'number' && { targetCount: count }),
         characters: settings.cardSnapshot.map(({ name, kind, triggerWord, appearanceTags, negativeAvoid }) =>
@@ -468,6 +473,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
                   },
                 } : {}),
                 recentRequests: settings?.recentRequests,
+                ...(settings?.referenceBrief ? { referenceBrief: settings.referenceBrief } : {}),
                 targetCount,
                 cards: (settings?.cardSnapshot ?? []).map((c) => ({ name: c.name, kind: c.kind, triggerWord: c.triggerWord, appearanceTags: c.appearanceTags })),
               }, controller.signal)
@@ -493,6 +499,9 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
       let allocatedSlot: ReturnType<typeof allocateExploreSlots>[number] | undefined;
       let pendingBatchSlots: ReturnType<typeof allocateExploreSlots> | undefined;
       let currentSeed: MicroBatchSeed | undefined;
+      const recentCrossSession = run.mode === 'explore'
+        ? buildCrossSessionExploreLedger(state.shots, run.sessionId, 24)
+        : undefined;
       if (run.mode === 'explore') {
         if (shouldEarlyAbortBatch(run, state.shots)) {
           microBatchSeeds = [];
@@ -516,7 +525,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           };
         } else {
           const batchSize = Math.min(5, remainingCount);
-          const allocated = allocateExploreSlots(conceptLedger, batchSize, { mode: 'explore', priors });
+          const allocated = allocateExploreSlots(conceptLedger, batchSize, { mode: 'explore', priors, recentCrossSession });
           allocatedSlot = allocated[0];
           if (remainingCount >= 3) pendingBatchSlots = allocated;
         }
@@ -531,6 +540,9 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           requestedSizes: groupRequestedSizes,
           itemRequestedSizes: itemRequestedSizes.length ? itemRequestedSizes : undefined,
           conceptLedger,
+          crossSessionLedger: recentCrossSession,
+          crossSessionAvoids: settings?.crossSessionAvoids,
+          referenceBrief: settings?.referenceBrief,
           allocatedSlot,
           pendingBatchSlots,
           currentSeed,
@@ -855,9 +867,10 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
   createAutoCreation: async (request, count, options?: AutoCreationCreateOptions) => {
     const state = get();
     const checklistFile = options?.checklistFile;
+    const attachments = options?.attachments ?? [];
     const trimmed = request.trim();
-    if (!trimmed && !checklistFile) return;
-    const displayRequest = trimmed || checklistFile?.previewTitle || checklistFile?.name || '';
+    if (!trimmed && !checklistFile && attachments.length === 0) return;
+    const displayRequest = trimmed || checklistFile?.previewTitle || checklistFile?.name || (attachments.length ? '参考图自动创作' : '');
     const mentionSource = [trimmed, checklistFile?.content].filter(Boolean).join('\n');
     if (getWebSearchMode() === 'off' && asksForWebSearch(trimmed)) {
       state.showToast('联网已关闭，可在输入框的地球菜单中开启。', 'info');
@@ -877,12 +890,14 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       scope: `AI 将根据你的需求逐张设计并提交${count === 'checklist' ? '清单中的全部任务' : count === 'continuous' ? '不限数量' : `最多 ${count} 张`}到本机 ComfyUI。任务运行期间不会逐张再次询问。`,
       session: session.title,
       requiresApproval: true,
-      parameters: checklistFile
+      parameters: checklistFile || attachments.length
         ? {
             数量: count,
-            清单文件: `${checklistFile.name}（${checklistFile.lineCount} 行 · ${formatFileSize(checklistFile.sizeBytes)}）`,
-            ...(checklistFile.localPath ? { 本机路径: checklistFile.localPath } : {}),
+            ...(checklistFile ? { 清单文件: `${checklistFile.name}（${checklistFile.lineCount} 行 · ${formatFileSize(checklistFile.sizeBytes)}）` } : {}),
+            ...(checklistFile?.localPath ? { 本机路径: checklistFile.localPath } : {}),
+            ...(attachments.length ? { 参考图: `${attachments.length} 张（开跑前仅分析一次并冻结简报）` } : {}),
             ...(trimmed ? { 补充要求: trimmed } : {}),
+            ...(!trimmed && !checklistFile ? { 需求: displayRequest } : {}),
           }
         : { 数量: count, 需求: trimmed },
     })) {
@@ -933,6 +948,19 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       .map((message) => message.content.replace(/^自动创作 · [^\n]*\n?/, '').trim().slice(0, 600))
       .filter(Boolean)
       .slice(-8);
+    const crossSessionAvoids = runMode === 'explore'
+      ? buildCrossSessionExploreLedger(state.shots, session.id, 24)
+          .slice(-12)
+          .map((entry) => [
+            entry.concept.cameraAngle ? featureValueLabel('camera_angle', entry.concept.cameraAngle) : '',
+            entry.concept.shotSize ? featureValueLabel('shot_size', entry.concept.shotSize) : '',
+            entry.concept.layout ? featureValueLabel('layout', entry.concept.layout) : '',
+            entry.concept.timeOfDay ? featureValueLabel('time_of_day', entry.concept.timeOfDay) : '',
+            entry.concept.scene ? entry.concept.scene.slice(0, 24) : '',
+          ].filter(Boolean).join('/'))
+          .filter(Boolean)
+      : [];
+    const strippedAttachments: ReferenceAttachment[] = attachments.map(({ dataBase64: _b64, ...rest }) => rest);
     const dimensions = project?.pinnedContext?.dimensions;
     const width = options ? options.width : Number(state.composerOverridesDraft.width) || Number(dimensions?.width);
     const height = options ? options.height : Number(state.composerOverridesDraft.height) || Number(dimensions?.height);
@@ -942,7 +970,9 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
       userMessageIds: [`msg_user_${id}`],
       request: displayRequest,
       ...(checklistFile ? { checklistFile } : {}),
-      mode: runMode, count, planConfirmed: needsPlan ? false : undefined, status: needsPlan || research !== 'none' ? 'planning' : 'running', createdAt: new Date().toISOString(),
+      mode: runMode, count, planConfirmed: needsPlan ? false : undefined,
+      status: attachments.length > 0 || needsPlan || research !== 'none' ? 'planning' : 'running',
+      createdAt: new Date().toISOString(),
       completedCount: 0, shotIds: [], conceptLedger: [],
       settings: {
         comfyEndpoint: state.comfyEndpoint,
@@ -962,13 +992,14 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
         inheritedCardIds: state.inheritedCardIds,
         memoryInstructions,
         recentRequests,
+        ...(crossSessionAvoids.length ? { crossSessionAvoids } : {}),
         cardSnapshot,
       },
     };
     const countLabel = count === 'checklist' ? '按清单完成' : count === 'continuous' ? '持续生成' : `${count} 张`;
     set((current) => ({
-      ...(current.activeSessionId === session.id && current.autoCreationOpen && (current.composerDraft.trim() === trimmed || checklistFile)
-        ? { composerDraft: '', draftDocuments: [], autoCreationOpen: false } : {}),
+      ...(current.activeSessionId === session.id && current.autoCreationOpen && (current.composerDraft.trim() === trimmed || checklistFile || attachments.length > 0)
+        ? { composerDraft: '', draftDocuments: [], draftAttachments: [], autoCreationOpen: false } : {}),
       ...updateSessionDraft(current, session.id, (draft) =>
         draft.excludedContext.length === NEW_CREATION_EXCLUDED.length &&
         NEW_CREATION_EXCLUDED.every((key) => draft.excludedContext.includes(key))
@@ -982,11 +1013,125 @@ export const createAutoCreationSlice: StudioSliceCreator<AutoCreationSlice> = (s
           role: 'user',
           content: trimmed ? `自动创作 · ${countLabel}\n${trimmed}` : `自动创作 · ${countLabel}`,
           ...(checklistFile ? { documents: [checklistFile] } : {}),
+          ...(strippedAttachments.length ? { attachments: strippedAttachments } : {}),
           timestamp: formatTimestamp(),
         },
-        { id: messageId, sessionId: session.id, role: 'assistant', content: research !== 'none' ? '正在核对创作资料…' : needsPlan ? '正在整理素材清单…' : '正在准备自动创作…', timestamp: formatTimestamp(), toolSteps: [] },
+        {
+          id: messageId,
+          sessionId: session.id,
+          role: 'assistant',
+          content: attachments.length > 0
+            ? '正在分析参考图视觉特征…'
+            : research !== 'none'
+              ? '正在核对创作资料…'
+              : needsPlan
+                ? '正在整理素材清单…'
+                : '正在准备自动创作…',
+          timestamp: formatTimestamp(),
+          toolSteps: [],
+        },
       ],
     }));
+    if (attachments.length > 0) {
+      const controller = new AbortController();
+      planningControllers.set(id, controller);
+      try {
+        const route = await getLlmSettings();
+        if (!route) throw new Error('请先在设置中选择支持看图的对话模型。');
+        const persistedRefMap = new Map<string, string>();
+        let imageContents: ImageContent[] = await Promise.all(attachments.map(async (item) => {
+          const cached = getCachedEncodedAttachment(item.id);
+          let encoded = item.dataBase64 && item.mimeType
+            ? { dataBase64: item.dataBase64, mimeType: item.mimeType }
+            : cached;
+          if (!encoded) {
+            if (item.persistedRefPath && isTauriRuntime()) {
+              encoded = await encodeSessionRef(item.persistedRefPath);
+            } else if (item.shotId) {
+              const shot = get().shots.find((entry) => entry.id === item.shotId);
+              if (!shot) throw new Error(`参考图「${item.name}」已不在图库。`);
+              encoded = await encodeShotReference(shot);
+            } else {
+              encoded = await encodeImageUrl(item.previewUrl);
+            }
+          }
+          if (!item.persistedRefPath && isTauriRuntime() && encoded.dataBase64) {
+            try {
+              const binary = atob(encoded.dataBase64);
+              const bytes = new Array<number>(binary.length);
+              for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+              const ext = encoded.mimeType === 'image/png'
+                ? 'png'
+                : encoded.mimeType === 'image/webp'
+                  ? 'webp'
+                  : 'jpg';
+              const saved = await saveSessionRef(session.id, item.id, bytes, ext);
+              if (typeof saved === 'string' && saved) persistedRefMap.set(item.id, saved);
+            } catch {
+              // Keep running against minimal mock fixtures.
+            }
+          }
+          return { type: 'image' as const, data: encoded.dataBase64, mimeType: encoded.mimeType };
+        }));
+        if (imageContents.length >= 2) {
+          const totalBase64 = imageContents.reduce((sum, img) => sum + img.data.length, 0);
+          if (totalBase64 > 450_000) {
+            imageContents = await Promise.all(imageContents.map(async (img) => {
+              try {
+                const shrunk = await encodeImageUrl(`data:${img.mimeType};base64,${img.data}`, 768, false, false, false, 0.78);
+                return { type: 'image' as const, data: shrunk.dataBase64, mimeType: shrunk.mimeType };
+              } catch {
+                return img;
+              }
+            }));
+          }
+        }
+        if (persistedRefMap.size > 0) {
+          const userMsgId = `msg_user_${id}`;
+          set((s) => ({
+            messages: s.messages.map((message) =>
+              message.id === userMsgId && message.attachments
+                ? { ...message, attachments: message.attachments.map((att) => persistedRefMap.has(att.id) ? { ...att, persistedRefPath: persistedRefMap.get(att.id) } : att) }
+                : message,
+            ),
+          }));
+        }
+        const referenceBrief = await extractAutoCreationReferenceBrief(
+          route,
+          state.llmReasoning[route.id],
+          imageContents,
+          attachments.map((item, idx) => ({ index: idx + 1, name: item.name, role: item.role })),
+          displayRequest,
+          runMode,
+          controller.signal,
+          (content) => set((s) => ({
+            messages: s.messages.map((m) => m.id === messageId ? { ...m, content } : m),
+          })),
+        );
+        if (controller.signal.aborted) return;
+        run = {
+          ...run,
+          status: needsPlan || research !== 'none' ? 'planning' : 'running',
+          settings: { ...run.settings!, referenceBrief },
+        };
+        set((s) => ({
+          autoCreationRuns: s.autoCreationRuns.map((item) => item.id === id ? run : item),
+          messages: s.messages.map((m) => m.id === messageId
+            ? { ...m, content: research !== 'none' ? '正在核对创作资料…' : needsPlan ? '正在整理素材清单…' : '已完成参考图分析，开始准备自动创作…' }
+            : m),
+        }));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        set((s) => ({
+          autoCreationRuns: s.autoCreationRuns.map((item) => item.id === id ? { ...item, status: 'failed', error: detail } : item),
+          messages: s.messages.map((m) => m.id === messageId ? { ...m, content: detail, isError: true } : m),
+        }));
+        return;
+      } finally {
+        if (planningControllers.get(id) === controller) planningControllers.delete(id);
+      }
+    }
     if (research !== 'none') {
       const controller = new AbortController();
       planningControllers.set(id, controller);

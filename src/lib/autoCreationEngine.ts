@@ -1,4 +1,4 @@
-import { featureValueLabel, normalizeSlotValue } from '@/lib/tasteVocab';
+import { extractAllVocabFeatures, featureValueLabel, normalizeSlotValue } from '@/lib/tasteVocab';
 import type { AutoCreationLedgerEntry, AutoCreationRun, SeriesBible, SeriesBibleAct } from '@/types/autoCreation';
 import type { CharacterCard, ShotItem } from '@/types/studio';
 import type { FeatureKey, SlotSourceKind } from '@/types/taste';
@@ -18,8 +18,64 @@ const EXPLORE_AXES: Array<{ key: FeatureKey; values: string[] }> = [
 ];
 
 /**
+ * Extracts abstract framing slots (and optional concept scene/action only — never raw style/character prompts)
+ * from recent shots in other sessions so explore mode avoids repeating compositions across sessions
+ * without leaking foreign session styles.
+ */
+export function buildCrossSessionExploreLedger(
+  shots: ShotItem[],
+  currentSessionId?: string,
+  limit = 24,
+): AutoCreationLedgerEntry[] {
+  const candidates = shots
+    .filter((shot) =>
+      shot.status !== 'generating' &&
+      !shot.recipe?.refinement &&
+      (!currentSessionId || shot.sessionId !== currentSessionId),
+    )
+    .slice(0, limit)
+    .reverse();
+
+  return candidates.map((shot, idx) => {
+    const vocab = new Map<FeatureKey, string>();
+    const rawPositive = shot.recipe?.positive ?? '';
+    if (rawPositive) {
+      for (const hit of extractAllVocabFeatures(rawPositive)) {
+        if (!vocab.has(hit.key)) vocab.set(hit.key, hit.value);
+      }
+    }
+    const cameraAngle = normalizeSlotValue('camera_angle', shot.concept?.cameraAngle) ?? vocab.get('camera_angle');
+    const shotSize = normalizeSlotValue('shot_size', shot.concept?.shotSize) ?? vocab.get('shot_size');
+    const layout = normalizeSlotValue('layout', shot.concept?.layout) ?? vocab.get('layout');
+    const timeOfDay = normalizeSlotValue('time_of_day', shot.concept?.timeOfDay) ?? vocab.get('time_of_day');
+    return {
+      shotId: shot.id,
+      index: idx + 1,
+      concept: {
+        title: shot.concept?.title ?? '',
+        scene: shot.concept?.scene ?? '',
+        cameraAngle,
+        shotSize,
+        layout,
+        actionProp: shot.concept?.actionProp ?? '',
+        timeOfDay,
+      },
+    };
+  }).filter((entry) =>
+    Boolean(
+      entry.concept.cameraAngle ||
+      entry.concept.shotSize ||
+      entry.concept.layout ||
+      entry.concept.timeOfDay ||
+      entry.concept.scene,
+    ),
+  );
+}
+
+/**
  * Largest-remainder orthogonal slot allocator with hard share caps (explore: <= 35%, series: <= 50%).
- * Forbids consecutive same value on any axis and prevents repeating (camera_angle, shot_size) within last 4 shots.
+ * Separates current-run share caps from cross-session fractional cooldown and adds bounded jitter in explore mode
+ * so new sessions diverge instead of repeating the same deterministic framing sequence.
  */
 export function allocateExploreSlots(
   ledger: AutoCreationLedgerEntry[],
@@ -29,21 +85,53 @@ export function allocateExploreSlots(
     priors?: Partial<Record<FeatureKey, Record<string, number>>>;
     lambda?: number;
     maxShare?: number;
+    rng?: () => number;
+    jitter?: number;
+    recentCrossSession?: AutoCreationLedgerEntry[];
   },
 ): AllocatedSlot[] {
   const mode = options?.mode ?? 'explore';
   const lambda = options?.lambda ?? (mode === 'series' ? 0.5 : 0.3);
   const maxShare = options?.maxShare ?? (mode === 'series' ? 0.5 : 0.35);
   const priors = options?.priors ?? {};
+  const rng = options?.rng ?? Math.random;
+  const jitter = options?.jitter ?? (mode === 'explore' ? 0.45 : 0);
+  const crossEntries = (options?.recentCrossSession ?? []).slice(-20);
 
-  const counts = new Map<FeatureKey, Map<string, number>>();
+  const runCounts = new Map<FeatureKey, Map<string, number>>();
+  const cooldownCounts = new Map<FeatureKey, Map<string, number>>();
   const lastValue = new Map<FeatureKey, string>();
   const recentPairs: string[] = [];
 
   for (const { key, values } of EXPLORE_AXES) {
-    const map = new Map<string, number>();
-    for (const v of values) map.set(v, 0);
-    counts.set(key, map);
+    const rMap = new Map<string, number>();
+    const cMap = new Map<string, number>();
+    for (const v of values) {
+      rMap.set(v, 0);
+      cMap.set(v, 0);
+    }
+    runCounts.set(key, rMap);
+    cooldownCounts.set(key, cMap);
+  }
+
+  for (const entry of crossEntries) {
+    const ca = normalizeSlotValue('camera_angle', entry.concept.cameraAngle);
+    const ss = normalizeSlotValue('shot_size', entry.concept.shotSize);
+    const ly = normalizeSlotValue('layout', entry.concept.layout);
+    const td = normalizeSlotValue('time_of_day', entry.concept.timeOfDay);
+    const pairs: Array<[FeatureKey, string | undefined]> = [
+      ['camera_angle', ca],
+      ['shot_size', ss],
+      ['layout', ly],
+      ['time_of_day', td],
+    ];
+    for (const [k, v] of pairs) {
+      if (!v) continue;
+      const cm = cooldownCounts.get(k)!;
+      cm.set(v, (cm.get(v) ?? 0) + 0.5);
+      if (ledger.length === 0) lastValue.set(k, v);
+    }
+    if (ca && ss) recentPairs.push(`${ca}:${ss}`);
   }
 
   for (const entry of ledger) {
@@ -59,8 +147,10 @@ export function allocateExploreSlots(
     ];
     for (const [k, v] of pairs) {
       if (!v) continue;
-      const m = counts.get(k)!;
-      m.set(v, (m.get(v) ?? 0) + 1);
+      const rm = runCounts.get(k)!;
+      const cm = cooldownCounts.get(k)!;
+      rm.set(v, (rm.get(v) ?? 0) + 1);
+      cm.set(v, (cm.get(v) ?? 0) + 1);
       lastValue.set(k, v);
     }
     if (ca && ss) recentPairs.push(`${ca}:${ss}`);
@@ -84,23 +174,27 @@ export function allocateExploreSlots(
   };
 
   const results: AllocatedSlot[] = [];
-  let totalSeen = ledger.length;
+  let totalRunSeen = ledger.length;
+  let totalCooldownSeen = ledger.length + crossEntries.length * 0.5;
 
   for (let i = 0; i < count; i++) {
     const slots: Partial<Record<FeatureKey, string>> = {};
     const labels: Partial<Record<FeatureKey, string>> = {};
     const slotSource: Partial<Record<FeatureKey, SlotSourceKind>> = {};
-    const kNext = totalSeen + 1;
+    const kRun = totalRunSeen + 1;
+    const effectiveK = totalCooldownSeen + 1;
 
     for (const { key, values } of EXPLORE_AXES) {
-      const m = counts.get(key)!;
+      const rm = runCounts.get(key)!;
+      const cm = cooldownCounts.get(key)!;
       const t = targetDist(key, values);
       const prev = lastValue.get(key);
+      const capLimit = kRun >= 12 ? maxShare : maxShare + 0.05;
       const eligible = values.filter((v) => {
         if (v === prev) return false;
-        if (kNext >= 6) {
-          const shareIfPicked = ((m.get(v) ?? 0) + 1) / kNext;
-          if (shareIfPicked > maxShare + 0.05) return false;
+        if (kRun >= 6) {
+          const shareIfPicked = ((rm.get(v) ?? 0) + 1) / kRun;
+          if (shareIfPicked > capLimit) return false;
         }
         if (key === 'shot_size' && slots.camera_angle) {
           const pair = `${slots.camera_angle}:${v}`;
@@ -109,13 +203,15 @@ export function allocateExploreSlots(
         return true;
       });
       const pool = eligible.length ? eligible : values.filter((v) => v !== prev);
-      const picked = pool.sort((a, b) => {
-        const deficitA = (t.get(a) ?? 0) * kNext - (m.get(a) ?? 0);
-        const deficitB = (t.get(b) ?? 0) * kNext - (m.get(b) ?? 0);
-        return deficitB - deficitA;
-      })[0] ?? values[0];
+      const scored = pool.map((v) => ({
+        v,
+        score: (t.get(v) ?? 0) * effectiveK - (cm.get(v) ?? 0) + (jitter > 0 ? (rng() - 0.5) * jitter : 0),
+      }));
+      scored.sort((a, b) => b.score - a.score);
+      const picked = scored[0]?.v ?? values[0];
 
-      m.set(picked, (m.get(picked) ?? 0) + 1);
+      rm.set(picked, (rm.get(picked) ?? 0) + 1);
+      cm.set(picked, (cm.get(picked) ?? 0) + 1);
       lastValue.set(key, picked);
       slots[key] = picked;
       labels[key] = featureValueLabel(key, picked);
@@ -124,7 +220,8 @@ export function allocateExploreSlots(
     if (slots.camera_angle && slots.shot_size) {
       recentPairs.push(`${slots.camera_angle}:${slots.shot_size}`);
     }
-    totalSeen += 1;
+    totalRunSeen += 1;
+    totalCooldownSeen += 1;
     results.push({ slotIndex: i + 1, slots, labels, slotSource });
   }
 

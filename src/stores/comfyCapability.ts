@@ -476,6 +476,9 @@ export function createComfyCapability({
       planItem?: { title: string; promptDraft: string; fixedConstraints: string; variableNotes: string };
       completedPlanItems?: Array<{ title: string; prompt?: string; concept?: ShotConcept }>;
       conceptLedger?: AutoCreationLedgerEntry[];
+      crossSessionLedger?: AutoCreationLedgerEntry[];
+      crossSessionAvoids?: string[];
+      referenceBrief?: string;
       allocatedSlot?: AllocatedSlot;
       pendingBatchSlots?: AllocatedSlot[];
       currentSeed?: MicroBatchSeed;
@@ -531,6 +534,8 @@ export function createComfyCapability({
       // Keep the frozen run prefix separate from per-image state and live score feedback for prompt caching.
       const staticRequest = autoContext && {
         用户需求: autoContext.request,
+        ...(autoContext.referenceBrief ? { 参考图提炼简报: autoContext.referenceBrief } : {}),
+        ...(autoContext.crossSessionAvoids?.length ? { 跨会话近期已抽构图避重: autoContext.crossSessionAvoids } : {}),
         用户指定可选成图尺寸: autoContext.requestedSizes.length ? autoContext.requestedSizes : undefined,
         ...(autoContext.seriesBible && {
           系列总设: {
@@ -582,7 +587,7 @@ export function createComfyCapability({
               msgId,
               autoContext.signal,
             );
-            const freshSeeds = rawSeeds.filter((s) => !isDuplicateMotif(s, autoContext.conceptLedger ?? []));
+            const freshSeeds = rawSeeds.filter((s) => !isDuplicateMotif(s, [...(autoContext.crossSessionLedger ?? []), ...(autoContext.conceptLedger ?? [])]));
             if (freshSeeds.length > 0) {
               newBatchSeeds = freshSeeds;
               effectiveSeed = freshSeeds[0];

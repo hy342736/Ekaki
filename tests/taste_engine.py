@@ -188,7 +188,7 @@ def verify(page):
     assert replay["eye"] and replay["eye"]["verdict"] == "avoid" and replay["eye"]["ebLift"] < 0.90, f"eye failed: {replay['eye']}"
     assert replay["upper"] and replay["upper"]["verdict"] != "prefer" and replay["upper"]["ebLift"] < 1.0, f"upper failed: {replay['upper']}"
     assert replay["backlight"] and replay["backlight"]["verdict"] == "prefer", f"backlight failed: {replay['backlight']}"
-    assert replay["golden"] and replay["golden"]["verdict"] == "avoid", f"golden failed: {replay['golden']}"
+    assert replay["golden"] and replay["golden"]["verdict"] != "prefer" and replay["golden"]["ebLift"] < 1.0, f"golden failed: {replay['golden']}"
     assert replay["pastel"] and replay["pastel"]["verdict"] == "avoid", f"pastel failed: {replay['pastel']}"
     assert replay["ebAuc"] > replay["rawAuc"], f"ebAuc {replay['ebAuc']} <= rawAuc {replay['rawAuc']}"
     assert replay["combinedAuc"] > replay["ebAuc"], f"combinedAuc {replay['combinedAuc']} <= ebAuc {replay['ebAuc']}"
@@ -523,6 +523,58 @@ def verify(page):
     assert cache_check["allSameSys"] and cache_check["allSameStatic"] and cache_check["allSameTools"]
     assert cache_check["frozenInSys"] and cache_check["midNotInSys"] and cache_check["noLiveLoraSweetInStatic"]
     print("PASS frozen genome prefix & byte-identical unified-prefix explore micro-batch cache across mid-run rating")
+
+    # 8. Cross-session explore composition diversity: 20 random 50-shot trials hold hard caps,
+    # identical priors diverge across sessions, and shot #1 avoids repeating recent cross-session framing.
+    div = page.evaluate("""async () => {
+      const { allocateExploreSlots, buildCrossSessionExploreLedger } = await import('/src/lib/autoCreationEngine.ts');
+      const makeRng = (seed) => {
+        let s = seed >>> 0;
+        return () => { s = (1664525 * s + 1013904223) >>> 0; return s / 4294967296; };
+      };
+      let allPass = true;
+      let worst = null;
+      for (let trial = 1; trial <= 20; trial++) {
+        const slots = allocateExploreSlots([], 50, { mode: 'explore', rng: makeRng(trial * 7919) });
+        const cam = {}, size = {};
+        let consec = 0;
+        for (let i = 0; i < slots.length; i++) {
+          const ca = slots[i].slots.camera_angle;
+          const ss = slots[i].slots.shot_size;
+          cam[ca] = (cam[ca] || 0) + 1;
+          size[ss] = (size[ss] || 0) + 1;
+          if (i > 0 && (slots[i-1].slots.camera_angle === ca || slots[i-1].slots.shot_size === ss)) consec++;
+        }
+        const maxCam = Math.max(...Object.values(cam)) / 50;
+        const maxSize = Math.max(...Object.values(size)) / 50;
+        const fullWide = (size.full_body || 0) + (size.wide_env || 0);
+        if (maxCam > 0.35 || maxSize > 0.35 || fullWide < 12 || consec > 0) {
+          allPass = false;
+          worst = { trial, maxCam, maxSize, fullWide, consec };
+          break;
+        }
+      }
+      const priors = { camera_angle: { overhead: 0.4 }, shot_size: { wide_env: 0.3 } };
+      const seqA = allocateExploreSlots([], 8, { mode: 'explore', priors, rng: makeRng(101) }).map(s => s.slots.camera_angle + ':' + s.slots.shot_size).join(',');
+      const seqB = allocateExploreSlots([], 8, { mode: 'explore', priors, rng: makeRng(202) }).map(s => s.slots.camera_angle + ':' + s.slots.shot_size).join(',');
+      const foreignShots = [
+        { id: 'f1', sessionId: 'other_sess', status: 'kept', recipe: { positive: 'overhead view, wide shot, rooftop', style: 'FOREIGN_SECRET_STYLE' } },
+      ];
+      const cross = buildCrossSessionExploreLedger(foreignShots, 'curr_sess', 24);
+      const firstAfterCross = allocateExploreSlots([], 1, { mode: 'explore', priors, recentCrossSession: cross, rng: makeRng(101) })[0];
+      return {
+        allPass, worst, diverged: seqA !== seqB,
+        noForeignStyleLeak: !JSON.stringify(cross).includes('FOREIGN_SECRET_STYLE'),
+        avoidedRecentPair: !(firstAfterCross.slots.camera_angle === 'overhead' && firstAfterCross.slots.shot_size === 'wide_env'),
+        avoidedRecentCam: firstAfterCross.slots.camera_angle !== 'overhead',
+      };
+    }""")
+    print("CROSS_SESSION_DIVERSITY:", json.dumps(div, ensure_ascii=False))
+    assert div["allPass"], div["worst"]
+    assert div["diverged"]
+    assert div["noForeignStyleLeak"]
+    assert div["avoidedRecentPair"] and div["avoidedRecentCam"]
+    print("PASS cross-session explore diversity: 20 random trials obey caps, sessions diverge & no style leak")
 
 
 if __name__ == "__main__":

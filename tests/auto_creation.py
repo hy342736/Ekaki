@@ -866,6 +866,93 @@ def verify(page):
     page.wait_for_function("lastRun().status === 'completed' && lastRun().completedCount === 3", timeout=8000)
     print("PASS #18 auto-creation retries transient decoding errors 5x, recovers, pauses on exhaust and resumes cleanly")
 
+    # Regression check for #19 (Scheme A): auto-creation accepts reference images, analyzes ONCE via reference_visual_brief,
+    # freezes referenceBrief identically across shots in staticRequest without resending image bytes or storing base64 in settings.
+    page.evaluate(r"""() => {
+      store.getState().createNewSession();
+      store.setState({
+        comfyEndpoint: 'http://127.0.0.1:8188',
+        comfyConnected: true,
+        selectedComfyWorkflow: '内置：Anima',
+        excludedContext: [],
+        freshMix: undefined,
+        agentPermissionMode: 'full',
+        autoCreationOpen: true,
+      });
+      window.refBriefCalls = [];
+      window.refCompileCalls = [];
+      const prevInvoke = __TAURI_INTERNALS__.invoke;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'check_comfy_health') {
+          return { connected: true, endpoint: 'http://127.0.0.1:8188', managed_by_ekaki: false, comfy_version: '0.3.0' };
+        }
+        if (cmd === 'inspect_workflow_topology') {
+          throw new Error('mock topology unavailable');
+        }
+        if (cmd !== 'fetch_llm_completion') return prevInvoke(cmd, args);
+        const { channel, request } = args;
+        const body = request.body;
+        const isRefBrief = body.tools?.some(t => t.function?.name === 'reference_visual_brief');
+        if (isRefBrief) {
+          refBriefCalls.push(body);
+          const params = {
+            styleCues: 'expressive dry brushwork, rough teal-pink rim light, textured paper grain',
+            compositionGuardrails: '严禁照抄参考图机位、姿势与背景构图，每张必须更换新视角和场景。',
+            summary: '已提取粗笔触与冷暖边缘光，排除原图构图。',
+          };
+          const chunk = { id: 'rb1', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+            choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'trb1', type: 'function', function: { name: 'reference_visual_brief', arguments: JSON.stringify(params) } }] }, finish_reason: 'tool_calls' }] };
+          channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+          channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n') });
+          channel.onmessage({ type: 'done' });
+          return;
+        }
+        if (body.tools?.some(t => t.function?.name === 'compiled_prompt')) {
+          refCompileCalls.push(body);
+          const idx = refCompileCalls.length;
+          const params = { positive: 'fresh scene ' + idx + ', expressive dry brushwork', negative: 'bad', steps: 20, cfg: 4, loras: [] };
+          const chunk = { id: 'rc' + idx, object: 'chat.completion.chunk', created: 1, model: 'fixture',
+            choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'trc' + idx, type: 'function', function: { name: 'compiled_prompt', arguments: JSON.stringify(params) } }] }, finish_reason: 'tool_calls' }] };
+          channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+          channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n') });
+          channel.onmessage({ type: 'done' });
+          return;
+        }
+        return prevInvoke(cmd, args);
+      };
+    }""")
+    page.locator('input[accept="image/*"][multiple]').set_input_files("public/atelier-cover.webp")
+    page.wait_for_function("store.getState().draftAttachments[0]?.dataBase64")
+    mode.select_option("explore")
+    page.get_by_label("自动创作数量").select_option("custom")
+    page.get_by_label("自定义生成数量").fill("2")
+    page.get_by_label("Ekaki 对话输入框").fill("重点还原这种笔触，不要和原图构图一样")
+    page.get_by_role("button", name="开始自动创作", exact=True).click()
+    page.wait_for_function("lastRun()?.status === 'running' && !!lastRun().currentShotId", timeout=10000)
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().completedCount === 1 && !!lastRun().currentShotId", timeout=10000)
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().status === 'completed'", timeout=10000)
+    assert page.evaluate("""() => {
+      const run = lastRun();
+      const userMsg = store.getState().messages.find(m => m.id === 'msg_user_' + run.id);
+      const refHasImage = JSON.stringify(refBriefCalls[0] ?? '').includes('data:image/');
+      const compileHasNoImage = refCompileCalls.every(c => !JSON.stringify(c).includes('data:image/'));
+      const sameStaticPrefix = refCompileCalls.length >= 2 && refCompileCalls.every(c => c.messages[1].content === refCompileCalls[0].messages[1].content);
+      const briefInStatic = refCompileCalls[0]?.messages[1]?.content.includes('expressive dry brushwork');
+      const noBase64InSettings = !JSON.stringify(run.settings).includes('dataBase64') && !JSON.stringify(run.settings).includes('data:image/');
+      return refBriefCalls.length === 1
+        && refHasImage
+        && compileHasNoImage
+        && sameStaticPrefix
+        && briefInStatic
+        && noBase64InSettings
+        && (userMsg?.attachments?.length ?? 0) === 1
+        && !userMsg?.attachments?.[0]?.dataBase64
+        && store.getState().draftAttachments.length === 0;
+    }"""), page.evaluate("[refBriefCalls.length, refCompileCalls.length, lastRun().settings?.referenceBrief]")
+    print("PASS #19 auto-creation Scheme A reference image: one-time VLM brief, frozen static prefix, zero image resend & no base64 stored")
+
 
 if __name__ == "__main__":
     with sync_playwright() as p:
