@@ -498,15 +498,45 @@ pub(super) async fn read_userdata_workflow(
         .map_err(|_| "无效的 ComfyUI 地址".to_string())?
         .push("userdata")
         .push(&format!("workflows/{workflow_id}"));
-    HttpClientFactory::local(5)?
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| format!("读取 ComfyUI 工作流 {workflow_id} 失败：{error}"))?
-        .text()
-        .await
-        .map_err(|error| format!("读取 ComfyUI 工作流 {workflow_id} 失败：{error}"))
+    let client = HttpClientFactory::local(15)?;
+    let mut last_error = String::new();
+    for attempt in 0..3 {
+        let resp = match client.get(url.clone()).send().await {
+            Ok(resp) => resp,
+            Err(error) => {
+                last_error = format!("读取 ComfyUI 工作流 {workflow_id} 失败：{error}");
+                if attempt < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(300 * (attempt + 1))).await;
+                    continue;
+                }
+                return Err(last_error);
+            }
+        };
+        let status = resp.status();
+        if status.is_server_error() {
+            last_error = format!("读取 ComfyUI 工作流 {workflow_id} 失败：HTTP {status}");
+            if attempt < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(300 * (attempt + 1))).await;
+                continue;
+            }
+            return Err(last_error);
+        }
+        let resp = resp
+            .error_for_status()
+            .map_err(|error| format!("读取 ComfyUI 工作流 {workflow_id} 失败：{error}"))?;
+        match resp.text().await {
+            Ok(text) => return Ok(text),
+            Err(error) => {
+                last_error = format!("读取 ComfyUI 工作流 {workflow_id} 失败：{error}");
+                if attempt < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(300 * (attempt + 1))).await;
+                    continue;
+                }
+                return Err(last_error);
+            }
+        }
+    }
+    Err(last_error)
 }
 
 pub(super) async fn read_workflow_history(endpoint: &str, limit: usize) -> Result<Graph, String> {

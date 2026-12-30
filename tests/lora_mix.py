@@ -889,7 +889,22 @@ def verify_compact_lora_evidence(page):
     assert [(l['filename'], l['weight']) for l in no_people['proposal']['loras']] == [
         (style_lora, 0.6), (light_lora, 1.2)
     ]
-    print("PASS compact list_compatible_loras IDs, single-entry kept runs, inline/ref high-rated examples, negative mixes, exclusions and no-people constraints")
+    # Mistyped subfolder & short ID (L#) resolution preserves canonical filename and reason.
+    light_short_id = next(item['id'] for entries in np_inv['groups'].values() for item in entries if item['filename'] == light_lora)
+    wrong_subdir_style = 'wrong_dir/' + style_lora.split('/')[-1]
+    page.evaluate("""([wrongStyle, lightId]) => {
+      window.picks = [
+        { filename: wrongStyle, weight: 0.55, reason: '目录容错水彩' },
+        { filename: lightId, weight: 1.15, reason: '短编号逆光' },
+      ];
+      store.setState({ selectedLoras: [], removedLoras: [] });
+    }""", [wrong_subdir_style, light_short_id])
+    tolerant = run_inventory('只画无人的海岸线，不要人物')
+    assert [(l['filename'], l['weight'], l.get('reason')) for l in tolerant['proposal']['loras']] == [
+        (style_lora, 0.55, '目录容错水彩'),
+        (light_lora, 1.15, '短编号逆光'),
+    ], tolerant['proposal']['loras']
+    print("PASS compact list_compatible_loras IDs, single-entry kept runs, inline/ref high-rated examples, negative mixes, exclusions, no-people constraints and subfolder/short-ID tolerance")
 
 
 if __name__ == "__main__":

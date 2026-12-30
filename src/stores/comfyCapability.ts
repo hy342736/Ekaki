@@ -28,7 +28,7 @@ import { loraTriggers, syncLoraTriggers } from '@/lib/loraTriggers';
 import { applyRecipeAvoids, loadProjectAvoids } from '@/lib/recipeAvoids';
 import { compilePrompts, defaultCompilerRules, planAutoCreationImage, planAutoCreationMicroBatch, planDailyDraw } from '@/lib/studioAgent';
 import { compileModelRecipe, getLlmSettings, inspectWorkflowTopology, type LlmSettings, type LoraEntry } from '@/lib/tauri-ipc';
-import { chooseLoras, combineLoras, createWorkflowContext, randomSeed, shortCheckpointName, waitForLocalComfy } from '@/stores/comfyWorkflowResolver';
+import { chooseLoras, combineLoras, createWorkflowContext, randomSeed, resolveLoraEntry, shortCheckpointName, waitForLocalComfy } from '@/stores/comfyWorkflowResolver';
 import type { QueuedGeneration, StudioState } from '@/stores/types';
 import type { ChatMessage, DocumentAttachment, LoraSelection, PipelineMode, RecipeData, RecipeProposalVariant, ToolStep } from '@/types/studio';
 
@@ -181,6 +181,7 @@ export function createComfyCapability({
     };
   };
   const inventoriedModels = new Set<string>();
+  const loraIdsByModel = new Map<string, Map<string, string>>();
   const version = reverseStyle && intent !== 'generate' && /(?<!第)([1-4一二两三四])\s*版/.exec(promptBody);
   const styleCount = version ? Number(version[1]) || '一二三四'.indexOf(version[1].replace('两', '二')) + 1 : undefined;
   const redesign = /^(?:.*[。，！!])?\s*(?:请|帮我)?(?:重新设计|换个思路|重做一版)[。！!\s]*$/.test(promptBody)
@@ -427,7 +428,7 @@ export function createComfyCapability({
       if (!direct && state.autoLoras && entries.length && !inventoriedModels.has(inventory.model_id))
         throw new Error('请先调用 list_compatible_loras，按当前画面和底模搭配 LoRA。');
       const planned = !state.autoLoras || (direct && hasCardLoras) ? fixed : direct ? activeLoras
-        : chooseLoras(entries, inventory.model_id, picks ?? [], retainedLoraRuns(loraFeedback(state), state.comfyEndpoint, inventory.model_id));
+        : chooseLoras(entries, inventory.model_id, picks ?? [], retainedLoraRuns(loraFeedback(state), state.comfyEndpoint, inventory.model_id), loraIdsByModel.get(inventory.model_id));
       loras = withLoraTriggers(await ctx.mergeReferencedLoras(modelId, planned, signal), entries);
       if (positive !== undefined) {
         const synced = syncLoraTriggers(positive, loras);
@@ -863,6 +864,7 @@ export function createComfyCapability({
           const availableEntries = Object.values(inventory.groups).flat()
             .filter((entry) => (!noPeople || entry.category !== 'character') && !state.removedLoras.includes(entry.filename));
           const ids = new Map(availableEntries.map(({ filename }, i) => [filename, `L${i + 1}`]));
+          loraIdsByModel.set(inventory.model_id, new Map([...ids.entries()].map(([filename, shortId]) => [shortId, filename])));
           const groups = Object.fromEntries(Object.entries(inventory.groups).map(([category, entries]) => [
             category,
             entries.filter(({ filename }) => ids.has(filename)).map(({ filename, profile, detected_effect, detected_trigger_words }) => ({
@@ -1125,13 +1127,14 @@ export function createComfyCapability({
                 ?? custom?.pipelineMode
                 ?? 'single_pass';
             if (!lockedLoras && variant.loras.length && inventoryError) throw new Error(`${inventoryError}。可先用空组合提交纯提示词方案。`);
+            const idMap = loraIdsByModel.get(inventoryModelId);
             const resolvedLoras = lockedLoras ?? (modelId && !inventoryError && get().comfyConnected
-              ? await ctx.mergeReferencedLoras(modelId, chooseLoras(compatibleEntries, inventoryModelId, variant.loras, runs), signal)
+              ? await ctx.mergeReferencedLoras(modelId, chooseLoras(compatibleEntries, inventoryModelId, variant.loras, runs, idMap), signal)
               : fixed);
 
             const loras = resolvedLoras.map((item) => {
               const entry = compatibleEntries.find((entry) => entry.filename === item.filename);
-              const pick = variant.loras.find((pick) => pick.filename === item.filename);
+              const pick = variant.loras.find((pick) => resolveLoraEntry(compatibleEntries, pick.filename, idMap)?.filename === item.filename);
               const reason = loraConstraint || (item.locked ? '你已固定' : item.reason || pick?.reason?.trim())
                 || entry?.profile.effect || entry?.detected_effect || (pick ? undefined : '来自本轮引用');
               return { ...item, triggers: entry && loraTriggers(entry), reason };

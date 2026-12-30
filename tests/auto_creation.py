@@ -816,6 +816,56 @@ def verify(page):
     }"""), page.evaluate("store.getState().messages.at(-1)")
     print("PASS #17 search_remote_loras satisfies LoRA web search requirement without hitting Exa")
 
+    # Regression check for #18: unattended auto-creation retries transient errors up to 5 times, recovers, and pauses on exhaustion.
+    page.evaluate(r"""() => {
+      store.getState().createNewSession();
+      store.setState({
+        comfyEndpoint: 'http://127.0.0.1:8188',
+        comfyConnected: true,
+        selectedComfyWorkflow: '内置：Anima',
+        excludedContext: [],
+        freshMix: undefined,
+        agentPermissionMode: 'full',
+      });
+      window.transientAutoFailures = 2;
+      window.transientAutoHits = 0;
+      window.jobsBeforeRetryTest = jobs.length;
+      const prevInvoke = __TAURI_INTERNALS__.invoke;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'check_comfy_health') {
+          return { connected: true, endpoint: 'http://127.0.0.1:8188', managed_by_ekaki: false, comfy_version: '0.3.0' };
+        }
+        if (cmd === 'inspect_workflow_topology') {
+          throw new Error('mock topology unavailable');
+        }
+        if (cmd === 'compile_model_recipe' && window.transientAutoFailures > 0) {
+          window.transientAutoFailures--;
+          window.transientAutoHits++;
+          throw new Error('读取 ComfyUI 工作流 krea工作流.json 失败：error decoding response body');
+        }
+        return prevInvoke(cmd, args);
+      };
+    }""")
+    page.evaluate("void store.getState().createAutoCreation('海边暮色测试', 3)")
+    page.wait_for_function("lastRun().status === 'running' && !!lastRun().currentShotId", timeout=15000)
+    assert page.evaluate("transientAutoHits === 2 && jobs.length === jobsBeforeRetryTest + 1"), page.evaluate("[transientAutoHits, jobs.length, jobsBeforeRetryTest, lastRun()]")
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().completedCount === 1 && !!lastRun().currentShotId", timeout=8000)
+    page.evaluate("window.transientAutoFailures = 6; window.transientAutoHits = 0; finish()")
+    page.wait_for_function("lastRun().status === 'paused'", timeout=38000)
+    assert page.evaluate("""() => {
+      const run = lastRun();
+      return transientAutoHits === 6
+        && run.completedCount === 2
+        && (run.error ?? '').includes('自动重试 5 次')
+        && !run.currentShotId;
+    }"""), page.evaluate("[transientAutoHits, lastRun().status, lastRun().completedCount, lastRun().error]")
+    page.evaluate("window.transientAutoFailures = 0; void store.getState().resumeAutoCreation(lastRun().id)")
+    page.wait_for_function("lastRun().status === 'running' && !!lastRun().currentShotId", timeout=8000)
+    page.evaluate("finish()")
+    page.wait_for_function("lastRun().status === 'completed' && lastRun().completedCount === 3", timeout=8000)
+    print("PASS #18 auto-creation retries transient decoding errors 5x, recovers, pauses on exhaust and resumes cleanly")
+
 
 if __name__ == "__main__":
     with sync_playwright() as p:

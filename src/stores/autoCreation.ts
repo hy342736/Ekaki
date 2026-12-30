@@ -33,6 +33,48 @@ const workers = new Set<string>();
 const planningControllers = new Map<string, AbortController>();
 const runApprovedMissingCardLoras = new Map<string, Set<string>>();
 
+const AUTO_RETRY_DELAYS_SEC = [1, 2, 4, 8, 10] as const;
+const NON_RETRYABLE_AUTO_RUN_ERROR =
+  /会话已删除|未选择|未配置|端点已更改|兼容性未确认|未开放|用户拒绝|已停止|禁止远端|\b(?:401|403|404)\b|invalid\s+api\s+key|unauthorized|authentication|permission\s+denied/i;
+
+function shortAutoRetryReason(detail: string): string {
+  const clean = detail.replace(/\s+/g, ' ').trim();
+  if (/decoding response body|unexpected eof|incomplete message|broken pipe/i.test(clean)) return '响应传输中断';
+  if (/timeout|timed out|超时/i.test(clean)) return '请求超时';
+  if (/429|rate limit|too many requests|限流/i.test(clean)) return '触发限流(429)';
+  if (/502|503|504|bad gateway|service unavailable/i.test(clean)) return '上游服务暂时不可用';
+  if (/network|fetch|connection|reset|econn|eof|读取 ComfyUI/i.test(clean)) return 'ComfyUI 连接中断';
+  return clean.slice(0, 60) || '临时故障';
+}
+
+async function sleepRetryBackoff(
+  runId: string,
+  seconds: number,
+  signal: AbortSignal,
+  get: () => StudioState,
+  onTick: (left: number) => void,
+): Promise<boolean> {
+  for (let left = seconds; left > 0; left--) {
+    const run = get().autoCreationRuns.find((item) => item.id === runId);
+    if (signal.aborted || !run || run.status !== 'running') return false;
+    onTick(left);
+    const ok = await new Promise<boolean>((resolve) => {
+      const onAbort = () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      };
+      const timer = window.setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(true);
+      }, 1000);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    if (!ok) return false;
+  }
+  const run = get().autoCreationRuns.find((item) => item.id === runId);
+  return !signal.aborted && run?.status === 'running';
+}
+
 function cleanupRunRuntimeState(runId: string, messageId?: string) {
   runApprovedMissingCardLoras.delete(runId);
   if (messageId) clearAutoCreationCacheState(messageId);
@@ -183,6 +225,7 @@ async function planChecklist(run: AutoCreationRun, get: () => StudioState, set: 
 async function runQueue(runId: string, get: () => StudioState, set: Parameters<StudioSliceCreator<AutoCreationSlice>>[0]) {
   if (workers.has(runId)) return;
   workers.add(runId);
+  let consecutiveFailures = 0;
   try {
     while (true) {
       const state = get();
@@ -215,24 +258,61 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
         }
         if (result === 'cancelled') continue;
         if (result === 'failed') {
-          const detail = '本张生成失败，请检查错误信息后重试或跳过。';
-          if (!run.currentPlanItemId) cleanupRunRuntimeState(runId, run.messageId);
+          if (run.currentPlanItemId) {
+            const detail = '本张生成失败，请检查错误信息后重试或跳过。';
+            set((current) => ({
+              autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+                ? {
+                    ...item,
+                    status: 'paused',
+                    error: detail,
+                    plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId
+                      ? { ...planItem, status: 'failed', error: '本张生成失败。' } : planItem),
+                    currentShotId: undefined,
+                    currentPlanItemId: undefined,
+                  } : item),
+              messages: current.messages.map((message) => message.id === run.messageId
+                ? { ...message, content: detail, isError: true } : message),
+            }));
+            break;
+          }
+          consecutiveFailures += 1;
+          if (consecutiveFailures <= AUTO_RETRY_DELAYS_SEC.length) {
+            const delay = AUTO_RETRY_DELAYS_SEC[consecutiveFailures - 1];
+            const attempt = consecutiveFailures;
+            set((current) => ({
+              autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
+                ? { ...item, currentShotId: undefined } : item),
+            }));
+            const backoff = new AbortController();
+            planningControllers.set(runId, backoff);
+            const proceed = await sleepRetryBackoff(runId, delay, backoff.signal, get, (left) => {
+              set((current) => ({
+                messages: current.messages.map((message) => message.id === run.messageId
+                  ? { ...message, isError: false, content: `本张生成失败 · 自动重试 ${attempt}/5 · ${left} 秒后重试` }
+                  : message),
+              }));
+            });
+            if (planningControllers.get(runId) === backoff) planningControllers.delete(runId);
+            if (!proceed) break;
+            await get().pollHardwareAndComfy().catch(() => {});
+            continue;
+          }
+          const detail = '本张生成连续失败，自动重试 5 次后仍未恢复，任务已暂停（可点击「继续」恢复）。';
           set((current) => ({
             autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
               ? {
                   ...item,
-                  status: item.currentPlanItemId ? 'paused' : 'failed',
+                  status: 'paused',
                   error: detail,
-                  plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId
-                    ? { ...planItem, status: 'failed', error: '本张生成失败。' } : planItem),
                   currentShotId: undefined,
-                  currentPlanItemId: undefined,
                 } : item),
             messages: current.messages.map((message) => message.id === run.messageId
               ? { ...message, content: detail, isError: true } : message),
           }));
           break;
         }
+        consecutiveFailures = 0;
         const completedShot = get().shots.find((shot) => shot.id === run.currentShotId);
         set((current) => ({
           autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId
@@ -547,6 +627,53 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
           continue;
         }
         const detail = error instanceof Error ? error.message : String(error);
+        const retryable = !(error instanceof PlanningExhausted) && !NON_RETRYABLE_AUTO_RUN_ERROR.test(detail);
+        if (retryable) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures <= AUTO_RETRY_DELAYS_SEC.length) {
+            const delay = AUTO_RETRY_DELAYS_SEC[consecutiveFailures - 1];
+            const attempt = consecutiveFailures;
+            const brief = shortAutoRetryReason(detail);
+            set((current) => ({
+              autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId ? {
+                ...item,
+                currentShotId: undefined,
+                currentPlanItemId: undefined,
+                plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId && planItem.status === 'running'
+                  ? { ...planItem, status: 'pending' } : planItem),
+              } : item),
+            }));
+            const backoff = new AbortController();
+            planningControllers.set(runId, backoff);
+            const proceed = await sleepRetryBackoff(runId, delay, backoff.signal, get, (left) => {
+              set((current) => ({
+                messages: current.messages.map((message) => message.id === run.messageId
+                  ? { ...message, isError: false, content: `自动创作中断（${brief}）· 自动重试 ${attempt}/5 · ${left} 秒后重试` }
+                  : message),
+              }));
+            });
+            if (planningControllers.get(runId) === backoff) planningControllers.delete(runId);
+            if (!proceed) break;
+            await get().pollHardwareAndComfy().catch(() => {});
+            continue;
+          }
+          const exhaustedDetail = `自动创作连续失败，自动重试 5 次后仍未恢复，已暂停（可点击「继续」恢复）。原因：${detail}`;
+          set((current) => ({
+            autoCreationRuns: current.autoCreationRuns.map((item) => item.id === runId && item.status !== 'stopped' && item.status !== 'stopping'
+              ? {
+                ...item,
+                status: 'paused',
+                error: exhaustedDetail,
+                plan: item.plan?.map((planItem) => planItem.id === item.currentPlanItemId
+                  ? { ...planItem, status: 'failed', error: detail } : planItem),
+                currentShotId: undefined,
+                currentPlanItemId: undefined,
+              } : item),
+            messages: current.messages.map((message) => message.id === run.messageId
+              ? { ...message, content: exhaustedDetail, isError: true } : message),
+          }));
+          break;
+        }
         if (!currentRun.currentPlanItemId && !(error instanceof PlanningExhausted)) {
           cleanupRunRuntimeState(runId, currentRun.messageId);
         }

@@ -982,6 +982,10 @@ pub async fn fetch_llm_completion(
         }
         match outgoing.send().await {
             Ok(resp) => {
+                if attempt == 0 && matches!(resp.status().as_u16(), 502 | 503 | 504) {
+                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                    continue;
+                }
                 sent_response = Some(resp);
                 break;
             }

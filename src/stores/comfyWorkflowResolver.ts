@@ -98,13 +98,61 @@ export async function waitForLocalComfy(
   throw new Error('ComfyUI 未在 90 秒内就绪，请检查启动日志');
 }
 
+function normalizeLoraKey(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').toLowerCase();
+}
+
+function loraBasename(raw: string): string {
+  const norm = normalizeLoraKey(raw);
+  return norm.split('/').pop() ?? norm;
+}
+
+function stripLoraExt(base: string): string {
+  return base.replace(/\.(?:safetensors|ckpt|pt)$/i, '');
+}
+
+export function resolveLoraEntry(
+  entries: LoraEntry[],
+  requested: string,
+  idMap?: ReadonlyMap<string, string>,
+): LoraEntry | undefined {
+  const trimmed = requested.trim();
+  if (!trimmed) return undefined;
+  const mapped = idMap?.get(trimmed) ?? idMap?.get(trimmed.toUpperCase());
+  const target = mapped ?? trimmed;
+  const exact = entries.find((item) => item.filename === target);
+  if (exact) return exact;
+  const targetNorm = normalizeLoraKey(target);
+  const normalized = entries.find((item) => normalizeLoraKey(item.filename) === targetNorm);
+  if (normalized) return normalized;
+  const targetBase = loraBasename(target);
+  const targetStem = stripLoraExt(targetBase);
+  const byBase = entries.filter((item) => loraBasename(item.filename) === targetBase);
+  if (byBase.length === 1) return byBase[0];
+  const byStem = entries.filter((item) => stripLoraExt(loraBasename(item.filename)) === targetStem);
+  if (byStem.length === 1) return byStem[0];
+  return undefined;
+}
+
 export function chooseLoras(entries: LoraEntry[], modelId: string,
-  picks: { filename: string; weight?: number }[], runs: RetainedLoraRuns): LoraSelection[] {
+  picks: { filename: string; weight?: number }[], runs: RetainedLoraRuns,
+  idMap?: ReadonlyMap<string, string>): LoraSelection[] {
   const preferredWeight = (entry: LoraEntry) => entry.profile.recommended_weights[modelId]
     ?? runs.get(entry.filename)?.find((run) => !run.paired_with.length && (!run.rating || run.rating >= 4))?.weight;
   return picks.map((pick): LoraSelection => {
-    const entry = entries.find((item) => item.filename === pick.filename);
-    if (!entry) throw new Error(`LoRA「${pick.filename}」与当前底模（${modelId}）的兼容性未确认。`);
+    const entry = resolveLoraEntry(entries, pick.filename, idMap);
+    if (!entry) {
+      const needle = stripLoraExt(loraBasename(pick.filename));
+      const hints = entries
+        .filter((item) => {
+          const stem = stripLoraExt(loraBasename(item.filename));
+          return needle.length >= 3 && (stem.includes(needle) || needle.includes(stem));
+        })
+        .slice(0, 3)
+        .map((item) => item.filename);
+      const hintText = hints.length ? ` 相近候选：${hints.join('、')}` : '';
+      throw new Error(`LoRA「${pick.filename}」与当前底模（${modelId}）的兼容性未确认。${hintText}`);
+    }
     return { filename: entry.filename, category: entry.category, enabled: true,
       weight: pick.weight ?? preferredWeight(entry) ?? 0.75 };
   });
