@@ -251,29 +251,35 @@ def verify(page):
     page.evaluate("store.getState().abortAgentTurn()")
     page.wait_for_function("codingCalls.kill.length === 1 && !store.getState().agentControllers.size")
 
-    # Test full mode STILL forces approval for run_local_command (with high-risk + remote warnings) and write_local_file.
+    # Test auto mode STILL shows approval with high-risk + remote warnings for run_local_command.
     page.evaluate("""() => {
-      store.setState({ agentPermissionMode: 'full', comfyEndpoint: 'http://198.51.100.2:8188' });
+      store.setState({ agentPermissionMode: 'auto', comfyEndpoint: 'http://198.51.100.2:8188' });
       scriptedTurns.push({ tool: 'run_local_command', args: { command: 'Remove-Item -Recurse C:\\\\temp\\\\foo', cwd: 'D:\\\\Ekaki' } });
     }""")
     page.evaluate("void store.getState().sendChatPrompt('删除临时目录')")
-    full_cmd_dialog = page.get_by_role("dialog", name="执行本机终端命令")
-    expect(full_cmd_dialog).to_be_visible()
-    expect(full_cmd_dialog.get_by_text("当前 ComfyUI 为远端地址")).to_be_visible()
-    expect(full_cmd_dialog.get_by_text("检测到高危或不可逆删除")).to_be_visible()
-    full_cmd_dialog.get_by_role("button", name="拒绝", exact=True).click()
+    auto_cmd_dialog = page.get_by_role("dialog", name="执行本机终端命令")
+    expect(auto_cmd_dialog).to_be_visible()
+    expect(auto_cmd_dialog.get_by_text("当前 ComfyUI 为远端地址")).to_be_visible()
+    expect(auto_cmd_dialog.get_by_text("检测到高危或不可逆删除")).to_be_visible()
+    auto_cmd_dialog.get_by_role("button", name="拒绝", exact=True).click()
     page.wait_for_function("!store.getState().agentControllers.size")
     assert page.evaluate("codingCalls.run === 2")
 
+    # Test full mode executes run_local_command and write_local_file directly without approval dialogs.
     page.evaluate("""() => {
-      scriptedTurns.push({ tool: 'write_local_file', args: { path: 'D:\\\\Ekaki\\\\full_nope.txt', content: 'blocked' } });
+      store.setState({ agentPermissionMode: 'full', comfyEndpoint: 'http://127.0.0.1:8188' });
+      scriptedTurns.push({ tool: 'run_local_command', args: { command: 'echo ok', cwd: 'D:\\\\Ekaki' } });
     }""")
-    page.evaluate("void store.getState().sendChatPrompt('full 模式下新建文件')")
-    full_write_dialog = page.get_by_role("dialog", name="写入本机文件")
-    expect(full_write_dialog).to_be_visible()
-    full_write_dialog.get_by_role("button", name="拒绝", exact=True).click()
-    page.wait_for_function("!store.getState().agentControllers.size")
-    assert page.evaluate("codingCalls.write === 0")
+    page.evaluate("void store.getState().sendChatPrompt('完全访问下执行命令')")
+    page.wait_for_function("!store.getState().agentControllers.size && codingCalls.run === 3")
+    assert page.get_by_role("dialog").count() == 0
+
+    page.evaluate("""() => {
+      scriptedTurns.push({ tool: 'write_local_file', args: { path: 'D:\\\\Ekaki\\\\full_ok.txt', content: 'ok' } });
+    }""")
+    page.evaluate("void store.getState().sendChatPrompt('完全访问下新建文件')")
+    page.wait_for_function("!store.getState().agentControllers.size && codingCalls.write === 1")
+    assert page.get_by_role("dialog").count() == 0
     page.evaluate("store.setState({ agentPermissionMode: 'auto', comfyEndpoint: 'http://127.0.0.1:8188' });")
 
     # Test deleteSession cleans up persisted session refs.

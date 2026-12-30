@@ -7,7 +7,7 @@ import { useStudioStore } from '@/stores/studioStore';
 export const permissionModes = {
   ask: { label: '每次询问', description: 'Agent 调用工具或执行指令前先问你。', icon: ShieldCheck },
   auto: { label: '自动审批', description: '放行本机查询及工作区规则，联网搜索、提交生图、启动程序或访问远程 ComfyUI 前询问。', icon: CirclePlay },
-  full: { label: '完全访问', description: '直接执行常规工具，但本机文件写改与终端命令仍会弹窗确认；原生联网搜索可能额外计费。', icon: TriangleAlert },
+  full: { label: '完全访问', description: '直接执行全部工具（含本机文件写改与终端命令）不再弹窗；高危操作请谨慎开启，原生联网搜索可能额外计费。', icon: TriangleAlert },
 } satisfies Record<AgentPermissionMode, { label: string; description: string; icon: typeof ShieldCheck }>;
 
 export function AgentPermissionOptions() {
