@@ -1,6 +1,6 @@
 [package]
 name = "ekaki-core"
-version = "0.1.4"
+version = "0.1.5"
 description = "Ekaki — Sky-Blue Anime ComfyUI & Pi Agent Studio"
 authors = ["Ekaki Contributors"]
 edition = "2021"
