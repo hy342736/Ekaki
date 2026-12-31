@@ -510,6 +510,87 @@ def verify_thinking_and_slash(page):
     print("PASS thinking-tag stripping (including malformed <thinking...) and strict slash command pills")
 
 
+def verify_at_mention_autocomplete(page):
+    page.evaluate("""() => {
+      store.setState({
+        navSection: 'workspace',
+        sessionTab: 'chat',
+        sendMode: 'agent',
+        composerDraft: '',
+        characters: [
+          {
+            id: 'card_char_rinyue',
+            kind: 'character',
+            name: '凛月',
+            triggerWord: 'rinyue_char',
+            avatarUrl: '/atelier-cover.webp',
+            loraName: 'rinyue.safetensors',
+            loraReady: true,
+            defaultWeight: 0.8,
+            appearanceTags: ['silver hair'],
+            negativeAvoid: [],
+            recommendedProfile: 'illustrious_xl',
+          },
+          {
+            id: 'card_style_lake',
+            kind: 'style',
+            name: '湖畔水彩',
+            triggerWord: '',
+            avatarUrl: '/atelier-cover.webp',
+            loraName: 'lake_watercolor.safetensors',
+            loraReady: true,
+            defaultWeight: 0.7,
+            appearanceTags: ['watercolor'],
+            negativeAvoid: [],
+            recommendedProfile: 'illustrious_xl',
+          },
+        ],
+      });
+    }""")
+    box = page.get_by_label("Ekaki 对话输入框")
+    dialog = page.get_by_role("dialog", name="选择角色卡或画风卡")
+    before_count = page.evaluate("store.getState().messages.length")
+
+    box.click()
+    box.fill("")
+    box.press_sequentially("为@")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text("凛月")
+    expect(dialog).to_contain_text("湖畔水彩")
+    assert page.evaluate("document.activeElement?.tagName") == "TEXTAREA"
+
+    box.press_sequentially("水彩")
+    expect(dialog).to_contain_text("湖畔水彩")
+    expect(dialog).not_to_contain_text("凛月")
+
+    box.press("Enter")
+    expect(dialog).to_be_hidden()
+    assert page.evaluate("store.getState().messages.length") == before_count
+    expect(box).to_have_value("为 @画风卡/湖畔水彩 ")
+
+    box.press_sequentially("去设计")
+    expect(box).to_have_value("为 @画风卡/湖畔水彩 去设计")
+
+    box.fill("")
+    box.press_sequentially("@")
+    expect(dialog).to_be_visible()
+    box.press("ArrowDown")
+    box.press("Enter")
+    expect(dialog).to_be_hidden()
+    expect(box).to_have_value("@画风卡/湖畔水彩 ")
+
+    box.fill("")
+    box.press_sequentially("test@example.com")
+    expect(dialog).to_be_hidden()
+
+    box.fill("")
+    box.press_sequentially("@")
+    expect(dialog).to_be_visible()
+    box.press("Escape")
+    expect(dialog).to_be_hidden()
+    print("PASS @ mention auto-popup, mid-sentence CJK trigger, filtering, keyboard nav, email guard and Escape")
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True, channel=os.getenv("PLAYWRIGHT_CHANNEL"))
     page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
@@ -521,6 +602,7 @@ with sync_playwright() as playwright:
         verify_scroll(page)
         verify_burst_streaming(page)
         verify_thinking_and_slash(page)
+        verify_at_mention_autocomplete(page)
         assert not errors, errors
     finally:
         if errors: print(errors)

@@ -22,7 +22,7 @@ import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
 import { setWebSearchMode, useWebSearchMode, WEB_SEARCH_MODE_OPTIONS, webSearchModes } from '@/lib/webSearchMode';
 import type { AutoCreationMode } from '@/types/autoCreation';
-import type { AgentToolkitId } from '@/types/studio';
+import type { AgentToolkitId, CharacterCard } from '@/types/studio';
 import { useStudioStore } from '@/stores/studioStore';
 
 const SIZE_OPTIONS = [...ASPECT_RATIO_PRESETS.map(({ width, height }) => `${width}×${height}`), '1920×1080', '2560×1440', '3840×2160'];
@@ -53,6 +53,20 @@ const referenceActions = {
 };
 const toolButton = 'grid size-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-app hover:text-ink';
 const selectClass = 'h-8 w-full min-w-0 rounded-control border border-border-subtle bg-canvas px-2 text-[12px] text-ink';
+
+interface ActiveMention {
+  start: number;
+  end: number;
+  query: string;
+}
+
+function findActiveMention(text: string, cursor: number): ActiveMention | null {
+  const before = text.slice(0, cursor);
+  const match = /(?:^|[^A-Za-z0-9._%+-])@([^\s@，。,！!？?\n]*)$/.exec(before);
+  if (!match) return null;
+  const query = match[1];
+  return { start: cursor - query.length - 1, end: cursor, query };
+}
 
 export function BottomAgentComposer() {
   const compositionOverride = useStudioStore((s) => s.composition);
@@ -105,6 +119,8 @@ export function BottomAgentComposer() {
   const prompt = useRef<HTMLTextAreaElement>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [cardsOpen, setCardsOpen] = useState(false);
+  const [mentionTrigger, setMentionTrigger] = useState<ActiveMention | null>(null);
+  const [activeCardIndex, setActiveCardIndex] = useState(0);
   const [creationOpen, setCreationOpen] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
   const [loraOpen, setLoraOpen] = useState(false);
@@ -131,6 +147,47 @@ export function BottomAgentComposer() {
     : Number(countChoice === 'custom' ? customCount : countChoice);
   const invalidCount = typeof count === 'number' && (!Number.isInteger(count) || count < 1 || count > 50);
   const popupOpen = creationOpen || commandsOpen || loraOpen || cardsOpen || webModeOpen;
+  const mentionQuery = mentionTrigger?.query.trim().toLowerCase() ?? '';
+  const filteredCards = mentionQuery
+    ? characters.filter((card) => {
+        const kindLabel = card.kind === 'style' ? '画风卡' : '角色卡';
+        const mentionPath = `@${card.kind === 'style' ? '画风卡' : '角色'}/${card.name}`;
+        return (
+          card.name.toLowerCase().includes(mentionQuery)
+          || (card.kind !== 'style' && card.triggerWord.toLowerCase().includes(mentionQuery))
+          || kindLabel.includes(mentionQuery)
+          || mentionPath.toLowerCase().includes(mentionQuery)
+        );
+      })
+    : characters;
+  const highlightedCardIndex = filteredCards.length ? Math.min(activeCardIndex, filteredCards.length - 1) : 0;
+
+  const selectCard = (card: CharacterCard) => {
+    const token = `@${card.kind === 'style' ? '画风卡' : '角色'}/${card.name}`;
+    if (mentionTrigger) {
+      const before = draft.slice(0, mentionTrigger.start);
+      const after = draft.slice(mentionTrigger.end);
+      const leadSpace = before.length > 0 && !/[\s(（【「『《]$/.test(before) ? ' ' : '';
+      const trailSpace = after.length > 0 && /^\s/.test(after) ? '' : ' ';
+      const nextDraft = `${before}${leadSpace}${token}${trailSpace}${after}`;
+      const nextCursor = before.length + leadSpace.length + token.length + trailSpace.length;
+      setDraft(nextDraft);
+      setMentionTrigger(null);
+      setCardsOpen(false);
+      requestAnimationFrame(() => {
+        prompt.current?.focus();
+        prompt.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+      return;
+    }
+    const nextDraft = `${draft}${draft && !/\s$/.test(draft) ? ' ' : ''}${token} `;
+    setDraft(nextDraft);
+    setCardsOpen(false);
+    requestAnimationFrame(() => {
+      prompt.current?.focus();
+      prompt.current?.setSelectionRange(nextDraft.length, nextDraft.length);
+    });
+  };
 
   useEffect(() => {
     if (!popupOpen) return;
@@ -297,6 +354,7 @@ export function BottomAgentComposer() {
     setCreationOpen(false);
     setLoraOpen(false);
     setCardsOpen(false);
+    setMentionTrigger(null);
   };
 
   const addReferences = (files: FileList | File[] | null) => {
@@ -494,10 +552,60 @@ export function BottomAgentComposer() {
             rows={2}
             onChange={(event) => {
               const value = event.target.value;
+              const cursor = event.target.selectionStart ?? value.length;
               setDraft(value);
+              const trigger = findActiveMention(value, cursor);
+              if (trigger) {
+                setMentionTrigger(trigger);
+                setActiveCardIndex(0);
+                setCardsOpen(true);
+                setCommandsOpen(false);
+                return;
+              }
+              if (mentionTrigger !== null) {
+                setMentionTrigger(null);
+                setCardsOpen(false);
+              }
               setCommandsOpen(agentMode && (value === '/' || value.endsWith(' /')));
             }}
+            onClick={(event) => {
+              if (mentionTrigger !== null) {
+                const trigger = findActiveMention(draft, event.currentTarget.selectionStart ?? draft.length);
+                if (trigger) {
+                  setMentionTrigger(trigger);
+                  setActiveCardIndex(0);
+                } else {
+                  setMentionTrigger(null);
+                  setCardsOpen(false);
+                }
+              }
+            }}
             onKeyDown={(event) => {
+              if (cardsOpen && mentionTrigger !== null && !event.nativeEvent.isComposing) {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setCardsOpen(false);
+                  setMentionTrigger(null);
+                  return;
+                }
+                if (filteredCards.length > 0) {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setActiveCardIndex((prev) => (prev + 1) % filteredCards.length);
+                    return;
+                  }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setActiveCardIndex((prev) => (prev - 1 + filteredCards.length) % filteredCards.length);
+                    return;
+                  }
+                  if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+                    event.preventDefault();
+                    selectCard(filteredCards[highlightedCardIndex]);
+                    return;
+                  }
+                }
+              }
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 if (!isAgentRunning || !agentMode) handleSend();
@@ -532,44 +640,76 @@ export function BottomAgentComposer() {
                 </>
               )}
 
-              <Popover.Root open={cardsOpen} onOpenChange={setCardsOpen}>
+              <Popover.Root
+                open={cardsOpen}
+                onOpenChange={(open) => {
+                  setCardsOpen(open);
+                  if (!open) setMentionTrigger(null);
+                  else setActiveCardIndex(0);
+                }}
+              >
                 <Popover.Trigger asChild>
                   <button type="button" className={toolButton} title="选择角色或画风" aria-label="选择角色或画风">
                     <AtSign className="size-4" aria-hidden="true" />
                   </button>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Content side="top" align="start" sideOffset={12} collisionPadding={10} className="z-50 max-h-[min(24rem,var(--radix-popover-content-available-height))] w-[min(18rem,calc(100vw-20px))] overflow-y-auto rounded-card border border-border-subtle bg-surface p-1.5 shadow-float" aria-label="选择角色卡或画风卡">
+                  <Popover.Content
+                    side="top"
+                    align="start"
+                    sideOffset={12}
+                    collisionPadding={10}
+                    onOpenAutoFocus={(event) => {
+                      if (document.activeElement === prompt.current) event.preventDefault();
+                    }}
+                    onCloseAutoFocus={(event) => {
+                      event.preventDefault();
+                      prompt.current?.focus();
+                    }}
+                    className="z-50 max-h-[min(24rem,var(--radix-popover-content-available-height))] w-[min(18rem,calc(100vw-20px))] overflow-y-auto rounded-card border border-border-subtle bg-surface p-1.5 shadow-float"
+                    aria-label="选择角色卡或画风卡"
+                  >
                     {characters.length === 0 ? (
                       <div className="space-y-2 p-2 text-[12px] text-ink-secondary">
                         <p>尚未保存角色卡或画风卡。</p>
-                        <button type="button" onClick={() => { setCardsOpen(false); setNavSection('cards'); }} className="font-semibold text-primary-text hover:underline">
+                        <button type="button" onClick={() => { setCardsOpen(false); setMentionTrigger(null); setNavSection('cards'); }} className="font-semibold text-primary-text hover:underline">
                           前往卡片库导入或从成图创建
                         </button>
                       </div>
                     ) : (
                       <div className="space-y-0.5">
-                        {characters.map((card) => (
-                          <button
-                            key={card.id}
-                            type="button"
-                            onClick={() => {
-                              setDraft(`${draft}${draft && !/\s$/.test(draft) ? ' ' : ''}@${card.kind === 'style' ? '画风卡' : '角色'}/${card.name} `);
-                              setCardsOpen(false);
-                              prompt.current?.focus();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-[12px] hover:bg-app"
-                          >
-                            <img src={card.avatarUrl} alt="" className="size-7 shrink-0 rounded-chip object-cover" />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate font-semibold text-ink">{card.name}</div>
-                              <div className="truncate font-mono text-[10.5px] text-ink-muted">{card.kind === 'style' ? `@画风卡/${card.name}` : card.triggerWord}</div>
-                            </div>
-                            <span className={`shrink-0 rounded-chip px-1.5 py-0.5 text-[10px] font-semibold ${card.kind === 'style' ? 'bg-primary-soft text-primary-text' : 'bg-iris-soft text-iris-text'}`}>
-                              {card.kind === 'style' ? '画风' : '角色'}
-                            </span>
-                          </button>
-                        ))}
+                        {mentionTrigger !== null && (
+                          <div className="px-2 py-1 text-[11px] text-ink-muted">
+                            选择角色卡或画风卡 · ↑↓ 切换 · Enter 确认
+                          </div>
+                        )}
+                        {filteredCards.length === 0 ? (
+                          <p className="px-2 py-2 text-[12px] text-ink-muted">
+                            没有匹配「{mentionTrigger?.query}」的角色卡或画风卡
+                          </p>
+                        ) : (
+                          filteredCards.map((card, index) => (
+                            <button
+                              key={card.id}
+                              type="button"
+                              onMouseEnter={() => setActiveCardIndex(index)}
+                              onClick={() => selectCard(card)}
+                              className={cn(
+                                'flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-[12px] hover:bg-app',
+                                mentionTrigger !== null && index === highlightedCardIndex && 'bg-app',
+                              )}
+                            >
+                              <img src={card.avatarUrl} alt="" className="size-7 shrink-0 rounded-chip object-cover" />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-semibold text-ink">{card.name}</div>
+                                <div className="truncate font-mono text-[10.5px] text-ink-muted">{card.kind === 'style' ? `@画风卡/${card.name}` : card.triggerWord}</div>
+                              </div>
+                              <span className={`shrink-0 rounded-chip px-1.5 py-0.5 text-[10px] font-semibold ${card.kind === 'style' ? 'bg-primary-soft text-primary-text' : 'bg-iris-soft text-iris-text'}`}>
+                                {card.kind === 'style' ? '画风' : '角色'}
+                              </span>
+                            </button>
+                          ))
+                        )}
                       </div>
                     )}
                   </Popover.Content>
