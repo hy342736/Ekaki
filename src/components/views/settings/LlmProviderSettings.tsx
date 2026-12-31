@@ -227,10 +227,20 @@ export function LlmProviderSettings({ role }: { role: LlmRole }) {
             </Select>
           </label>
           <label className={fieldClass}>API 地址（Base URL）
-            <Input value={provider.baseUrl} placeholder="https://api.example.com/v1（通常以 /v1 结尾）" onChange={(event) => {
-              setFetched([]);
-              change({ baseUrl: event.target.value });
-            }} />
+            <Input
+              value={provider.baseUrl}
+              placeholder={
+                provider.api === 'anthropic-messages'
+                  ? 'https://api.anthropic.com（不带 /v1，填了也会自动兼容）'
+                  : provider.api === 'google-generative-ai'
+                    ? 'https://generativelanguage.googleapis.com/v1beta'
+                    : 'https://api.example.com/v1（通常以 /v1 结尾）'
+              }
+              onChange={(event) => {
+                setFetched([]);
+                change({ baseUrl: event.target.value });
+              }}
+            />
           </label>
           <label className={fieldClass}>API 密钥
             <Input type="password" autoComplete="off" value={provider.key}

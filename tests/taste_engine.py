@@ -1,16 +1,21 @@
 """Regression suite for Ekaki Aesthetic Self-Evolution Engine, Per-Session LoRA Isolation,
 Auto-Creation 3 Modes Redesign, Adjustment Chat Sync, and Retry Countdown Feedback."""
 import json
+import os
 import sqlite3
 import sys
 from playwright.sync_api import expect, sync_playwright
 from lora_mix import install_fixture
 
 
-REAL_DB = r"C:\Users\hy342\AppData\Roaming\dev.ekaki.studio\studio.sqlite3"
+REAL_DB = os.environ.get("EKAKI_REAL_DB") or os.path.join(
+    os.environ.get("APPDATA", ""), "dev.ekaki.studio", "studio.sqlite3"
+)
 
 
 def load_real_gallery_readonly():
+    if not REAL_DB or not os.path.isfile(REAL_DB):
+        return None
     uri = f"file:{REAL_DB.replace(chr(92), '/')}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     rows = conn.execute("SELECT data FROM gallery").fetchall()
@@ -44,9 +49,10 @@ def verify(page):
     assert page.evaluate("!store.getState().projects[0].pinnedContext?.loras?.length"), "Workspace pinnedContext must NOT store session LoRAs!"
     print("PASS per-session independent LoRA isolation")
 
-    # 2. Offline replay against real 876-shot / 433-rated database (READ-ONLY) using actual TS engines.
+    # 2. Offline replay against optional local gallery database (READ-ONLY) using actual TS engines.
     real_shots = load_real_gallery_readonly()
-    replay = page.evaluate("""async (shots) => {
+    if real_shots:
+        replay = page.evaluate("""async (shots) => {
       const { computeTasteFeatureStats, aestheticAdvice } = await import('/src/lib/aestheticMemory.ts');
       const { allocateExploreSlots } = await import('/src/lib/autoCreationEngine.ts');
       const { computeLoraSweetSpots } = await import('/src/lib/loraTasteEngine.ts');
@@ -182,24 +188,26 @@ def verify(page):
         rareVerdict: rare?.verdict,
         maxCamShare, maxSizeShare, fullWide, eyeCount, upperCount, consecRepeat,
       };
-    }""", real_shots)
-    print("REAL_REPLAY:", json.dumps(replay, ensure_ascii=False))
-    assert replay["totalShots"] > 0 and replay["totalRated"] > 0, replay
-    for key in ("overhead", "eye", "upper", "backlight", "golden", "pastel"):
-        item = replay[key]
-        assert item is not None, f"{key} missing"
-        assert item["verdict"] in ("prefer", "avoid", "unknown"), f"{key} bad verdict: {item}"
-        assert item["ebLift"] > 0 and item["nEff"] > 0, f"{key} non-positive stats: {item}"
-        assert item["ci90"][0] - 1e-3 <= item["ebLift"] <= item["ci90"][1] + 1e-3, f"{key} ci90 mismatch: {item}"
-    assert replay["sweetCount"] > 0, replay
-    for auc_key in ("rawAuc", "ebAuc", "loraAuc", "combinedAuc"):
-        assert 0.0 <= replay[auc_key] <= 1.0, f"{auc_key} out of [0,1]: {replay[auc_key]}"
-    assert replay["combinedAuc"] > replay["ebAuc"] and replay["combinedAuc"] > 0.55, replay
-    assert replay["rareVerdict"] != "prefer", f"rare 3/0 word leaked: {replay['rareVerdict']}"
-    assert replay["maxCamShare"] <= 0.35 and replay["maxSizeShare"] <= 0.35
-    assert replay["fullWide"] >= 12 and replay["eyeCount"] <= 15 and replay["upperCount"] <= 15
-    assert replay["consecRepeat"] == 0
-    print(f"PASS real-DB offline replay ({replay['totalShots']} shots / {replay['totalRated']} rated: rawAuc={replay['rawAuc']}, ebAuc={replay['ebAuc']}, loraAuc={replay['loraAuc']}, combinedAuc={replay['combinedAuc']}, sweetSpots={replay['sweetCount']})")
+        }""", real_shots)
+        print("REAL_REPLAY:", json.dumps(replay, ensure_ascii=False))
+        assert replay["totalShots"] > 0 and replay["totalRated"] > 0, replay
+        for key in ("overhead", "eye", "upper", "backlight", "golden", "pastel"):
+            item = replay[key]
+            assert item is not None, f"{key} missing"
+            assert item["verdict"] in ("prefer", "avoid", "unknown"), f"{key} bad verdict: {item}"
+            assert item["ebLift"] > 0 and item["nEff"] > 0, f"{key} non-positive stats: {item}"
+            assert item["ci90"][0] - 1e-3 <= item["ebLift"] <= item["ci90"][1] + 1e-3, f"{key} ci90 mismatch: {item}"
+        assert replay["sweetCount"] > 0, replay
+        for auc_key in ("rawAuc", "ebAuc", "loraAuc", "combinedAuc"):
+            assert 0.0 <= replay[auc_key] <= 1.0, f"{auc_key} out of [0,1]: {replay[auc_key]}"
+        assert replay["combinedAuc"] > replay["ebAuc"] and replay["combinedAuc"] > 0.55, replay
+        assert replay["rareVerdict"] != "prefer", f"rare 3/0 word leaked: {replay['rareVerdict']}"
+        assert replay["maxCamShare"] <= 0.35 and replay["maxSizeShare"] <= 0.35
+        assert replay["fullWide"] >= 12 and replay["eyeCount"] <= 15 and replay["upperCount"] <= 15
+        assert replay["consecRepeat"] == 0
+        print(f"PASS real-DB offline replay ({replay['totalShots']} shots / {replay['totalRated']} rated: rawAuc={replay['rawAuc']}, ebAuc={replay['ebAuc']}, loraAuc={replay['loraAuc']}, combinedAuc={replay['combinedAuc']}, sweetSpots={replay['sweetCount']})")
+    else:
+        print("SKIP real-DB offline replay (set EKAKI_REAL_DB or provide %APPDATA%/dev.ekaki.studio/studio.sqlite3)")
 
     # Deterministic synthetic EB-Lift verdict test (independent of live mutating DB).
     synth_check = page.evaluate("""async () => {

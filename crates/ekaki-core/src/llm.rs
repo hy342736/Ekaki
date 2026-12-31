@@ -436,13 +436,33 @@ impl LlmApi {
     }
 }
 
+fn anthropic_api_base(endpoint: &Url) -> Url {
+    let mut url = endpoint.clone();
+    let path = url.path().trim_end_matches('/');
+    if let Some(idx) = path.rfind('/') {
+        if path[idx + 1..].eq_ignore_ascii_case("v1") {
+            let owned = if idx == 0 {
+                String::new()
+            } else {
+                path[..idx].to_owned()
+            };
+            url.set_path(&owned);
+        }
+    }
+    url
+}
+
 pub(crate) async fn probe_tool_calling(app: &CoreContext, role: LlmRole) -> Result<bool, String> {
     let LlmConnection {
         endpoint,
         config,
         key,
     } = active_connection(app, role).await?;
-    let mut url = endpoint.clone();
+    let mut url = if config.api == LlmApi::AnthropicMessages {
+        anthropic_api_base(&endpoint)
+    } else {
+        endpoint.clone()
+    };
     {
         let mut path = url.path_segments_mut().map_err(|_| "无效的 API Base URL")?;
         path.pop_if_empty();
@@ -691,7 +711,11 @@ pub async fn fetch_llm_models(
             .map_err(|error| error.to_string())??;
         }
     }
-    let mut url = endpoint.clone();
+    let mut url = if api == LlmApi::AnthropicMessages {
+        anthropic_api_base(&endpoint)
+    } else {
+        endpoint.clone()
+    };
     {
         let mut segments = url.path_segments_mut().map_err(|_| "无效的 API Base URL")?;
         segments.pop_if_empty();
@@ -930,7 +954,12 @@ pub async fn fetch_llm_completion(
     let (service, account) = entry.credential();
     let config = entry.config;
     let endpoint = validated_url(&config.base_url)?;
-    let base = endpoint.as_str().trim_end_matches('/');
+    let request_endpoint = if config.api == LlmApi::AnthropicMessages {
+        anthropic_api_base(&endpoint)
+    } else {
+        endpoint.clone()
+    };
+    let base = request_endpoint.as_str().trim_end_matches('/');
     let completion_url = match config.api {
         LlmApi::OpenaiCompletions => format!("{base}/chat/completions"),
         LlmApi::OpenaiResponses => format!("{base}/responses"),
@@ -1255,5 +1284,21 @@ mod tests {
             reloaded.images[0].credential_account(),
             reloaded.images[1].credential_account()
         );
+    }
+
+    #[test]
+    fn anthropic_api_base_strips_single_trailing_v1_segment() {
+        for (raw, expected) in [
+            ("https://api.anthropic.com", "https://api.anthropic.com"),
+            ("https://api.example.com/v1", "https://api.example.com"),
+            ("https://api.example.com/v1/", "https://api.example.com"),
+            ("https://api.example.com/V1", "https://api.example.com"),
+            ("https://relay.example.com/anthropic/v1", "https://relay.example.com/anthropic"),
+            ("https://relay.example.com/v1beta", "https://relay.example.com/v1beta"),
+        ] {
+            let parsed = Url::parse(raw).unwrap();
+            let normalized = anthropic_api_base(&parsed);
+            assert_eq!(normalized.as_str().trim_end_matches('/'), expected, "raw={raw}");
+        }
     }
 }

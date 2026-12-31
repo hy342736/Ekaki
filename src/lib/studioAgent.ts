@@ -24,10 +24,13 @@ function llmRuntime(
   observeUsage?: (response: Response) => void,
   turnStateRef?: { value?: string },
 ) {
+  const baseUrl = config.api === 'anthropic-messages'
+    ? config.base_url.trim().replace(/\/+$/, '').replace(/\/v1$/i, '')
+    : config.base_url;
   const common = {
     id: config.model,
     name: config.model,
-    baseUrl: config.base_url,
+    baseUrl,
     reasoning: false,
     input: ['text' as const, 'image' as const],
     contextWindow: config.context_window ?? 8192,
