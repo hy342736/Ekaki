@@ -375,7 +375,7 @@ async function runQueue(runId: string, get: () => StudioState, set: Parameters<S
       const settings = run.settings;
       const planItem = nextPlan?.kind === 'item' ? nextPlan.item : undefined;
       const modeHint = run.mode === 'explore'
-        ? '创作方式：灵感抽卡（强制发散）。严格落实本张分配的机位、景别、版式与时段槽位，主动切换场景/动作/视觉焦点，禁止退回平视半身默认构图。'
+        ? '创作方式：灵感抽卡（自由导演）。从宽广的机位、景别、空间层次、光影与氛围中按用户需求自主选搭，参考槽位仅作防偏科与去重启发；追求自然有美感的构图与克制的 LoRA 搭配，主动避开近期已抽构图与套路化站姿。'
         : run.mode === 'series'
           ? '创作方式：主题系列。严格锚定系列总设中的角色外观、核心服设、色调与主画风 LoRA，按本幕分镜推进镜头与情节。'
           : '';

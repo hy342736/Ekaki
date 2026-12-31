@@ -848,7 +848,7 @@ export function BottomAgentComposer() {
                 </select>
                 <span className="text-[11px] text-ink-muted">
                   {autoMode === 'explore'
-                    ? '强制正交机位/景别轮换，微批防撞车'
+                    ? '自由导演宽谱系构图，避重防偏科'
                     : autoMode === 'series'
                       ? '先定系列总设与锚点，再按幕次推进'
                       : '先拆解可编辑清单，确认后按依赖执行'}

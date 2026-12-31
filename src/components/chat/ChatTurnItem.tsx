@@ -21,6 +21,7 @@ import { RecipeProposalList } from '@/components/recipe/RecipeProposalList';
 import { AutoCreationPlanEditor } from '@/components/views/auto/AutoCreationPlanEditor';
 import { draftFromRecipe } from '@/lib/cardDraft';
 import { formatFileSize } from '@/lib/documentAttachments';
+import { stripThinkingText } from '@/lib/thinkingText';
 import type { ReferenceCardDraft } from '@/components/views/cards/CharacterCardsView';
 import { readShotReference } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
@@ -65,7 +66,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 
 function renderInlineMarkdown(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
-  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|(?:\/[a-z-]+)|(?:@[^\s,，。]+))/g;
+  const regex = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\/(?:open-comfy|plan|gen|search|avoid|comfy|check|free)(?=$|[\s,，。！？?!）)》」』:：;；])|@[^\s,，。]+)/gi;
   let lastIndex = 0;
   let match: RegExpExecArray | null = regex.exec(text);
 
@@ -74,6 +75,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       parts.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
+    const hasTokenBoundary = match.index === 0 || /[\s(（【「『《,，。;；:：]/.test(text[match.index - 1]);
     if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(
         <code
@@ -106,7 +108,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       } else {
         parts.push(token);
       }
-    } else if (token.startsWith('/')) {
+    } else if (token.startsWith('/') && hasTokenBoundary) {
       parts.push(
         <span
           key={match.index}
@@ -115,7 +117,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
           {token}
         </span>,
       );
-    } else if (token.startsWith('@')) {
+    } else if (token.startsWith('@') && hasTokenBoundary) {
       parts.push(
         <span
           key={match.index}
@@ -124,6 +126,8 @@ function renderInlineMarkdown(text: string): ReactNode[] {
           {token}
         </span>,
       );
+    } else {
+      parts.push(token);
     }
     lastIndex = regex.lastIndex;
     match = regex.exec(text);
@@ -513,8 +517,14 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highli
   const running = useStudioStore((s) => !!msg.proposals && s.agentControllers.has(msg.sessionId));
   const [copied, setCopied] = useState(false);
 
+  const isStreaming = msg.role === 'assistant' && Boolean(msg.toolSteps?.some((step) =>
+    step.id === 'step_agent' && step.status === 'running'));
+  const visibleContent = msg.role === 'assistant'
+    ? stripThinkingText(msg.content, { streaming: isStreaming })
+    : msg.content;
+
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(msg.content);
+    void navigator.clipboard?.writeText(visibleContent || msg.content);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
   };
@@ -645,18 +655,19 @@ export const ChatTurnItem = memo(function ChatTurnItem({ msg, onSaveCard, highli
       ) : null}
 
       {/* Structured Markdown Body */}
-      <div
-        className={cn(
-          'rounded-control px-0.5',
-          msg.isError &&
-            'border border-danger/35 bg-danger-soft/55 px-3.5 py-2.5',
-        )}
-      >
-        {msg.webSources && !msg.agentRun
-          ? <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{msg.content}</div>
-          : <RichTextBlock content={msg.content} streaming={msg.toolSteps?.some((step) =>
-            step.id === 'step_agent' && step.status === 'running')} />}
-      </div>
+      {(visibleContent.trim().length > 0 || msg.isError) && (
+        <div
+          className={cn(
+            'rounded-control px-0.5',
+            msg.isError &&
+              'border border-danger/35 bg-danger-soft/55 px-3.5 py-2.5',
+          )}
+        >
+          {msg.webSources && !msg.agentRun
+            ? <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{visibleContent}</div>
+            : <RichTextBlock content={visibleContent} streaming={isStreaming} />}
+        </div>
+      )}
 
       {!!msg.webSources?.length && (
         <details className="min-w-0 rounded-card border border-border-subtle/80 bg-surface/90 px-3 py-2 text-[12px] text-ink-secondary shadow-subtle">

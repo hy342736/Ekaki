@@ -882,8 +882,8 @@ export function researchTaste(shots: ShotItem[], messages: ChatMessage[]): strin
  */
 export function aestheticDirection(completed: number, autoLoras: boolean, mode: 'explore' | 'series' | 'daily' = 'daily') {
   if (mode === 'explore') {
-    return '灵感抽卡：严格按本张分配的机位/景别/版式/时段槽位发散，不得回退到默认平视半身；' +
-      (autoLoras ? '未锁定 LoRA 主动轮换探索并注意避开过拟合高权重。' : '保持手动 LoRA 设定。');
+    return '灵感抽卡：按用户需求从宽广的机位/景别/层次/光影谱系自由导演构图，参考槽位仅作防偏科与去重启发，避开近期已抽套路；' +
+      (autoLoras ? '未锁定 LoRA 优先干净克制的 1–4 层互补搭配，避免无效粉尘权重与过拟合高权重。' : '保持手动 LoRA 设定。');
   }
   if (mode === 'series') {
     return '主题系列：严格锚定系列总设中的角色外貌、核心服设、色调与主画风 LoRA，本幕在景别、机位、地点与情绪节拍上推进变化。';

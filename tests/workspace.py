@@ -464,6 +464,52 @@ def verify_burst_streaming(page):
     print("PASS burst SSE streaming (120 tokens) avoids React #185 and abrupt error is not overwritten")
 
 
+def verify_thinking_and_slash(page):
+    unit = page.evaluate("""async () => {
+      const { stripThinkingText } = await import('/src/lib/thinkingText.ts');
+      return {
+        think: stripThinkingText('<think>internal</think>\\n正式答复'),
+        thinking: stripThinkingText('<thinking>plan here</thinking>最终输出'),
+        malformedClosed: stripThinkingText('<thinkingWe need answer. User says x</thinking>正式回复'),
+        malformedUnclosed: stripThinkingText('<thinkingWe need answer. No close tag'),
+        orphan: stripThinkingText('scratch reasoning\\n</think>\\n保留的正文'),
+        partialStream: stripThinkingText('<think', { streaming: true }),
+        codeFence: stripThinkingText('说明\\n```xml\\n<think>keep</think>\\n```\\n完毕'),
+      };
+    }""")
+    assert unit["think"] == "正式答复", unit
+    assert unit["thinking"] == "最终输出", unit
+    assert unit["malformedClosed"] == "正式回复", unit
+    assert unit["malformedUnclosed"] == "", unit
+    assert unit["orphan"] == "保留的正文", unit
+    assert unit["partialStream"] == "", unit
+    assert "<think>keep</think>" in unit["codeFence"], unit
+
+    dom = page.evaluate("""() => {
+      const sid = store.getState().activeSessionId;
+      store.setState({
+        messages: [{
+          id: 'msg_think_slash',
+          sessionId: sid,
+          role: 'assistant',
+          timestamp: '21:32',
+          content: '<thinkingWe need answer. User says x</thinking>正式回复：face/body、warm/cool、hard/soft，支持 /gen 与 /comfy start',
+        }],
+        navSection: 'workspace',
+        sessionTab: 'chat',
+      });
+      return true;
+    }""")
+    assert dom
+    turn = page.locator("article").last
+    expect(turn).to_contain_text("正式回复")
+    expect(turn).not_to_contain_text("<thinking")
+    expect(turn).not_to_contain_text("We need answer")
+    pills = turn.locator("span.bg-primary-soft").all_text_contents()
+    assert pills == ["/gen", "/comfy"], pills
+    print("PASS thinking-tag stripping (including malformed <thinking...) and strict slash command pills")
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True, channel=os.getenv("PLAYWRIGHT_CHANNEL"))
     page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
@@ -474,6 +520,7 @@ with sync_playwright() as playwright:
         verify(page)
         verify_scroll(page)
         verify_burst_streaming(page)
+        verify_thinking_and_slash(page)
         assert not errors, errors
     finally:
         if errors: print(errors)

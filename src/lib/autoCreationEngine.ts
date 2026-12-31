@@ -359,3 +359,52 @@ export function assembleSeriesPrompt(
     : '';
   return { positive, extraNegative };
 }
+
+const HEAVY_LORA_STACK_RE = /(?:[5-9]|1[0-2])\s*(?:个|条|层|种)?\s*(?:lora|罗拉)|多\s*(?:种|个|层)\s*lora|大量\s*lora|全叠|混叠/i;
+
+/**
+ * Sanitizes AI-chosen LoRA picks in `explore` mode:
+ * - Drops unknown filenames and duplicates.
+ * - Preserves all user-locked (`fixed`) LoRAs untouched regardless of weight or count.
+ * - Drops dust weights (`< 0.12`) on non-locked AI picks.
+ * - Caps non-locked non-character picks to at most 4 (highest weight first, original order kept)
+ *   unless the user explicitly requested heavy multi-LoRA stacking.
+ */
+export function sanitizeExploreLoraPicks<T extends { filename: string; weight?: number; reason?: string }>(
+  picks: ReadonlyArray<T>,
+  loraEntries: ReadonlyArray<{ filename: string; category?: string }>,
+  fixed: ReadonlyArray<{ filename: string; weight?: number }>,
+  requestText = '',
+): T[] {
+  const entryMap = new Map(loraEntries.map((entry) => [entry.filename, entry]));
+  const lockedSet = new Set(fixed.map((item) => item.filename));
+  const seen = new Set<string>();
+  const valid: T[] = [];
+
+  for (const item of picks) {
+    if (!entryMap.has(item.filename) || seen.has(item.filename)) continue;
+    seen.add(item.filename);
+    const isLocked = lockedSet.has(item.filename);
+    if (!isLocked && typeof item.weight === 'number' && item.weight < 0.12) continue;
+    valid.push(item);
+  }
+
+  if (HEAVY_LORA_STACK_RE.test(requestText)) return valid;
+
+  const nonLockedStyleIndices = valid
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => !lockedSet.has(item.filename) && entryMap.get(item.filename)?.category !== 'character');
+
+  if (nonLockedStyleIndices.length <= 4) return valid;
+
+  const keepStyleIndices = new Set(
+    [...nonLockedStyleIndices]
+      .sort((a, b) => (b.item.weight ?? 0.6) - (a.item.weight ?? 0.6) || a.idx - b.idx)
+      .slice(0, 4)
+      .map(({ idx }) => idx),
+  );
+
+  return valid.filter((item, idx) =>
+    lockedSet.has(item.filename) || entryMap.get(item.filename)?.category === 'character' || keepStyleIndices.has(idx),
+  );
+}

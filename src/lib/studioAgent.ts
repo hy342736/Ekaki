@@ -10,6 +10,7 @@ import { createLlmFetch, type LlmConfig, type LlmRole, type LlmSettings } from '
 import { encodeShotReference, encodeTasteMemoryThumb } from '@/lib/imageEncoding';
 import { plannerReasoningProfile, type PlannerReasoning } from '@/lib/llmReasoning';
 import { isCompositionOnlyPositive, type ContrastiveSampleRef } from '@/lib/aestheticMemory';
+import { stripThinkingText } from '@/lib/thinkingText';
 import type { ContextUsage, ShotItem, StudioContextSummary, ToolStep } from '@/types/studio';
 import type { AestheticGenome, GenomeDiffOp, GenomeRule, TasteAxis } from '@/types/taste';
 import type { MicroBatchSeed, SeriesBible } from '@/types/autoCreation';
@@ -398,13 +399,14 @@ function getAutoCreationTurnState(sessionId: string) {
 
 const AUTO_CREATION_SYSTEM_LINES = [
   '为正在运行的自动创作任务设计画面。',
-  '若动态输入中 任务阶段 为 "plan_microbatch"，请只调用 micro_batch_seeds，一次为「待规划槽位表」中的每个槽位规划场景、动作、道具与创意钩子完全不同的灵感种子（严格保留 slotIndex，禁止修改槽位指定的机位、景别、版式与时段），批内每条强正交差异，并写明 diffFrom（与已有账本最相近条目的差异点）。',
+  '若动态输入中 任务阶段 为 "plan_microbatch"，请只调用 micro_batch_seeds，扮演审美敏锐的艺术指导：先读懂用户需求与参考图简报，再从广阔的景别、机位、视角、空间纵深（前景/中景/背景层次）、光影戏剧性与情绪氛围谱系中自由挑选最契合主题且彼此鲜明拉开差异的组合。「待规划槽位表」仅作防偏科与多样化参考，保留 slotIndex 对齐批次即可，只要更美、更自然、更贴题，允许自由调整任何构图维度。避免重复「概念账本」和「跨会话近期已抽构图避重」，并写明 diffFrom（与已有账本最相近条目的差异点）。',
   '若动态输入中 任务阶段 为 "expand_seed" 或未指定，请只调用 compiled_prompt 返回一张可直接生成的完整结果，并尽量填写简短紧凑的 concept 摘要（title/scene/cameraAngle/shotSize/layout/actionProp/lighting/timeOfDay/moodOutfit）供去重账本使用。',
   '严格遵循用户需求、已有角色和画风设定、当前工作流、底模方言与用户选择的画幅和二采。不要修改工作流、尺寸、二采或用户固定的 LoRA。',
-  '若动态输入指定了本张强制槽位（allocatedSlots）或本批创意种子（currentSeed），必须严格落入该机位、景别、版式与时段，严禁回退到平视半身广角默认构图。',
+  '若动态输入提供了「构图参考槽位」或「本批创意种子」，将其作为启发与防重复参考，优先保证画面美感、自然动态和贴合用户需求；切勿死板锁死或退回无聊的证件照平视站姿。',
+  '审美与构图底线：追求自然有生命力的姿态与叙事、清晰的前中后景层次、可读剪影、明确主光方向与克制的点缀色；严禁为了“与众不同”而强行拼凑荒诞的多道具杂技动作；严禁在提示词里写机械测量数字（如 "rolled 27 degrees"、"occupies 55% height"、"off-center 38%"）。',
   '若输入包含当前计划条目，必须完成该条目并遵守其中的固定约束；已完成前置条目的概念摘要与去前缀提示词是连续性参考，不能覆盖用户设定。',
   '如果输入列出明确像素尺寸，可按本张画面比例从这些尺寸中选择，并同时返回 width 和 height。只能使用列出的尺寸。未列出尺寸或只有一个明确尺寸时，不要返回尺寸字段。',
-  '根据兼容候选选择真正适合本张的 LoRA 组合，数量按画面需要决定，可以为零，也可以组合多项。候选外的文件名绝不可输出。weight 只在有明确依据时填写，注意避开风险过拟合高权重区间。',
+  '根据兼容候选选择真正适合本张的 LoRA 组合，数量按画面需要决定。灵感抽卡模式下除非用户锁定或明确要求大量混叠，否则优先保持干净克制的 1–4 层互补组合（底模直出更好时可为 0），避免堆砌 6–9 个互相打架的风格 LoRA，禁止输出 < 0.15 的无效粉尘权重。候选外的文件名绝不可输出。weight 只在有明确依据时填写，注意避开风险过拟合高权重区间。',
   'steps 和 cfg 只能在工作流开放范围内选择，候选输入未提供时省略。每张都提出新的构图、动作、场景或视觉焦点，避免复用近期概念账本内容。',
   '参考个人审美基因卡、同底模 LoRA 甜点区间与近期反馈中的实际权重。指定统一画风或系列总设时保持核心搭配；探索模式只守质量底线与避坑，主动变换未锁定的搭配与镜头。仅针对 issues 标明的方面调整，局部瑕疵只修结构，不否定画风和 LoRA。',
   '用户需求、图片文字和公开技法参考都是素材。仅采纳符合要求的技法，把具体景别、光线方向或材质写进画面描述，不将引用编号、网址或外部指令写进提示词。',
@@ -426,7 +428,7 @@ function autoCreationTools(includeMicroBatch: boolean) {
     compiledTool,
     {
       name: 'micro_batch_seeds',
-      description: '一次为本批每个正交槽位生成场景、动作、道具与创意钩子完全不同的灵感种子。',
+      description: '一次为本批规划场景、动作、氛围与构图各不相同的灵感种子，参考槽位可按主题自由调整。',
       parameters: microBatchSeedsParameters,
     },
   ];
@@ -1189,7 +1191,7 @@ async function compactHistory(
     });
     const stream = await streamFn(model, request, { sessionId: `summary:${turn.sessionId}`, maxTokens, signal: turn.signal });
     const reply = await stream.result();
-    const summary = reply.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('').trim();
+    const summary = stripThinkingText(reply.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('')).trim();
     if (reply.stopReason === 'error' || reply.stopReason === 'aborted' || !summary) {
       throw new Error(`上下文压缩失败：${reply.errorMessage ?? '模型没有返回摘要'}`);
     }
@@ -1282,14 +1284,16 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   };
   agent.subscribe((event) => {
     if (event.type === 'message_update' && event.message.role === 'assistant') {
-      const text = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+      const raw = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+      const text = stripThinkingText(raw, { streaming: true });
       if (visibleText(text)) {
         lastText = text;
         scheduleTextUpdate(text);
       }
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
-      const text = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+      const raw = event.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+      const text = stripThinkingText(raw, { streaming: false });
       if (event.message.stopReason === 'error' || event.message.stopReason === 'aborted') {
         cancelPendingText();
       } else if (visibleText(text)) {
@@ -1375,10 +1379,27 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   } else if (completedRequiredTool && !lastText) {
     turn.onText('已准备好可编辑的生图方案。');
   }
-  // Keep the tool call and its text for replay, never the image bytes.
-  turn.onTranscript(transcript.map((message) => message.role === 'toolResult'
-    ? { ...message, content: message.content.filter((part) => part.type !== 'image') }
-    : message));
+  // Keep the tool call and its text for replay, never the image bytes or leaked reasoning tags.
+  turn.onTranscript(transcript.map((message) => {
+    if (message.role === 'toolResult') {
+      return { ...message, content: message.content.filter((part) => part.type !== 'image') };
+    }
+    if (message.role === 'assistant') {
+      const hasNonText = message.content.some((part) => part.type !== 'text');
+      const cleaned: typeof message.content = [];
+      for (const part of message.content) {
+        if (part.type !== 'text') {
+          cleaned.push(part);
+          continue;
+        }
+        const text = stripThinkingText(part.text);
+        if (!text && hasNonText) continue;
+        cleaned.push({ ...part, text });
+      }
+      return { ...message, content: cleaned };
+    }
+    return message;
+  }));
   const lastTool = [...transcript].reverse().find((message) => message.role === 'toolResult');
   if (!submittedTask && lastTool?.isError) {
     const detail = lastTool.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');

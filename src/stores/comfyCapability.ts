@@ -1,4 +1,4 @@
-import { assembleSeriesPrompt, isDuplicateMotif, type AllocatedSlot } from '@/lib/autoCreationEngine';
+import { assembleSeriesPrompt, isDuplicateMotif, sanitizeExploreLoraPicks, type AllocatedSlot } from '@/lib/autoCreationEngine';
 import { compileGenomeForMode, syncStatsIntoGenome } from '@/lib/aestheticGenome';
 import { computeLoraSweetSpots, proposeExploredLoraStack } from '@/lib/loraTasteEngine';
 import { featureValueLabel, inferCheckpointFamily, stripCardPrefixes } from '@/lib/tasteVocab';
@@ -610,7 +610,7 @@ export function createComfyCapability({
           staticInput,
           {
             ...dynamicBase,
-            ...(effectiveLabels ? { 本张强制槽位: effectiveLabels } : {}),
+            ...(effectiveLabels ? { 构图参考槽位: effectiveLabels } : {}),
             ...(effectiveSeed ? { 本批创意种子: effectiveSeed } : {}),
             ...(isExplore ? { 任务阶段: 'expand_seed' } : {}),
           },
@@ -692,9 +692,12 @@ export function createComfyCapability({
         });
         const prompt = autoPlan ?? await planDailyDraw(route, state.llmReasoning[route.id], memoryInstructions, workflowContext);
         const avoid = workflowContext.支持负面词 ? (await loadProjectAvoids(activeProjectId)).map((rule) => rule.text) : [];
-        const loraPicks = autoPlan && state.autoLoras && inventory
+        const rawLoraPicks = autoPlan && state.autoLoras && inventory
           ? autoPlan.loras.filter((item) => loraEntries.some((entry) => entry.filename === item.filename))
           : undefined;
+        const loraPicks = rawLoraPicks && autoContext?.mode === 'explore'
+          ? sanitizeExploreLoraPicks(rawLoraPicks, loraEntries, fixed, autoContext.request)
+          : rawLoraPicks;
         const seriesAssembled = autoContext?.seriesBible
           ? assembleSeriesPrompt(autoContext.seriesBible, prompt.positive, autoContext.currentAct?.shotSize)
           : { positive: prompt.positive, extraNegative: '' };
@@ -759,9 +762,12 @@ export function createComfyCapability({
         ...workflowContext,
         LoRA: [...(initialTarget.filename ? [initialTarget.filename] : []), ...(initialTarget.loras ?? []).filter((lora) => lora.enabled).map((lora) => lora.filename)],
       });
-      const loraPicks = autoPlan && state.autoLoras && inventory
+      const rawLoraPicks = autoPlan && state.autoLoras && inventory
         ? autoPlan.loras.filter((item) => loraEntries.some((entry) => entry.filename === item.filename))
         : undefined;
+      const loraPicks = rawLoraPicks && autoContext?.mode === 'explore'
+        ? sanitizeExploreLoraPicks(rawLoraPicks, loraEntries, fixed, autoContext.request)
+        : rawLoraPicks;
       const seriesAssembled = autoContext?.seriesBible
         ? assembleSeriesPrompt(autoContext.seriesBible, prompt.positive, autoContext.currentAct?.shotSize)
         : { positive: prompt.positive, extraNegative: '' };

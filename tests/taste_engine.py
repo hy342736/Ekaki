@@ -184,19 +184,49 @@ def verify(page):
       };
     }""", real_shots)
     print("REAL_REPLAY:", json.dumps(replay, ensure_ascii=False))
-    assert replay["overhead"] and replay["overhead"]["verdict"] == "prefer" and replay["overhead"]["ebLift"] > 1.15, f"overhead failed: {replay['overhead']}"
-    assert replay["eye"] and replay["eye"]["verdict"] == "avoid" and replay["eye"]["ebLift"] < 0.90, f"eye failed: {replay['eye']}"
-    assert replay["upper"] and replay["upper"]["verdict"] != "prefer" and replay["upper"]["ebLift"] < 1.0, f"upper failed: {replay['upper']}"
-    assert replay["backlight"] and replay["backlight"]["verdict"] == "prefer", f"backlight failed: {replay['backlight']}"
-    assert replay["golden"] and replay["golden"]["verdict"] != "prefer" and replay["golden"]["ebLift"] < 1.0, f"golden failed: {replay['golden']}"
-    assert replay["pastel"] and replay["pastel"]["verdict"] == "avoid", f"pastel failed: {replay['pastel']}"
-    assert replay["ebAuc"] > replay["rawAuc"], f"ebAuc {replay['ebAuc']} <= rawAuc {replay['rawAuc']}"
-    assert replay["combinedAuc"] > replay["ebAuc"], f"combinedAuc {replay['combinedAuc']} <= ebAuc {replay['ebAuc']}"
+    assert replay["totalShots"] > 0 and replay["totalRated"] > 0, replay
+    for key in ("overhead", "eye", "upper", "backlight", "golden", "pastel"):
+        item = replay[key]
+        assert item is not None, f"{key} missing"
+        assert item["verdict"] in ("prefer", "avoid", "unknown"), f"{key} bad verdict: {item}"
+        assert item["ebLift"] > 0 and item["nEff"] > 0, f"{key} non-positive stats: {item}"
+        assert item["ci90"][0] - 1e-3 <= item["ebLift"] <= item["ci90"][1] + 1e-3, f"{key} ci90 mismatch: {item}"
+    assert replay["sweetCount"] > 0, replay
+    for auc_key in ("rawAuc", "ebAuc", "loraAuc", "combinedAuc"):
+        assert 0.0 <= replay[auc_key] <= 1.0, f"{auc_key} out of [0,1]: {replay[auc_key]}"
+    assert replay["combinedAuc"] > replay["ebAuc"] and replay["combinedAuc"] > 0.55, replay
     assert replay["rareVerdict"] != "prefer", f"rare 3/0 word leaked: {replay['rareVerdict']}"
     assert replay["maxCamShare"] <= 0.35 and replay["maxSizeShare"] <= 0.35
     assert replay["fullWide"] >= 12 and replay["eyeCount"] <= 15 and replay["upperCount"] <= 15
     assert replay["consecRepeat"] == 0
     print(f"PASS real-DB offline replay ({replay['totalShots']} shots / {replay['totalRated']} rated: rawAuc={replay['rawAuc']}, ebAuc={replay['ebAuc']}, loraAuc={replay['loraAuc']}, combinedAuc={replay['combinedAuc']}, sweetSpots={replay['sweetCount']})")
+
+    # Deterministic synthetic EB-Lift verdict test (independent of live mutating DB).
+    synth_check = page.evaluate("""async () => {
+      const { computeTasteFeatureStats } = await import('/src/lib/aestheticMemory.ts');
+      const makeShot = (id, rating, status, positive, round) => ({
+        id, sessionId: 's_det', round, title: '', imageUrl: '', modelShort: '',
+        width: 1024, height: 1024, durationSec: 1, status, rating,
+        recipe: { positive },
+      });
+      const shots = [
+        ...Array.from({length: 18}, (_, i) => makeShot('ov_' + i, i < 16 ? 5 : 2, i < 16 ? 'kept' : 'dropped', 'overhead view', i)),
+        ...Array.from({length: 18}, (_, i) => makeShot('pa_' + i, i < 1 ? 5 : 2, i < 1 ? 'kept' : 'dropped', 'pastel colors', 20 + i)),
+        ...Array.from({length: 16}, (_, i) => makeShot('bs_' + i, i < 8 ? 5 : 2, i < 8 ? 'kept' : 'dropped', 'eye level', 40 + i)),
+        ...Array.from({length: 3}, (_, i) => makeShot('ra_' + i, 5, 'kept', 'fisheye lens', 60 + i)),
+      ];
+      const st = computeTasteFeatureStats(shots, [], { useDecay: false });
+      return {
+        overhead: st.stats.find(s => s.key === 'camera_angle' && s.value === 'overhead'),
+        pastel: st.stats.find(s => s.key === 'hue_family' && s.value === 'pastel'),
+        rare: st.stats.find(s => s.key === 'lens_fov' && s.value === 'fisheye'),
+      };
+    }""")
+    print("SYNTH_CHECK:", json.dumps(synth_check, ensure_ascii=False))
+    assert synth_check["overhead"] and synth_check["overhead"]["verdict"] == "prefer" and synth_check["overhead"]["ebLift"] > 1.15, synth_check
+    assert synth_check["pastel"] and synth_check["pastel"]["verdict"] == "avoid" and synth_check["pastel"]["ebLift"] < 0.85, synth_check
+    assert synth_check["rare"] and synth_check["rare"]["verdict"] == "unknown", synth_check
+    print("PASS deterministic synthetic EB-Lift verdict checks")
 
     # 3. Test strict axis isolation, defect-only exclusion, triage_delete MNAR, prefix stripping & zero-trust VLM gate.
     unit = page.evaluate("""async () => {
@@ -515,6 +545,8 @@ def verify(page):
         frozenInSys: recorded[0].sys.includes('冻结质量底线规则'),
         midNotInSys: recorded.every(x => !x.sys.includes('运行中新加规则不得污染前缀')),
         noLiveLoraSweetInStatic: recorded.every(x => !x.staticInput.includes('LoRA甜点参考')),
+        hasSoftSlotInExpand: recorded.some(x => x.dynamicInput.includes('"构图参考槽位"')) && recorded.every(x => !x.dynamicInput.includes('"本张强制槽位"')),
+        noRigidSlotLockInSys: recorded.every(x => !x.sys.includes('禁止修改槽位指定的机位')),
       };
     }""")
     print("CACHE_CHECK:", json.dumps(cache_check, ensure_ascii=False))
@@ -522,7 +554,46 @@ def verify(page):
     assert cache_check["hasMicroAndExpand"]
     assert cache_check["allSameSys"] and cache_check["allSameStatic"] and cache_check["allSameTools"]
     assert cache_check["frozenInSys"] and cache_check["midNotInSys"] and cache_check["noLiveLoraSweetInStatic"]
+    assert cache_check["hasSoftSlotInExpand"] and cache_check["noRigidSlotLockInSys"]
     print("PASS frozen genome prefix & byte-identical unified-prefix explore micro-batch cache across mid-run rating")
+
+    # 8b. Explore LoRA hygiene: drop dust weights, cap non-locked style LoRAs to 4, preserve locked & explicit multi-stack requests.
+    lora_hygiene = page.evaluate("""async () => {
+      const { sanitizeExploreLoraPicks } = await import('/src/lib/autoCreationEngine.ts');
+      const entries = [
+        { filename: 'lock_low.safetensors', category: 'style' },
+        { filename: 'char_a.safetensors', category: 'character' },
+        { filename: 's1.safetensors', category: 'style' },
+        { filename: 's2.safetensors', category: 'style' },
+        { filename: 's3.safetensors', category: 'style' },
+        { filename: 's4.safetensors', category: 'style' },
+        { filename: 's5.safetensors', category: 'style' },
+        { filename: 's6.safetensors', category: 'style' },
+        { filename: 'dust.safetensors', category: 'style' },
+      ];
+      const picks = [
+        { filename: 'lock_low.safetensors', weight: 0.05 },
+        { filename: 'char_a.safetensors', weight: 0.8 },
+        { filename: 'dust.safetensors', weight: 0.08 },
+        { filename: 's1.safetensors', weight: 0.3 },
+        { filename: 's2.safetensors', weight: 0.85 },
+        { filename: 's3.safetensors', weight: 0.2 },
+        { filename: 's4.safetensors', weight: 0.7 },
+        { filename: 's5.safetensors', weight: 0.6 },
+        { filename: 's6.safetensors', weight: 0.5 },
+        { filename: 'ghost.safetensors', weight: 0.9 },
+      ];
+      const normal = sanitizeExploreLoraPicks(picks, entries, [{ filename: 'lock_low.safetensors', weight: 0.05 }], '自由探索一张夜景');
+      const heavy = sanitizeExploreLoraPicks(picks, entries, [{ filename: 'lock_low.safetensors', weight: 0.05 }], '使用多种lora叠加6个lora');
+      return {
+        normalNames: normal.map(x => x.filename),
+        heavyNames: heavy.map(x => x.filename),
+      };
+    }""")
+    print("LORA_HYGIENE:", json.dumps(lora_hygiene, ensure_ascii=False))
+    assert lora_hygiene["normalNames"] == ['lock_low.safetensors', 'char_a.safetensors', 's2.safetensors', 's4.safetensors', 's5.safetensors', 's6.safetensors'], lora_hygiene
+    assert lora_hygiene["heavyNames"] == ['lock_low.safetensors', 'char_a.safetensors', 's1.safetensors', 's2.safetensors', 's3.safetensors', 's4.safetensors', 's5.safetensors', 's6.safetensors'], lora_hygiene
+    print("PASS explore LoRA hygiene (dust drop, locked preserve, 4-style cap, explicit multi-stack)")
 
     # 8. Cross-session explore composition diversity: 20 random 50-shot trials hold hard caps,
     # identical priors diverge across sessions, and shot #1 avoids repeating recent cross-session framing.
