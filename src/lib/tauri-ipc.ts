@@ -131,7 +131,7 @@ export interface LoraProfile {
 
 export function lookupLoraCivitai(installPath: string, filename: string, research = false, includeSample = false): Promise<{
   base_model: string; effect: string; trigger_words: string; prompt_examples: string[]; url: string;
-  title: string; model_effect: string; sample: { data: string; mime_type: string } | null; notes: string[];
+  title: string; model_effect: string; sample: { data: string; mime_type: string } | null; samples?: { data: string; mime_type: string }[]; notes: string[];
 }> {
   return invoke('lookup_lora_civitai', { installPath, filename, research, includeSample });
 }

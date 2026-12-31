@@ -317,7 +317,10 @@ export function LoraLibraryView() {
                             {reason && <span className="shrink-0 text-[11px] text-warn-text">{reason}</span>}
                           </span>
                           {(effect || triggers) && (
-                            <span className="mt-0.5 block truncate text-[11.5px] text-ink-muted">
+                            <span
+                              title={[effect, triggers].filter(Boolean).join(' · ')}
+                              className="mt-0.5 block truncate text-[11.5px] text-ink-muted"
+                            >
                               {[effect, triggers].filter(Boolean).join(' · ')}
                             </span>
                           )}

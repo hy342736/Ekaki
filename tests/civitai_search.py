@@ -252,6 +252,51 @@ def verify(page):
       && nameSaves[0].profile.recommended_weights['checkpoint::anima.safetensors'] === 0.8""")
     print('PASS manual name lookup, default stem query, preview before apply, blank-only fill, no author example trigger, no weight guess, explicit save')
 
+    # Verify AI research sends multiple Civitai samples and concise style-card instructions.
+    page.evaluate("""() => {
+      const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      window.researchRequests = [];
+      const invoke = __TAURI_INTERNALS__.invoke;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'get_llm_settings') return {
+          id: 'research-fixture', name: 'Research',
+          config: { base_url: 'https://example.invalid/v1', model: 'fixture', api: 'openai-completions', context_window: 32768, max_output_tokens: 2048 }
+        };
+        if (cmd === 'lookup_lora_civitai') return {
+          title: 'Wash Style', base_model: 'Illustrious', trigger_words: 'wash_v2',
+          prompt_examples: [], url: 'https://civitai.com/models/10?modelVersionId=102',
+          effect: '<p>Soft watercolor wash</p>', model_effect: '', notes: [],
+          sample: { data: tinyPng, mime_type: 'image/png' },
+          samples: [{ data: tinyPng, mime_type: 'image/png' }, { data: tinyPng, mime_type: 'image/png' }],
+        };
+        if (cmd === 'fetch_llm_completion') {
+          researchRequests.push(args.request.body);
+          const { channel } = args;
+          const callArgs = JSON.stringify({ effect: '清透水彩平涂｜细彩线勾勒；轻薄水彩晕染；低饱和暖粉亮边' });
+          const c1 = { id: 'r1', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+            choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'draft_lora_profile', arguments: callArgs } }] }, finish_reason: 'tool_calls' }] };
+          channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+          channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(c1) + '\\n\\ndata: [DONE]\\n\\n') });
+          channel.onmessage({ type: 'done' });
+          return;
+        }
+        return invoke(cmd, args);
+      };
+    }""")
+    page.get_by_text('my.wash_v2.safetensors', exact=True).click()
+    button('AI 搜集并整理').click()
+    expect(page.get_by_role('region', name='档案建议')).to_be_visible()
+    expect(page.get_by_role('region', name='档案建议')).to_contain_text('清透水彩平涂｜')
+    research_check = page.evaluate("""() => {
+      const body = researchRequests[0];
+      const sys = body.messages.find(m => m.role === 'system')?.content || '';
+      const usr = body.messages.find(m => m.role === 'user')?.content || [];
+      const imgs = Array.isArray(usr) ? usr.filter(p => p.type === 'image_url').length : 0;
+      return { imgs, hasFormat: sys.includes('核心画风定位｜'), hasForbid: sys.includes('严禁') };
+    }""")
+    assert research_check == {'imgs': 2, 'hasFormat': True, 'hasForbid': True}, research_check
+    print('PASS AI LoRA research sends multi-sample images and style-card prompt')
+
 
 if __name__ == '__main__':
     with sync_playwright() as pw:

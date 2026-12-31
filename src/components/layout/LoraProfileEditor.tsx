@@ -145,7 +145,7 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
         (found) => ({ found, issue: '' }),
         (failure: unknown) => ({ found: undefined, issue: String(failure) }),
       );
-      let image: ImageContent | undefined;
+      let images: ImageContent[] = [];
       let imageSource: string | undefined;
       if (useImage) {
         let file = localReference?.file;
@@ -157,10 +157,15 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
         }
         if (file) {
           const { dataBase64, mimeType } = await encodeReferenceImage(file, 640);
-          image = { type: 'image', data: dataBase64, mimeType };
+          images = [{ type: 'image', data: dataBase64, mimeType }];
           imageSource = localReference || imageId ? '用户上传的参考图' : '用户选择的本机成图';
+        } else if (found?.samples?.length) {
+          images = found.samples.slice(0, 3).map((item) => ({ type: 'image', data: item.data, mimeType: item.mime_type }));
+          imageSource = images.length > 1
+            ? `Civitai 作者发布的 ${images.length} 张示例图`
+            : 'Civitai 作者发布的示例图';
         } else if (found?.sample) {
-          image = { type: 'image', data: found.sample.data, mimeType: found.sample.mime_type };
+          images = [{ type: 'image', data: found.sample.data, mimeType: found.sample.mime_type }];
           imageSource = 'Civitai 作者发布的示例图';
         }
       }
@@ -176,7 +181,7 @@ export function LoraProfileEditor({ entry, endpoint, modelId, compatibility, onB
         filename: entry.filename, currentModelId: modelId, category: entry.category,
         fileMetadata: { effect: detectedEffect, triggerWords: detectedTriggerWords, baseModel: entry.declared_base_model },
         author, keptRuns, imageSource, currentEffect: profile.effect,
-      }, image);
+      }, images);
       const quote = result.author_weight?.quote.trim();
       const verifiedAuthorWeight = !entry.reason && quote && result.author_weight &&
         [author?.versionDescription, author?.modelDescription].some((description) => description?.includes(quote)) &&

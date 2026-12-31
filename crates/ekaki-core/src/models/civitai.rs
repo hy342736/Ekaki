@@ -34,7 +34,7 @@ pub(super) async fn fetch_json(app: &CoreContext, url: Url) -> Result<Value, Str
         .map_err(|error| format!("Civitai 返回无效数据：{error}"))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct CivitaiSample {
     pub data: String,
     pub mime_type: String,
@@ -79,13 +79,59 @@ fn resized_image(path: &str, width: u32) -> Option<Url> {
     Some(url)
 }
 
+fn sample_urls(version: &Value, limit: usize) -> Vec<Url> {
+    let mut seen = std::collections::HashSet::new();
+    let mut urls = Vec::new();
+    for path in public_images(version, false) {
+        if let Some(url) = resized_image(path, 512) {
+            if seen.insert(url.as_str().to_owned()) {
+                urls.push(url);
+                if urls.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    urls
+}
+
+pub(super) async fn fetch_samples(
+    app: &CoreContext,
+    version: &Value,
+    limit: usize,
+) -> (Vec<CivitaiSample>, Vec<String>) {
+    let urls = sample_urls(version, limit);
+    if urls.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let results = futures_util::future::join_all(urls.into_iter().map(|url| fetch_image(app, url))).await;
+    let mut samples = Vec::new();
+    let mut errors = Vec::new();
+    for result in results {
+        match result {
+            Ok(sample) => samples.push(sample),
+            Err(error) => errors.push(error),
+        }
+    }
+    if samples.is_empty() {
+        (samples, errors)
+    } else {
+        (samples, Vec::new())
+    }
+}
+
+#[allow(dead_code)]
 pub(super) async fn fetch_sample(
     app: &CoreContext,
     version: &Value,
 ) -> Result<Option<CivitaiSample>, String> {
-    match public_images(version, false).find_map(|path| resized_image(path, 512)) {
-        Some(url) => fetch_image(app, url).await.map(Some),
-        None => Ok(None),
+    let (mut samples, mut errors) = fetch_samples(app, version, 1).await;
+    if let Some(sample) = samples.drain(..).next() {
+        Ok(Some(sample))
+    } else if let Some(error) = errors.drain(..).next() {
+        Err(error)
+    } else {
+        Ok(None)
     }
 }
 
@@ -1479,5 +1525,30 @@ mod download_tests {
         assert!(!loras_root.join("krea2").join("角色").join("Angels.safetensors.part").exists());
 
         server.await.unwrap();
+    }
+
+    #[test]
+    fn sample_urls_selects_up_to_three_unique_sfw_civitai_images() {
+        let version = json!({
+            "images": [
+                { "type": "image", "nsfwLevel": 2, "url": "https://image.civitai.com/a/b/original/skip-pg13.jpeg" },
+                { "type": "video", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/original/skip-video.mp4" },
+                { "type": "image", "nsfwLevel": 1, "url": "https://other.example/a/b/original/skip-host.jpeg" },
+                { "type": "image", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/original/one.jpeg" },
+                { "type": "image", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/original/one.jpeg" },
+                { "type": "image", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/original/two.png" },
+                { "type": "image", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/original/three.webp" },
+                { "type": "image", "nsfwLevel": 1, "url": "https://image.civitai.com/a/b/original/four.jpeg" }
+            ]
+        });
+        let urls: Vec<_> = sample_urls(&version, 3).into_iter().map(|u| u.to_string()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://image.civitai.com/a/b/width=512/one.jpeg",
+                "https://image.civitai.com/a/b/width=512/two.png",
+                "https://image.civitai.com/a/b/width=512/three.webp",
+            ]
+        );
     }
 }

@@ -1,5 +1,5 @@
 use super::{
-    civitai::{fetch_json, fetch_sample, trained_words, version_page, CivitaiSample},
+    civitai::{fetch_json, fetch_samples, trained_words, version_page, CivitaiSample},
     find_local_safetensors, read_safetensors_metadata, safetensors_relative_path,
 };
 use crate::context::CoreContext;
@@ -53,6 +53,7 @@ pub(crate) struct CivitaiLora {
     title: String,
     model_effect: String,
     sample: Option<CivitaiSample>,
+    samples: Vec<CivitaiSample>,
     notes: Vec<String>,
 }
 
@@ -94,17 +95,13 @@ pub(crate) async fn lookup_lora_civitai(
             Err(error) => notes.push(format!("模型主页简介读取失败：{error}")),
         }
     }
-    let sample = if include_sample {
-        match fetch_sample(&app, &data).await {
-            Ok(sample) => sample,
-            Err(error) => {
-                notes.push(error);
-                None
-            }
-        }
+    let (samples, sample_errors) = if include_sample {
+        fetch_samples(&app, &data, 3).await
     } else {
-        None
+        (Vec::new(), Vec::new())
     };
+    notes.extend(sample_errors);
+    let sample = samples.first().cloned();
     let (trigger_words, prompt_examples) = trained_words(&data);
     Ok(CivitaiLora {
         base_model: data["baseModel"].as_str().unwrap_or_default().to_owned(),
@@ -115,6 +112,7 @@ pub(crate) async fn lookup_lora_civitai(
         title,
         model_effect,
         sample,
+        samples,
         notes,
     })
 }
