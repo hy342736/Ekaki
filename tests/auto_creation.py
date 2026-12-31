@@ -130,12 +130,36 @@ def verify(page):
       await store.getState().sendChatPrompt('再看看图');
     }""")
     assert page.evaluate("reads===1 && store.getState().messages.at(-1).isError")
-    for excluded in (["outputs"], ["history", "preferences"]):
+    page.evaluate(r"""() => {
+      window.excludedPrevInvoke = __TAURI_INTERNALS__.invoke;
+      window.excludedLlmCount = 0;
+      __TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd !== 'fetch_llm_completion') return window.excludedPrevInvoke(cmd, args);
+        const { request, channel } = args;
+        calls.push(request.body);
+        const n = ++window.excludedLlmCount;
+        const delta = n % 2 === 1
+          ? { role: 'assistant', tool_calls: [{ index: 0, id: 'excluded-read', type: 'function', function: { name: 'read_image', arguments: JSON.stringify({ id: 'current', includePixels: true }) } }] }
+          : { role: 'assistant', content: '图片上下文已停用。' };
+        const chunk = { id: 'excluded', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+          choices: [{ index: 0, delta, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }] };
+        channel.onmessage({ type: 'headers', status: 200, content_type: 'text/event-stream' });
+        channel.onmessage({ type: 'chunk', bytes: new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n') });
+        channel.onmessage({ type: 'done' });
+      };
+    }""")
+    for excluded, detail in ((["outputs"], "本轮已停用成图查看"), (["history", "preferences"], "本轮已停用图片与配方读取。")):
         page.evaluate("""async (excluded) => {
-          window.viewId=null;window.noPlan=true;store.setState({excludedContext:excluded});
+          window.viewId=null;window.noPlan=true;window.excludedLlmCount=0;store.setState({excludedContext:excluded});
           await store.getState().sendChatPrompt('这张图是什么？');
         }""", excluded)
-        assert page.evaluate("!calls.at(-1).tools.some(t=>t.function.name==='view_session_image') && reads===1")
+        assert page.evaluate("""(detail) => {
+          const m=store.getState().messages.at(-1);
+          return calls.at(-1).tools.some(t=>t.function.name==='read_image') && reads===1
+            && m.isError && m.content.includes(detail)
+            && m.toolSteps?.some(s=>s.name==='read_image' && s.status==='error' && s.detail.includes(detail));
+        }""", detail)
+    page.evaluate("__TAURI_INTERNALS__.invoke = window.excludedPrevInvoke")
     page.evaluate("""async () => {
       window.viewId='current';window.turnStep=0;window.noPlan=false;store.setState({excludedContext:['history']});
       await store.getState().sendChatPrompt('再看看当前图');
@@ -797,24 +821,24 @@ def verify(page):
     }""", run_id), page.evaluate("(runId) => [jobs.length, jobsBeforeChatPlan, compileBodies.length, store.getState().messages.find(m => m.planRunId === runId)?.content, store.getState().messages.find(m => m.id === 'msg_auto_' + runId)?.shotIds?.length]", run_id)
     print("PASS #17 inline creation_plan card, userEdited lock, zero-LLM pure confirm, finite 2-item stop & frozen checklist static prefix")
 
-    # Regression check for #17: search_remote_loras satisfies needsSources when user asks for LoRA web search.
+    # Regression check for #17: search_loras satisfies needsSources when user asks for LoRA web search.
     page.evaluate("""() => {
       window.exaCalls = 0;
       window.loraSearchHits = 0;
       chatScript.push(
-        { tool: 'search_remote_loras', args: { query: 'anime illustration', baseModel: 'Anima' } },
-        { tool: 'list_compatible_loras', args: {} },
-        { tool: 'propose_recipe_variants', args: { variants: [{ title: '日系插画', rationale: 'test', positive: 'anime girl', loras: [] }] } },
+        { tool: 'search_loras', args: { query: 'anime illustration', baseModel: 'Anima' } },
+        { tool: 'list_resources', args: { kind: 'loras' } },
+        { tool: 'draw', args: { variants: [{ title: '日系插画', rationale: 'test', positive: 'anime girl', loras: [] }] } },
         { text: '已联网检索 LoRA 并给出方案。' },
       );
     }""")
-    page.evaluate("store.getState().sendChatPrompt('重新搭配lora，请你联网搜索')")
+    page.evaluate("store.getState().sendChatPrompt('重新设计一套 lora 配方，请你联网搜索')")
     page.wait_for_function("!store.getState().agentControllers.size")
     assert page.evaluate("""() => {
       const m = store.getState().messages.at(-1);
       return !m.isError && loraSearchHits === 1 && exaCalls === 0 && m.proposals?.length === 1;
     }"""), page.evaluate("store.getState().messages.at(-1)")
-    print("PASS #17 search_remote_loras satisfies LoRA web search requirement without hitting Exa")
+    print("PASS #17 search_loras satisfies LoRA web search requirement without hitting Exa")
 
     # Regression check for #18: unattended auto-creation retries transient errors up to 5 times, recovers, and pauses on exhaustion.
     page.evaluate(r"""() => {

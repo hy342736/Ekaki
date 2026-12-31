@@ -64,8 +64,9 @@ def verify(page):
         mentions:resolveMentions('检查工作流',[]),updateMessage:()=>{}});
       const tools=capability.agentTools(null).tools;
       window.inspections=[];
-      for (const name of ['inspect_local_workflow','inspect_custom_workflow','explain_workflow_topology']) {
-        const result=await tools.find(t=>t.tool.name===name).tool.execute('test',{workflowId});
+      const inspect=tools.find(t=>t.tool.name==='inspect_workflow').tool;
+      for (const args of [{view:'fields'},{workflowId,view:'fields'},{workflowId,view:'topology',source:'saved'}]) {
+        const result=await inspect.execute('test',args);
         inspections.push(JSON.parse(result.content[0].text));
       }
       await state.sendChatPrompt('你好');
@@ -85,7 +86,7 @@ def verify(page):
         && JSON.stringify(c.messages.at(-1)).includes('Krea 新参数') && JSON.stringify(c.messages.at(-1)).includes('## 画面设计')
         && !JSON.stringify(store.getState().messages).includes('缓存读取');
     }""")
-    print("PASS three inspection tools, stable system/tools/history, dynamic skills and workflow at end")
+    print("PASS inspect_workflow field/topology views, stable system/tools/history, dynamic skills and workflow at end")
     page.evaluate("""async () => {
       mode='draw';
       await store.getState().createAutoCreation('设计花火',1);
@@ -143,8 +144,8 @@ def verify(page):
       const {extractAllVocabFeatures}=await import('/src/lib/tasteVocab.ts');
       const {conversationHistory}=await import('/src/lib/conversationHistory.ts');
       const transcript=[
-        {role:'toolResult',toolName:'list_compatible_loras',content:[{type:'text',text:'old-ratings'}]},
-        {role:'toolResult',toolName:'list_session_images',content:[{type:'text',text:'[{"artifactId":"old-image","attached":true,"imageNumber":1,"selected":true,"nextOffset":12,"rating":1,"issues":["old-ratings"]}]'}]},
+        {role:'toolResult',toolName:'list_resources',content:[{type:'text',text:'{"kept_runs":"old-ratings"}'}]},
+        {role:'toolResult',toolName:'find_images',content:[{type:'text',text:'[{"artifactId":"old-image","attached":true,"imageNumber":1,"selected":true,"nextOffset":12,"rating":1,"issues":["old-ratings"]}]'}]},
       ];
       const replay=conversationHistory([{role:'assistant',id:'past',agentRun:{transcript}}],'model');
       const imageList=replay.history[0].messages[1].content[0].text;
@@ -422,16 +423,16 @@ def verify(page):
       const tools = makeTools();
       const call = (list, name, args) => list.find(t => t.tool.name === name).tool.execute('t', args);
 
-      const fiveList = JSON.parse((await call(tools, 'list_session_images', { scope: 'five_star' })).content[0].text);
-      const lowList = JSON.parse((await call(tools, 'list_session_images', { scope: 'gallery', maxRating: 3 })).content[0].text);
-      const archRecipe = JSON.parse((await call(tools, 'inspect_image_recipe', { artifactId: 'arch_star' })).content[0].text);
-      const archView = (await call(tools, 'view_session_image', { artifactId: 'arch_star' })).content[0].text;
+      const fiveList = JSON.parse((await call(tools, 'find_images', { scope: 'five_star' })).content[0].text);
+      const lowList = JSON.parse((await call(tools, 'find_images', { scope: 'gallery', maxRating: 3 })).content[0].text);
+      const archRecipe = JSON.parse((await call(tools, 'read_image', { id: 'arch_star', includePixels: false })).content[0].text);
+      const archView = (await call(tools, 'read_image', { id: 'arch_star', includePixels: true })).content[0].text;
       let viewed = 0;
       for (let i = 0; i < 8; i++) {
-        const res = await call(tools, 'view_session_image', { artifactId: 'star_' + i });
+        const res = await call(tools, 'read_image', { id: 'star_' + i, includePixels: true });
         if (res.content.some(p => p.type === 'image')) viewed += 1;
       }
-      const ninth = (await call(tools, 'view_session_image', { artifactId: 'star_8' })).content[0].text;
+      const ninth = (await call(tools, 'read_image', { id: 'star_8', includePixels: true })).content[0].text;
 
       // Opt-out checks
       store.setState({ excludedContext: ['preferences'] });
@@ -442,6 +443,19 @@ def verify(page):
       const blankTools = makeTools();
       store.setState({ excludedContext: [] });
 
+      const reasonOf = (list, name) => {
+        const entry = list.find(t => t.tool.name === name);
+        if (!entry) return 'missing';
+        const value = typeof entry.disabledReason === 'function' ? entry.disabledReason(undefined) : entry.disabledReason;
+        return value ?? null;
+      };
+      let noOutBlocked = '';
+      try {
+        await call(noOutTools, 'read_image', { id: 'star_0', includePixels: true });
+      } catch (error) {
+        noOutBlocked = String(error.message ?? error);
+      }
+
       return fiveList.length === 10
         && fiveList[0].total === 10
         && fiveList.every(x => x.artifactId !== 'drop_five')
@@ -449,11 +463,11 @@ def verify(page):
         && fiveList.some(x => x.artifactId === 'star_0' && x.sessionTitle === '历史会话甲' && x.hasImage === true)
         && lowList.length === 1 && lowList[0].artifactId === 'low_cross'
         && archRecipe.archived === true && archRecipe.positive === 'archived masterpiece'
-        && archView.includes('inspect_image_recipe')
+        && archView.includes('read_image(includePixels=false)')
         && viewed === 8 && ninth.includes('单轮看图上限')
-        && !noPrefTools.some(t => t.tool.name === 'save_visual_profile')
-        && !noOutTools.some(t => t.tool.name === 'view_session_image')
-        && !blankTools.some(t => t.tool.name === 'list_session_images' || t.tool.name === 'save_visual_profile');
+        && Boolean(reasonOf(noPrefTools, 'save_visual_profile'))
+        && noOutBlocked.includes('本轮已停用成图查看')
+        && Boolean(reasonOf(blankTools, 'find_images')) && Boolean(reasonOf(blankTools, 'save_visual_profile'));
     }""")
     print("PASS #11b cross-session 5-star/contrast tools, archived taste lookup, 8-image cap, and privacy opt-outs")
 

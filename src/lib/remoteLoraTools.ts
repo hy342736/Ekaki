@@ -209,7 +209,7 @@ export function createRemoteLoraTools({
   let downloadCount = 0;
 
   const searchTool: AgentTool<typeof searchParameters> = {
-    name: 'search_remote_loras',
+    name: 'search_loras',
     label: '搜索远程 LoRA',
     description: '搜 Civitai/HF 公开 LoRA，返回 candidateId 与触发词。',
     parameters: searchParameters,
@@ -314,7 +314,7 @@ export function createRemoteLoraTools({
         ? (effectiveBaseModel
             ? `在 ${source} 的「${effectiveBaseModel}」筛选下未找到结果。可改用更简短的英文关键词、传 baseModel: "" 放宽筛选，或改用 source: "${source === 'civitai' ? 'huggingface' : 'civitai'}"。`
             : `在 ${source} 未找到匹配 LoRA，可换用更简洁的英文关键词或切换来源。`)
-        : '向用户简要列出名称、适配底模、体积、触发词与推荐理由；用户确认后使用对应的 candidateId 调用 download_remote_lora。';
+        : '向用户简要列出名称、适配底模、体积、触发词与推荐理由；用户确认后使用对应的 candidateId 调用 download_lora。';
 
       return {
         content: [{
@@ -359,7 +359,7 @@ export function createRemoteLoraTools({
   }
 
   const downloadTool: AgentTool<typeof downloadParameters> = {
-    name: 'download_remote_lora',
+    name: 'download_lora',
     label: '下载并整理 LoRA',
     description: '将候选 candidateId 或直链加入下载队列并自动归档建档。',
     parameters: downloadParameters,
@@ -368,7 +368,7 @@ export function createRemoteLoraTools({
         throw new Error('联网已关闭，请在输入框的地球菜单中开启联网后再下载远程 LoRA。');
       }
       if (!candidateId && !url) {
-        throw new Error('请提供 search_remote_loras 返回的 candidateId 或直链 url。');
+        throw new Error('请提供 search_loras 返回的 candidateId 或直链 url。');
       }
       if (++downloadCount > 4) {
         throw new Error('本轮最多加入 4 个 LoRA 下载任务。');
@@ -384,7 +384,7 @@ export function createRemoteLoraTools({
       if (candidateId) {
         const candidate = getRemoteLoraCandidate(candidateId);
         if (!candidate) {
-          throw new Error('找不到该候选 LoRA 记录（可能已过期或未检索），请先调用 search_remote_loras。');
+          throw new Error('找不到该候选 LoRA 记录（可能已过期或未检索），请先调用 search_loras。');
         }
         if (installed.has(candidate.fileName.toLowerCase())) {
           return {
@@ -420,7 +420,7 @@ export function createRemoteLoraTools({
         const parsed = await parseModelUrl(url!.trim());
         signal?.throwIfAborted();
         if (parsed.needsRepoBrowse) {
-          throw new Error('这是仓库页面而非单个模型文件直链，请先用 search_remote_loras（source: "huggingface"）检索仓库内文件。');
+          throw new Error('这是仓库页面而非单个模型文件直链，请先用 search_loras（source: "huggingface"）检索仓库内文件。');
         }
         if (installed.has(parsed.fileName.toLowerCase())) {
           return {

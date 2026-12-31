@@ -228,7 +228,7 @@ def main():
         # 1. Turn 1: Search remote Civitai LoRAs with auto-inferred baseModel ('Krea 2')
         page.evaluate("""async () => {
           window.__llmQueue.push(
-            { toolCall: { name: 'search_remote_loras', args: { query: 'watercolor style' } } },
+            { toolCall: { name: 'search_loras', args: { query: 'watercolor style' } } },
             { text: '找到 1 个匹配的 Krea 2 画风 LoRA：Velvet Ink Style。' },
           );
           await store.getState().sendChatPrompt('帮我找一个适合当前底模的水彩画风 LoRA');
@@ -243,12 +243,12 @@ def main():
             && parsed.candidates[0].alreadyInstalled === false
             && parsed.candidates[0].triggerWords.includes('velvet_ink');
         }"""), "Turn 1 Civitai search failed"
-        print("PASS Turn 1 search_remote_loras infers Krea 2 baseModel and returns candidateId + triggerWords")
+        print("PASS Turn 1 search_loras infers Krea 2 baseModel and returns candidateId + triggerWords")
 
         # 2. Turn 2: Multi-turn download by candidateId with human-readable approval dialog
         page.evaluate("""() => {
           window.__llmQueue.push(
-            { toolCall: { name: 'download_remote_lora', args: { candidateId: window.__candidateId } } },
+            { toolCall: { name: 'download_lora', args: { candidateId: window.__candidateId } } },
             { text: '已加入后台下载队列。' },
           );
           void store.getState().sendChatPrompt('下载第一个');
@@ -271,15 +271,15 @@ def main():
             && req.fileName === 'velvet_ink_krea2.safetensors'
             && req.civitaiMeta.triggerWords.join(',') === 'velvet_ink,soft wash';
         }"""), "Turn 2 Civitai enqueue payload mismatch"
-        print("PASS Turn 2 multi-turn download_remote_lora shows approval details and enqueues with Civitai metadata")
+        print("PASS Turn 2 multi-turn download_lora shows approval details and enqueues with Civitai metadata")
 
-        # 3. Web search off blocks search_remote_loras via disabledReason while keeping tool schema frozen
+        # 3. Web search off blocks search_loras via disabledReason while keeping tool schema frozen
         page.evaluate("""async () => {
           const { setWebSearchMode } = await import('/src/lib/webSearchMode.ts');
           setWebSearchMode('off');
           window.__toolsBeforeOff = __calls.llm[0].body.tools;
           window.__llmQueue.push(
-            { toolCall: { name: 'search_remote_loras', args: { query: 'ink style' } } },
+            { toolCall: { name: 'search_loras', args: { query: 'ink style' } } },
             { text: '联网已关闭。' },
           );
           const prevLen = store.getState().messages.length;
@@ -292,10 +292,10 @@ def main():
           const lastReq = __calls.llm.at(-1);
           const toolMsg = store.getState().messages.at(-1).agentRun.transcript.find(m => m.role === 'toolResult');
           return __calls.civitai.length === 1
-            && JSON.stringify(lastReq.body.tools.find(t => t.function.name === 'search_remote_loras'))
-              === JSON.stringify(window.__toolsBeforeOff.find(t => t.function.name === 'search_remote_loras'))
-            && JSON.stringify(lastReq.body.tools.find(t => t.function.name === 'download_remote_lora'))
-              === JSON.stringify(window.__toolsBeforeOff.find(t => t.function.name === 'download_remote_lora'))
+            && JSON.stringify(lastReq.body.tools.find(t => t.function.name === 'search_loras'))
+              === JSON.stringify(window.__toolsBeforeOff.find(t => t.function.name === 'search_loras'))
+            && JSON.stringify(lastReq.body.tools.find(t => t.function.name === 'download_lora'))
+              === JSON.stringify(window.__toolsBeforeOff.find(t => t.function.name === 'download_lora'))
             && toolMsg.isError === true
             && toolMsg.content[0].text.includes('联网已关闭');
         }"""), "webSearchMode=off guard or frozen schema failed"
@@ -305,14 +305,14 @@ def main():
         page.evaluate("""async () => {
           store.setState({ agentPermissionMode: 'full' });
           window.__llmQueue.push(
-            { toolCall: { name: 'search_remote_loras', args: { query: 'painterly', source: 'huggingface' } } },
+            { toolCall: { name: 'search_loras', args: { query: 'painterly', source: 'huggingface' } } },
             { text: '找到 HF LoRA。' },
           );
           await store.getState().sendChatPrompt('去 Hugging Face 找 painterly LoRA');
           const toolMsg = store.getState().messages.at(-1).agentRun.transcript.find(m => m.role === 'toolResult');
           const hfCandidateId = JSON.parse(toolMsg.content[0].text).candidates[0].candidateId;
           window.__llmQueue.push(
-            { toolCall: { name: 'download_remote_lora', args: { candidateId: hfCandidateId } } },
+            { toolCall: { name: 'download_lora', args: { candidateId: hfCandidateId } } },
             { text: '已加入 HF 下载队列。' },
           );
           await store.getState().sendChatPrompt('下载这个 HF LoRA');
@@ -327,7 +327,7 @@ def main():
             && req.kind === 'lora'
             && req.fileName === 'painterly_krea2.safetensors';
         }"""), "Hugging Face search/download failed"
-        print("PASS Hugging Face fallback search_remote_loras and download_remote_lora")
+        print("PASS Hugging Face fallback search_loras and download_lora")
 
         # 5. Global download progress pill -> completion toast + inspect_comfy_environment refresh
         env_before = page.evaluate("__calls.envChecks")

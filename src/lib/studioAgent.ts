@@ -1033,6 +1033,7 @@ interface StudioAgentTurn {
   history: { id: string; messages: AgentMessage[] }[];
   contextSummary?: StudioContextSummary;
   tools: AgentTool[];
+  syncDynamicTools?: () => { tools: AgentTool[]; labels: Map<string, string> } | undefined;
   requiredTool?: string;
   beforeToolCall: (context: BeforeToolCallContext, signal?: AbortSignal) => Promise<BeforeToolCallResult | undefined>;
   onText: (text: string) => void;
@@ -1077,6 +1078,7 @@ const rereadableTools = new Set([
   'inspect_custom_workflow', 'explain_workflow_topology', 'list_session_images', 'inspect_image_recipe',
   'list_session_references', 'list_local_dir', 'read_local_file', 'search_local_files',
   'query_comfy_nodes', 'read_workflow_json', 'diagnose_workflow', 'inspect_comfy_history',
+  'list_resources', 'inspect_workflow', 'find_images', 'read_image', 'read_local', 'search_local', 'load_toolkit',
 ]);
 
 function prepareStudioRequests(turn: StudioAgentTurn, agent: Agent) {
@@ -1219,11 +1221,20 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   const agent = createAgent(route.config, null, 'planner', turn.instructions, turn.tools, route.id, turn.reasoning, turn.sessionId);
   agent.beforeToolCall = turn.beforeToolCall;
   const labels = new Map(turn.tools.map((tool) => [tool.name, tool.label]));
+  if (turn.syncDynamicTools) {
+    agent.prepareNextTurnWithContext = async (completedTurn) => {
+      const next = turn.syncDynamicTools?.();
+      if (!next) return;
+      for (const [k, v] of next.labels) labels.set(k, v);
+      return { context: { ...completedTurn.context, tools: next.tools } };
+    };
+  }
   prepareStudioRequests(turn, agent);
   const turnStart = agent.state.messages.length;
   let submittedTask = false;
   let completedRequiredTool = false;
   let requestedToolAgain = false;
+  const proposalDeliveredCallIds = new Set<string>();
   let truncatedAttempts = 0;
   let truncated = false;
   let hitLengthLimit = false;
@@ -1260,7 +1271,11 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
   agent.finishTurn = ({ message, toolResults }) => {
     if (submittedTask) return { action: 'end' };
     const proposal = 'propose_recipe_variants';
-    const name = turn.requiredTool ?? (toolResults.some((result) => result.toolName === proposal) ? proposal : undefined);
+    const deliveredProposal = (result: (typeof toolResults)[number]) =>
+      !result.isError && (result.toolName === 'propose_recipe_variants' || proposalDeliveredCallIds.has(result.toolCallId));
+    const hasProposal = toolResults.some(deliveredProposal);
+    const name = turn.requiredTool ?? (hasProposal ? proposal : undefined);
+    if (hasProposal) completedRequiredTool = true;
     if (message.stopReason === 'length' && name && !completedRequiredTool) {
       if (++truncatedAttempts > 2) {
         truncated = true;
@@ -1273,7 +1288,7 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
       return { action: 'continue' };
     }
     if (!name || message.stopReason === 'error' || message.stopReason === 'aborted') return;
-    if (toolResults.some((result) => result.toolName === name && !result.isError)) completedRequiredTool = true;
+    if (name !== 'draw' && toolResults.some((result) => result.toolName === name && !result.isError)) completedRequiredTool = true;
     if (completedRequiredTool || requestedToolAgain || toolResults.length || message.stopReason !== 'stop') return;
     requestedToolAgain = true;
     agent.steer({
@@ -1324,6 +1339,11 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
     const result = !event.isError && Check(toolResultRef, reference) ? reference : undefined;
     const content: AgentToolResult['content'] = event.result.content;
     if (result) submittedTask = true;
+    if (!event.isError && event.toolName === 'draw'
+      && typeof reference === 'object' && reference !== null
+      && (reference as Record<string, unknown>).proposalDelivered === true) {
+      proposalDeliveredCallIds.add(event.toolCallId);
+    }
     turn.onToolStep({
       ...step,
       status: event.isError ? 'error' : 'done',
@@ -1369,7 +1389,7 @@ export async function runStudioAgent(turn: StudioAgentTurn): Promise<void> {
     (message.role === 'toolResult' && !skippedCalls.has(message.toolCallId)),
   );
   if (agent.state.errorMessage) {
-    const visualSearch = transcript.some((m) => m.role === 'toolResult' && m.toolName === 'search_images' && m.content.some((p) => p.type === 'image'));
+    const visualSearch = transcript.some((m) => m.role === 'toolResult' && ['search_images', 'search_web'].includes(m.toolName) && m.content.some((p) => p.type === 'image'));
     if (visualSearch && /image|vision|multimodal|图片|视觉/i.test(agent.state.errorMessage))
       throw new Error('当前模型未能读取参考图。可展开来源查看原图，或切换支持视觉的模型后重试。');
     throw new Error(agent.state.errorMessage);

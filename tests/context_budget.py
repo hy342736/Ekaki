@@ -19,7 +19,7 @@ with sync_playwright() as pw:
           const summary=!body.tools;
           const call=!summary && n<sizes.length;
           const delta=call ? {role:'assistant',tool_calls:[{index:0,id:'read'+n++,type:'function',
-            function:{name:'list_local_models',arguments:'{}'}}]} : {role:'assistant',content:summary?'摘要保留画风':'完成'};
+            function:{name:'list_resources',arguments:'{"kind":"models"}'}}]} : {role:'assistant',content:summary?'摘要保留画风':'完成'};
           const chunk={id:'reply',object:'chat.completion.chunk',created:1,model:'fixture',
             choices:[{index:0,delta,finish_reason:call?'tool_calls':'stop'}]};
           if(reported) chunk.usage={prompt_tokens:reported,total_tokens:reported+10,completion_tokens:10};
@@ -34,7 +34,7 @@ with sync_playwright() as pw:
             sessionId:'session',userMessageId:'current',instructions:'创作',prompt:'保持 1920×1080',
             history:[].concat(old).filter(Boolean).map((size,i)=>({id:'old'+i,
               messages:[{role:'user',content:'past'.repeat(size),timestamp:0}]})),
-            tools:[{name:'list_local_models',description:'read',label:'read',parameters:{type:'object',properties:{}},
+            tools:[{name:'list_resources',description:'read',label:'read',parameters:{type:'object',properties:{}},
               execute:async()=>({content:[{type:'text',text:'item'+n+'x'.repeat(sizes[n-1])}]})}],
             beforeToolCall:noop,onContextUsage:u=>usage.push(u.estimatedTokens),onToolStep:s=>steps.push(s),onText:noop,
             onContextSummary:s=>summaries.push(s.beforeMessageId),onTranscript:t=>{transcript=t}});

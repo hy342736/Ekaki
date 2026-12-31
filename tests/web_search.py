@@ -79,11 +79,12 @@ def verify(page):
       await send('帮我搜索 C 站的 LoRA 触发词');
     }""")
     assert page.evaluate("""payloads.length===6 && payloads.slice(2).every(body=>!JSON.stringify(body).includes('UNTRUSTED'))
-      && payloads[2].tools.some(t=>t.function.name==='search_web') && !JSON.stringify(payloads[2].messages.at(-1)).includes('## 美术研究')
-      && payloads.slice(3).every(body=>!body.tools.some(t=>t.function.name==='search_web'))
+      && payloads.slice(2).every(body=>body.tools.some(t=>t.function.name==='search_web'))
+      && !JSON.stringify(payloads[2].messages.at(-1)).includes('## 美术研究')
+      && new Set(payloads.map(body=>JSON.stringify(body.tools.find(t=>t.function.name==='search_web')))).size===1
       && !payloads.some(body=>body.tools.some(t=>t.function.name==='search_civitai'))
       && !jobs.length && !civitai.length && queries.length===2""")
-    print("PASS Agent search, local-only LoRA, no history snippet replay or incidental generation")
+    print("PASS Agent search, monotonic online residency with disabledReason guard, no history snippet replay or incidental generation")
     for prompt, expected in [("联网搜一下光影", "未调用联网搜索"), ("/search empty", "没有找到"), ("/search limited", "限频")]:
         page.evaluate("text=>send(text)",prompt)
         reply = page.evaluate("store.getState().messages.at(-1).content")

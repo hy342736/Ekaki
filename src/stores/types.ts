@@ -18,6 +18,7 @@ import type {
   UserPreferences,
 } from '@/lib/tauri-ipc';
 import type {
+  AgentToolkitId,
   CharacterCard,
   ChatMessage,
   DocumentAttachment,
@@ -278,6 +279,7 @@ export interface ChatSlice {
   renameSession: (sessionId: string, title: string) => void;
   moveSession: (sessionId: string, projectId: string) => void;
   deleteSession: (sessionId: string) => void;
+  markSessionToolkitLoaded: (sessionId: string, kit: AgentToolkitId) => boolean;
 
   refreshActiveWorkflowTopology: (silent?: boolean) => Promise<WorkflowTopology | null>;
   inspectWorkflowFromFile: (name: string, json: string) => Promise<WorkflowTopology | null>;

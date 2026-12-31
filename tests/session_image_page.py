@@ -22,7 +22,7 @@ with sync_playwright() as pw:
         const state = {...store.getState(),excludedContext};
         const capability=createComfyCapability({state,get:store.getState,set:store.setState,
           sessionId:state.activeSessionId,promptBody:'查看图片',mentions:resolveMentions('查看图片',[]),updateMessage:()=>{}});
-        const {tool}=capability.agentTools(null).tools.find(({tool})=>tool.name==='list_session_images');
+        const {tool}=capability.agentTools(null).tools.find(({tool})=>tool.name==='find_images');
         const result = await tool.execute('read',{offset});
         return JSON.parse(result.content[0].text);
       };

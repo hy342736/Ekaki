@@ -1,7 +1,7 @@
 """Regression suite for:
-1. Persistent session reference images & full-session recall (view_reference_image / view_session_image fallback / deleteSession cleanup)
-2. ComfyUI workflow builder & self-healing tools (query_comfy_nodes, validate_workflow_json, save_comfy_workflow approval, inspect_comfy_history)
-3. General coding agent tools (read-only auto-run vs forced approval diff/command previews & abort kill)
+1. Persistent session reference images & full-session recall (find_images references / read_image recall / deleteSession cleanup)
+2. ComfyUI workflow builder & self-healing tools (query_comfy_nodes, diagnose_workflow history, save_workflow dry-run & approval)
+3. General coding agent tools (load_toolkit, read-only auto-run vs forced approval diff/command previews & abort kill)
 """
 from playwright.sync_api import expect, sync_playwright
 from lora_mix import install_fixture
@@ -69,7 +69,11 @@ def verify(page):
           return { valid: true, saved: null, comfy_online: true, errors: [], warnings: [], missing_nodes: [], detected_output_id: '9', detected_bindings: {} };
         }
         if (cmd === 'coding_list_dir') { codingCalls.list++; return { root: args.path, entries: [{ relPath: 'main.py', kind: 'file', sizeBytes: 120 }], truncated: false }; }
-        if (cmd === 'coding_read_file') { codingCalls.read++; return { path: args.path, totalLines: 2, startLine: 1, endLine: 2, truncated: false, content: '1: alpha = 1\n2: beta = 2\n' }; }
+        if (cmd === 'coding_read_file') {
+          codingCalls.read++;
+          if (!/\.[^\\/]+$/.test(args.path)) throw new Error('目标不是普通文件');
+          return { path: args.path, totalLines: 2, startLine: 1, endLine: 2, truncated: false, content: '1: alpha = 1\n2: beta = 2\n' };
+        }
         if (cmd === 'coding_search_files') { codingCalls.search++; return { root: args.root, pattern: args.pattern, matches: [{ path: 'main.py', line: 2, text: 'beta = 2' }], truncated: false }; }
         if (cmd === 'coding_write_file') { codingCalls.write++; return { path: args.path, bytesWritten: args.content.length, created: true }; }
         if (cmd === 'coding_edit_file') { codingCalls.edit++; return { path: args.path, replacements: args.edits.length, diffPreview: '- beta = 2\n+ beta = 42\n' }; }
@@ -158,9 +162,9 @@ def verify(page):
         })),
       }));
       scriptedTurns.push(
-        { tool: 'list_session_references', args: {} },
-        { tool: 'view_reference_image', args: { refId: refId1 } },
-        { tool: 'view_session_image', args: { artifactId: refId2 } },
+        { tool: 'find_images', args: { scope: 'references' } },
+        { tool: 'read_image', args: { id: refId1, includePixels: true } },
+        { tool: 'read_image', args: { id: refId2, includePixels: true } },
         { text: '已重新查看桑多涅与哥伦比亚原图细节。' },
       );
       await store.getState().sendChatPrompt('对照原图反推服装', { intent: undefined });
@@ -175,37 +179,38 @@ def verify(page):
         && imageBlocks.length >= 2;
     }""")
     assert recall_ok, page.evaluate("readRefCalls")
-    print("PASS Module 1: session reference persistence, turn-index reminder, restart-safe view_reference_image & view_session_image fallback")
+    print("PASS Module 1: session reference persistence, turn-index reminder, restart-safe find_images & read_image recall")
 
     # ── Module 2: ComfyUI Workflow Builder & Self-Healing ───────────────────────
     page.evaluate("""() => {
       scriptedTurns.push(
         { tool: 'query_comfy_nodes', args: { query: 'KSampler' } },
-        { tool: 'inspect_comfy_history', args: { promptId: 'p1' } },
-        { tool: 'validate_workflow_json', args: { name: 'bad', workflowJson: '{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"bad_ckpt"}}}' } },
-        { tool: 'validate_workflow_json', args: { name: 'good', workflowJson: '{"9":{"class_type":"SaveImage","inputs":{"filename_prefix":"ekaki"}}}' } },
-        { tool: 'save_comfy_workflow', args: { name: '测试自建流程', workflowJson: '{"9":{"class_type":"SaveImage","inputs":{"filename_prefix":"ekaki"}}}', selectAfterSave: true } },
+        { tool: 'diagnose_workflow', args: { mode: 'history', promptId: 'p1' } },
+        { tool: 'save_workflow', args: { dryRun: true, name: 'bad', workflowJson: '{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"bad_ckpt"}}}' } },
+        { tool: 'save_workflow', args: { dryRun: true, name: 'good', workflowJson: '{"9":{"class_type":"SaveImage","inputs":{"filename_prefix":"ekaki"}}}' } },
+        { tool: 'save_workflow', args: { dryRun: false, name: '测试自建流程', workflowJson: '{"9":{"class_type":"SaveImage","inputs":{"filename_prefix":"ekaki"}}}', selectAfterSave: true } },
         { text: '工作流已校验并保存。' },
       );
     }""")
     page.evaluate("void store.getState().sendChatPrompt('帮我新建并保存一个简单工作流，查看 p1 报错')")
-    dialog = page.get_by_role("dialog", name="保存自定义工作流")
+    dialog = page.get_by_role("dialog", name="校验并保存工作流")
     expect(dialog).to_be_visible()
     expect(dialog.get_by_text("新建工作流 · 测试自建流程")).to_be_visible()
     expect(dialog.get_by_text("#9 SaveImage")).to_be_visible()
     dialog.get_by_role("button", name="仅允许这次", exact=True).click()
     page.wait_for_function("!store.getState().agentControllers.size")
     assert page.evaluate("workflowValidCalls.length === 3 && savedWorkflows.length === 1 && store.getState().selectedComfyWorkflow === 'custom:new-1'")
-    print("PASS Module 2: query_comfy_nodes, inspect_comfy_history, validate self-fix loop & save_comfy_workflow approval preview")
+    print("PASS Module 2: query_comfy_nodes, diagnose_workflow history, save_workflow dry-run self-fix loop & approval preview")
 
     # ── Module 3: General Coding Agent + Approval Dialog + Abort Kill ───────────
     page.evaluate("""() => {
       scriptedTurns.push(
-        { tool: 'list_local_dir', args: { path: 'D:\\\\Ekaki' } },
-        { tool: 'read_local_file', args: { path: 'D:\\\\Ekaki\\\\main.py', startLine: 1, endLine: 10 } },
-        { tool: 'search_local_files', args: { root: 'D:\\\\Ekaki', pattern: 'beta' } },
+        { tool: 'load_toolkit', args: { kit: 'coding', reason: '排查 main.py' } },
+        { tool: 'read_local', args: { path: 'D:\\\\Ekaki' } },
+        { tool: 'read_local', args: { path: 'D:\\\\Ekaki\\\\main.py', startLine: 1, endLine: 10 } },
+        { tool: 'search_local', args: { root: 'D:\\\\Ekaki', pattern: 'beta' } },
         { tool: 'edit_local_file', args: { path: 'D:\\\\Ekaki\\\\main.py', edits: [{ target: 'beta = 2', replacement: 'beta = 42' }] } },
-        { tool: 'run_local_command', args: { command: 'Write-Output ekaki-cmd-ok', cwd: 'D:\\\\Ekaki', timeoutSec: 30 } },
+        { tool: 'run_command', args: { command: 'Write-Output ekaki-cmd-ok', cwd: 'D:\\\\Ekaki', timeoutSec: 30 } },
         { text: '已修改文件并验证命令成功。' },
       );
     }""")
@@ -215,8 +220,8 @@ def verify(page):
     expect(edit_dialog.get_by_text("D:\\Ekaki\\main.py")).to_be_visible()
     expect(edit_dialog.get_by_text("- beta = 2")).to_be_visible()
     expect(edit_dialog.get_by_text("+ beta = 42")).to_be_visible()
-    # Read-only calls ran automatically in `auto` mode without popup!
-    assert page.evaluate("codingCalls.list === 1 && codingCalls.read === 1 && codingCalls.search === 1 && codingCalls.edit === 0")
+    # Read-only calls ran automatically in `auto` mode without popup! read_local probes the directory path as a file first.
+    assert page.evaluate("codingCalls.list === 1 && codingCalls.read === 2 && codingCalls.search === 1 && codingCalls.edit === 0")
     edit_dialog.get_by_role("button", name="仅允许这次", exact=True).click()
 
     cmd_dialog = page.get_by_role("dialog", name="执行本机终端命令")
@@ -241,7 +246,7 @@ def verify(page):
 
     # Test aborting running command calls coding_kill_command.
     page.evaluate("""() => {
-      scriptedTurns.push({ tool: 'run_local_command', args: { command: 'HANG_FOREVER', cwd: 'D:\\\\Ekaki' } });
+      scriptedTurns.push({ tool: 'run_command', args: { command: 'HANG_FOREVER', cwd: 'D:\\\\Ekaki' } });
     }""")
     page.evaluate("void store.getState().sendChatPrompt('运行长时间命令')")
     hang_dialog = page.get_by_role("dialog", name="执行本机终端命令")
@@ -251,10 +256,10 @@ def verify(page):
     page.evaluate("store.getState().abortAgentTurn()")
     page.wait_for_function("codingCalls.kill.length === 1 && !store.getState().agentControllers.size")
 
-    # Test auto mode STILL shows approval with high-risk + remote warnings for run_local_command.
+    # Test auto mode STILL shows approval with high-risk + remote warnings for run_command.
     page.evaluate("""() => {
       store.setState({ agentPermissionMode: 'auto', comfyEndpoint: 'http://198.51.100.2:8188' });
-      scriptedTurns.push({ tool: 'run_local_command', args: { command: 'Remove-Item -Recurse C:\\\\temp\\\\foo', cwd: 'D:\\\\Ekaki' } });
+      scriptedTurns.push({ tool: 'run_command', args: { command: 'Remove-Item -Recurse C:\\\\temp\\\\foo', cwd: 'D:\\\\Ekaki' } });
     }""")
     page.evaluate("void store.getState().sendChatPrompt('删除临时目录')")
     auto_cmd_dialog = page.get_by_role("dialog", name="执行本机终端命令")
@@ -265,10 +270,10 @@ def verify(page):
     page.wait_for_function("!store.getState().agentControllers.size")
     assert page.evaluate("codingCalls.run === 2")
 
-    # Test full mode executes run_local_command and write_local_file directly without approval dialogs.
+    # Test full mode executes run_command and write_local_file directly without approval dialogs.
     page.evaluate("""() => {
       store.setState({ agentPermissionMode: 'full', comfyEndpoint: 'http://127.0.0.1:8188' });
-      scriptedTurns.push({ tool: 'run_local_command', args: { command: 'echo ok', cwd: 'D:\\\\Ekaki' } });
+      scriptedTurns.push({ tool: 'run_command', args: { command: 'echo ok', cwd: 'D:\\\\Ekaki' } });
     }""")
     page.evaluate("void store.getState().sendChatPrompt('完全访问下执行命令')")
     page.wait_for_function("!store.getState().agentControllers.size && codingCalls.run === 3")
@@ -313,7 +318,7 @@ def verify(page):
         && !userMsg.content.includes('保持清冷色调');
     }""")
 
-    # Large 30KB Python file with mocked localPath: hand off read_local_file path instead of dumping 30KB inline.
+    # Large 30KB Python file with mocked localPath: hand off read_local path instead of dumping 30KB inline.
     large_py = "\n".join(f"line_{i} = 'payload_{i}_padding_text_abcdef'" for i in range(900)).encode("utf-8")
     assert len(large_py) > 28000
     page.evaluate("scriptedTurns.push({ text: '收到大文件路径，将按需读取。' });")
@@ -329,7 +334,7 @@ def verify(page):
     page.wait_for_function("!store.getState().agentControllers.size")
     assert page.evaluate("""() => {
       const serialized = JSON.stringify(llmCalls.at(-1));
-      return serialized.includes('read_local_file')
+      return serialized.includes('read_local')
         && serialized.includes('D:\\\\\\\\Ekaki\\\\\\\\big_node.py')
         && !serialized.includes('line_850');
     }""")

@@ -1,7 +1,9 @@
 """Offline multi-turn cache and workbench replay through the real Responses adapter."""
 import json
 from playwright.sync_api import sync_playwright
-from lora_mix import install_fixture
+from lora_mix import install_fixture, RESIDENT_TOOLS
+
+ONLINE_KIT_TOOLS = ['search_web', 'read_webpage', 'search_loras', 'download_lora']
 
 
 def verify(page, model):
@@ -26,7 +28,7 @@ def verify(page, model):
         captured.push(q);
         const n=captured.length, call=n%2===1;
         const item=call
-          ? {type:'function_call',name:'list_compatible_loras',arguments:'{}',id:'fc_'+n,call_id:'call_'+n,status:'completed'}
+          ? {type:'function_call',name:'list_resources',arguments:'{"kind":"loras"}',id:'fc_'+n,call_id:'call_'+n,status:'completed'}
           : {type:'message',role:'assistant',id:'msg_'+n,content:[{type:'output_text',text:'OK',annotations:[]}],status:'completed'};
         const response={id:'resp_'+n,model,status:'completed',output:[item],usage:{input_tokens:1000,output_tokens:17,total_tokens:1017}};
         const events=[
@@ -55,6 +57,7 @@ def verify(page, model):
     assert len(requests) == 8, len(requests)
     session = requests[0]['session_id']
     assert session and requests[0]['body']['tools']
+    assert [t['name'] for t in requests[0]['body']['tools']] == RESIDENT_TOOLS
     for req in requests:
         assert req['session_id'] == req['thread_id'] == req['client_request_id'] == session
         assert req['body']['prompt_cache_key'] == session[:64]
@@ -66,7 +69,7 @@ def verify(page, model):
         items, continued = first['body']['input'], follow['body']['input']
         assert continued[:len(items)] == items and items[:len(prefix)] == prefix
         call, result = continued[len(items):]
-        assert call['name'] == 'list_compatible_loras' and call['call_id'] == result['call_id']
+        assert call['name'] == 'list_resources' and call['call_id'] == result['call_id']
         assert f'inventory-{i}' in result['output']
         raw = json.dumps(items, ensure_ascii=False)
         assert raw.count('[本轮工作台状态]') == 1 and 'inventory-' not in raw
@@ -89,8 +92,8 @@ def verify_completions_intent_switch(page):
     """Ensure system prompt, tool schema, and session affinity headers stay frozen across intent switches on openai-completions."""
     install_fixture(page)
     result = page.evaluate(r"""async () => {
-      const orig = __TAURI_INTERNALS__.invoke, captured = [];
-      let callSeq = 0;
+      const orig = __TAURI_INTERNALS__.invoke, captured = [], turnOf = [];
+      let turn = 0, drawTried = false;
       __TAURI_INTERNALS__.invoke = async (cmd, args) => {
         if (cmd === 'get_llm_settings' && args.role === 'planner') {
           const r = await orig(cmd, args);
@@ -100,11 +103,13 @@ def verify_completions_intent_switch(page):
         if (cmd !== 'fetch_llm_completion') return orig(cmd, args);
         const {request: q, channel: c} = args;
         captured.push(q);
-        const seq = callSeq++;
-        // On turn 2 (/plan), attempt forbidden generate_image first to confirm beforeToolCall blocks it.
-        const tryForbidden = seq === 1;
+        turnOf.push(turn);
+        const seq = captured.length - 1;
+        // Turn 4 asks not to generate: attempt a single-variant direct draw to confirm beforeToolCall blocks it.
+        const tryForbidden = turn === 3 && !drawTried;
+        if (tryForbidden) drawTried = true;
         const delta = tryForbidden
-          ? {role: 'assistant', tool_calls: [{index: 0, id: 'blk_' + seq, type: 'function', function: {name: 'generate_image', arguments: JSON.stringify({positive:'x',negative:'',cfg:5,steps:20,width:1024,height:1024})}}]}
+          ? {role: 'assistant', tool_calls: [{index: 0, id: 'blk_' + seq, type: 'function', function: {name: 'draw', arguments: JSON.stringify({variants: [{title: '直出一张', positive: 'x', negative: '', cfg: 5, steps: 20, width: 1024, height: 1024}]})}}]}
           : {role: 'assistant', content: 'OK'};
         const chunk = {id: 'c_' + seq, object: 'chat.completion.chunk', created: 1, model: 'deepseek-flash',
           usage: {prompt_tokens: 1200, completion_tokens: 8, total_tokens: 1208},
@@ -120,6 +125,7 @@ def verify_completions_intent_switch(page):
         agentPermissionMode: 'full',
       });
       await store.getState().sendChatPrompt('你好，先聊聊构图');
+      turn = 1;
       // Add a finished shot + selected LoRA before turn 2 (/plan).
       store.setState({
         shots: [{id: 'shot_1', sessionId: sid, title: '第一张', round: 1, width: 1024, height: 1024,
@@ -129,11 +135,14 @@ def verify_completions_intent_switch(page):
         selectedLoras: [{filename: 'style.safetensors', category: 'style', weight: 0.7, enabled: true, locked: false}],
       });
       await store.getState().sendChatPrompt('/plan 给一版方案');
+      turn = 2;
       await store.getState().sendChatPrompt('请联网搜一下二次元逆光技法');
+      turn = 3;
       await store.getState().sendChatPrompt('先别生图，回答光影问题');
       return {
         captured,
-        blockedTool: store.getState().messages.flatMap(m => m.toolSteps ?? []).some(s => s.name === 'generate_image' && s.status === 'error' && (s.detail ?? '').includes('方案卡')),
+        turnOf,
+        blockedTool: store.getState().messages.flatMap(m => m.toolSteps ?? []).some(s => s.name === 'draw' && s.status === 'error' && (s.detail ?? '').includes('不要生图')),
       };
     }""")
     reqs = result['captured']
@@ -141,16 +150,24 @@ def verify_completions_intent_switch(page):
     sess = reqs[0]['session_id']
     assert sess
     sys0 = reqs[0]['body']['messages'][0]['content']
-    tools0 = reqs[0]['body']['tools']
-    names = [t['function']['name'] for t in tools0]
-    for required in ('adjust_lora_weights', 'view_session_image', 'open_local_inpaint', 'generate_image', 'propose_recipe_variants', 'search_web'):
-        assert required in names, names
+    assert [t['function']['name'] for t in reqs[0]['body']['tools']] == RESIDENT_TOOLS
+    by_turn = {}
+    for req, index in zip(reqs, result['turnOf']):
+        by_turn.setdefault(index, []).append(req)
+    assert set(by_turn) == {0, 1, 2, 3}, sorted(by_turn)
+    for index in (0, 1):
+        for req in by_turn[index]:
+            assert [t['function']['name'] for t in req['body']['tools']] == RESIDENT_TOOLS
+    for index in (2, 3):
+        for req in by_turn[index]:
+            names = [t['function']['name'] for t in req['body']['tools']]
+            assert names[:len(RESIDENT_TOOLS)] == RESIDENT_TOOLS, names
+            assert names[len(RESIDENT_TOOLS):] == ONLINE_KIT_TOOLS, names
     for req in reqs:
         assert req['session_id'] == req['relay_session_id'] == req['session_affinity'] == req['thread_id'] == req['client_request_id'] == sess
         assert req['body']['messages'][0]['content'] == sys0
-        assert req['body']['tools'] == tools0
-    assert result['blockedTool'], 'expected forbidden generate_image to be blocked on /plan turn'
-    print('PASS openai-completions frozen systemPrompt/tools across intent switches, session affinity headers, and beforeToolCall guard')
+    assert result['blockedTool'], 'expected single-variant draw to be blocked on the no-generation turn'
+    print('PASS openai-completions frozen systemPrompt across intent switches, resident + online tool kits, session affinity headers, and beforeToolCall guard')
 
 
 if __name__ == '__main__':

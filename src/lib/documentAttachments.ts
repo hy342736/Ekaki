@@ -114,7 +114,7 @@ export function formatChatDocumentContext(docs: DocumentAttachment[]): string {
       return [
         `### ${meta}`,
         `\`\`\`\n${preview}\n\`\`\``,
-        `提示：该文件较大，请使用 read_local_file / search_local_files 按需读取完整路径：${doc.localPath}`,
+        `提示：该文件较大，请按需先调用 load_toolkit(kit="coding")，再使用 read_local / search_local 按需读取完整路径：${doc.localPath}`,
       ].join('\n');
     }
     if (doc.truncated || doc.content.length > INLINE_CHAT_DOC_CHARS) {

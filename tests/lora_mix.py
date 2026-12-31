@@ -4,6 +4,13 @@ import sys
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
+RESIDENT_TOOLS = ['list_resources', 'inspect_workflow', 'find_images', 'read_image', 'draw',
+                  'revise_image_prompt', 'adjust_lora_weights', 'open_inpaint', 'creation_plan',
+                  'save_visual_profile', 'load_toolkit']
+WORKFLOW_KIT_TOOLS = ['query_comfy_nodes', 'read_workflow_json', 'diagnose_workflow', 'save_workflow']
+READ_ONLY_BLOCKED = ('draw', 'revise_image_prompt', 'adjust_lora_weights', 'open_inpaint',
+                     'creation_plan', 'save_visual_profile')
+
 
 def exercise_templates(page, button):
     page.evaluate("""() => {
@@ -133,14 +140,19 @@ def install_fixture(page):
           const {request,channel} = args;
           calls.push(request.body);
           const step = window.viewId ? (turnStep++ === 0 ? 1 : 2) : window.noPlan ? 2 : window.adjust || window.revise ? (turnStep++ % 2 === 0 ? 1 : 2) : turnStep++ % 3;
-          const name = window.viewId ? 'view_session_image' : window.skipCustomLookup ? 'generate_custom_workflow' : window.revise ? 'revise_image_prompt' : window.adjust ? 'adjust_lora_weights' : step === 0 ? 'list_compatible_loras' : 'propose_recipe_variants';
-          const params = window.viewId ? {artifactId:window.viewId} : window.skipCustomLookup ? {changes:{positive:'sunset'},loras:[]} : window.revise ? {artifactId:savedId,find:'ocean',text:'coast at sunset'} : window.adjust ? {changes:[{filename:picks[0].filename,weight:0.95}]} : step === 0 ? {} : {variants:[{title:'金色海岸',rationale:'角色与水彩',positive:window.scene || 'ocean',character:'old character',loras:picks,steps:32,cfg:4}]};
+          const proposal = !window.viewId && !window.skipCustomLookup && !window.revise && !window.adjust && step !== 0;
+          const name = window.viewId ? 'read_image' : window.skipCustomLookup ? 'draw' : window.revise ? 'revise_image_prompt' : window.adjust ? 'adjust_lora_weights' : step === 0 ? 'list_resources' : 'draw';
+          const params = window.viewId ? {id:window.viewId,includePixels:true} : window.skipCustomLookup ? {variants:[{title:'日落直出',positive:'sunset',loras:[]}]} : window.revise ? {artifactId:savedId,find:'ocean',text:'coast at sunset'} : window.adjust ? {changes:[{filename:picks[0].filename,weight:0.95}]} : step === 0 ? {kind:'loras'} : {variants:[{title:'金色海岸',rationale:'角色与水彩',positive:window.scene || 'ocean',character:'old character',loras:picks.map(p=>({id:p.filename,weight:p.weight,reason:p.reason})),steps:32,cfg:4}]};
           if (window.skipCustomLookup) window.noPlan=true;
           if (step===0 && window.explicitModel) params.modelId=model_id;
-          if (params.variants) Object.assign(params.variants[0], {style:'soft highlights'}, window.modelSettings);
-          if (params.variants && window.styleVariants) {
-            params.variants = Array.from({length:styleVariants}, (_,i) =>
-              ({title:'画风'+i,rationale:'线条与光色'+i,positive:'lighthouse '+i,loras:[],steps:32,cfg:4}));
+          if (proposal) {
+            const settings = window.modelSettings || {};
+            params.variants[0].style = 'soft highlights';
+            for (const key of ['width','height','steps','cfg','seed','batchCount']) if (settings[key] !== undefined) params.variants[0][key] = settings[key];
+            if (window.styleVariants) {
+              params.variants = Array.from({length:styleVariants}, (_,i) =>
+                ({title:'画风'+i,rationale:'线条与光色'+i,positive:'lighthouse '+i,loras:[],steps:32,cfg:4}));
+            }
           }
           const cut = step === 1 && window.cuts > 0;
           if (cut) { window.cuts--; turnStep--; }
@@ -594,17 +606,56 @@ def verify_skills(page):
     }""")
     page.evaluate("askSkill('帮我设计一个先放大再二采的工作流，不要生图')")
     tools = page.evaluate("calls[0].tools.map(t=>t.function.name)")
-    assert 'explain_workflow_topology' in tools and not any(
-        name.startswith(('generate_', 'start_', 'adjust_', 'propose_', 'open_', 'revise_')) for name in tools), tools
+    assert tools == RESIDENT_TOOLS + WORKFLOW_KIT_TOOLS, tools
     assert page.evaluate("JSON.stringify(calls[0]).includes('工作流设计与预检')")
     for question in ('这个工作流为什么不能直接出图？', '帮我搭一个二采工作流'):
         page.evaluate('question => askSkill(question)', question)
         assert page.evaluate("calls[0].tools.map(t=>t.function.name)") == tools
     page.evaluate("store.setState({excludedContext:['workflow']}); askSkill('这个工作流怎么调整？')")
-    assert page.evaluate("calls.length && !calls[0].tools?.length")
+    assert page.evaluate("calls.length && calls[0].tools.map(t=>t.function.name)") == tools
     page.evaluate("store.setState({excludedContext:[]}); askSkill('用当前工作流设计一张海报')")
-    assert page.evaluate("calls[0].tools.some(t=>t.function.name==='generate_image')")
+    assert page.evaluate("calls[0].tools.map(t=>t.function.name)") == tools
     assert not page.evaluate("JSON.stringify(calls[0]).includes('## 参考图分工')")
+    guard = page.evaluate(r"""async () => {
+      const {createComfyCapability} = await import('/src/stores/comfyCapability.ts');
+      const {createComfyWorkflowCapability} = await import('/src/lib/comfyWorkflowTools.ts');
+      const {resolveMentions} = await import('/src/lib/mentions.ts');
+      const base = store.getState();
+      const build = (workflowAdvice, excludedContext, promptBody) => {
+        const entries = createComfyCapability({
+          workflowAdvice, state: {...base, excludedContext}, get: store.getState, set: store.setState,
+          sessionId: base.activeSessionId,
+          activeProjectId: base.sessions.find(s => s.id === base.activeSessionId)?.projectId ?? null,
+          promptBody, mentions: resolveMentions(promptBody, []), updateMessage: () => {},
+        }).agentTools(null).tools;
+        const reason = name => {
+          const entry = entries.find(item => item.tool.name === name);
+          if (!entry) return 'missing';
+          const value = typeof entry.disabledReason === 'function' ? entry.disabledReason(undefined) : entry.disabledReason;
+          return value ?? null;
+        };
+        const save = createComfyWorkflowCapability({getState: store.getState, endpoint: base.comfyEndpoint, readOnlyOnly: workflowAdvice})
+          .tools.find(item => item.tool.name === 'save_workflow').disabledReason;
+        return {
+          draw: reason('draw'), revise_image_prompt: reason('revise_image_prompt'),
+          adjust_lora_weights: reason('adjust_lora_weights'), open_inpaint: reason('open_inpaint'),
+          creation_plan: reason('creation_plan'), save_visual_profile: reason('save_visual_profile'),
+          inspect_workflow: reason('inspect_workflow'),
+          save_workflow_write: save({dryRun:false}) ?? null,
+          save_workflow_dry_run: save({dryRun:true}) ?? null,
+        };
+      };
+      return {
+        advice: build(true, [], '帮我设计一个先放大再二采的工作流，不要生图'),
+        open: build(false, [], '用当前工作流设计一张海报'),
+        excluded: build(true, ['workflow'], '这个工作流怎么调整？'),
+      };
+    }""")
+    assert all(guard['advice'][name] for name in READ_ONLY_BLOCKED), guard['advice']
+    assert guard['advice']['inspect_workflow'] is None, guard['advice']
+    assert guard['advice']['save_workflow_write'] and not guard['advice']['save_workflow_dry_run'], guard['advice']
+    assert guard['excluded']['inspect_workflow'], guard['excluded']
+    assert guard['open']['draw'] is None and guard['open']['inspect_workflow'] is None, guard['open']
     page.evaluate("askSkill('如何反推画风？')")
     assert page.evaluate("calls.length") > 0
     assert page.evaluate("askSkill('/plan 请反推 3 版画风方案')") is False
@@ -653,7 +704,7 @@ def verify_skills(page):
       store.setState({selectedComfyWorkflow:'custom:editable'});
       return askSkill('直接生成一张日落');
     }""")
-    assert page.evaluate("JSON.stringify(calls.at(-1)).includes('请先调用 list_compatible_loras')")
+    assert page.evaluate("""calls.at(-1).messages.some(m => String(m.content || '').includes('list_resources(kind="loras")'))""")
     assert page.evaluate("jobs.length") == before
     print("PASS skill routing, read-only workflow advice, attachment roles, dialect, exact style count and manual LoRA")
 
@@ -909,7 +960,7 @@ def verify_compact_lora_evidence(page):
     expect(card).to_contain_text("× 1.15")
     expect(card).to_contain_text("目录容错水彩")
     expect(card).not_to_contain_text("柔和逆光")
-    print("PASS compact list_compatible_loras IDs, single-entry kept runs, inline/ref high-rated examples, negative mixes, exclusions, no-people constraints and subfolder/short-ID tolerance")
+    print("PASS compact list_resources(kind=loras) IDs, single-entry kept runs, inline/ref high-rated examples, negative mixes, exclusions, no-people constraints and subfolder/short-ID tolerance")
 
 
 if __name__ == "__main__":

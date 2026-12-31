@@ -85,7 +85,8 @@ def verify(page):
       await send('帮我画一张雷电影的侧逆光壁纸，按已有构图和技能设计。');
       const body=JSON.stringify(llm.at(-1));
       return llm.length===count+1 && !requestsSeen.length && !last().isError && !last().webSources
-        && body.includes('search_images') && body.includes('资料足够就直接回答或设计') && !body.includes('第一步调用 search_images');
+        && body.includes('load_toolkit') && !body.includes('search_images')
+        && !body.includes('资料足够就直接回答或设计') && !body.includes('本轮用户明确要求联网检索');
     }"""), page.evaluate('last().content')
     print('PASS mode migration, opt-out, optional research without a preflight or mandatory sources')
     assert page.evaluate(r"""async () => {
@@ -96,7 +97,7 @@ def verify(page):
     }""")
     for _ in range(2):
         page.evaluate("""async () => {
-          steps.push(['search_web',{query:'light study'}],['read_webpage',{id:1}],['search_images',{query:'city night'}]);
+          steps.push(['search_web',{query:'light study'}],['read_webpage',{id:1}],['search_web',{query:'city night',type:'images'}]);
           await send('请联网查询城市灯光，找参考图');
         }""")
         assert page.evaluate("last().webSources?.length===2 && !last().isError"), page.evaluate("last().content")
@@ -116,7 +117,7 @@ def verify(page):
     print('PASS optional missing fact lookup, public query guard, source numbers, cache, visual payload, preview and replay isolation')
     for _ in range(2):
         page.evaluate("""async () => {
-          steps.push(['search_images',{query:'city night',source:'pixai'}]);
+          steps.push(['search_web',{query:'city night',type:'images',source:'pixai'}]);
           await store.getState().sendChatPrompt('请联网找些有成图的提示词案例',{generationOverrides:{width:1920,height:1080}});
         }""")
         assert page.evaluate("""last().webSources?.[0]?.url==='https://pixai.art/artwork/123'
@@ -127,7 +128,7 @@ def verify(page):
     page.evaluate("send('简单归纳一下')")
     assert page.evaluate("!/(PAIRED_EXCERPT|data:image)/.test(JSON.stringify(llm.at(-1)))")
     assert page.evaluate("""async () => {
-      steps.push(['search_images',{query:'rin portrait',source:'pixai'}]);
+      steps.push(['search_web',{query:'rin portrait',type:'images',source:'pixai'}]);
       await send('请联网找法典案例');
       return last().isError && requestsSeen.filter(r=>r.cmd==='search_prompt_examples').length===1;
     }""")
@@ -143,13 +144,21 @@ def verify(page):
     assert page.evaluate("""async () => {
       const {researchTaste}=await import('/src/lib/aestheticMemory.ts');
       const messages=[{id:'x',webSources:[{title:'web'}]}];
-      const shot={id:'img',messageId:'x',rating:5,status:'kept',recipe:{positive:'backlight, film grain'}};
-      const taste=()=>researchTaste([shot],messages);
-      if(!taste().includes('胶片颗粒')) return false;
-      shot.status='dropped'; if(taste()) return false;
-      shot.status='kept'; shot.rating=1; shot.issues=['局部瑕疵']; if(taste()) return false;
-      shot.issues=['质感']; if(!taste().includes('少用')) return false;
-      delete shot.rating; return !taste();
+      const makeShot=(id,rating,status,positive,issues)=>({id,messageId:'x',rating,status,issues,recipe:{positive}});
+      // Single rated shot must stay empty under EB-Lift minimum sample threshold (nEff >= 6).
+      if(researchTaste([makeShot('one',5,'kept','backlight, film grain')],messages)) return false;
+      const preferShots=[
+        ...Array.from({length:8},(_,i)=>makeShot('p'+i,5,'kept','backlight, film grain')),
+        ...Array.from({length:8},(_,i)=>makeShot('b'+i,2,'dropped','flat light')),
+      ];
+      if(!researchTaste(preferShots,messages).includes('逆光')) return false;
+      const avoidShots=[
+        ...Array.from({length:8},(_,i)=>makeShot('a'+i,1,'kept','backlight, film grain',['质感'])),
+        ...Array.from({length:8},(_,i)=>makeShot('g'+i,5,'kept','flat light')),
+      ];
+      if(!researchTaste(avoidShots,messages).includes('少用')) return false;
+      const defectOnly=Array.from({length:8},(_,i)=>makeShot('d'+i,1,'kept','backlight',['局部瑕疵']));
+      return !researchTaste(defectOnly,messages);
     }""")
     print('PASS simulated native search routing, line citations and live rating changes')
     page.evaluate("""async () => {
@@ -178,12 +187,12 @@ def verify(page):
     print('PASS empty mandatory search, one brief for two designs, locked size/LoRA, failure before submission')
     page.evaluate("""async () => {
       store.setState({autoLoras:false});
-      steps.push(['generate_image',{positive:'premature'}]);
+      steps.push(['draw',{variants:[{title:'premature',positive:'premature'}]}]);
       await send('联网查找光影，然后直接生成');
     }""")
     assert page.evaluate("jobs.length===2 && last().isError && last().content.includes('先查')")
     page.evaluate("""async () => {
-      steps.push(['search_images',{query:'limited'}]);
+      steps.push(['search_web',{query:'limited',type:'images'}]);
       await store.getState().createAutoCreation('找几张构图参考图，画山林',1);
     }""")
     page.wait_for_function("run().currentShotId || run().error")

@@ -67,13 +67,16 @@ def verify(page):
           const {request,channel} = args;
           const step = calls.length;
           calls.push(request.body);
-          const name = step === 0 ? 'list_session_images' : 'open_local_inpaint';
+          const name = step === 0 ? 'find_images' : 'open_inpaint';
           const params = step === 0 ? {} : {artifactId:'source',region:'hand'};
           const rewrite = request.body.tools?.some(t => t.function.name === 'compiled_prompt');
           if (rewrite && window.delayRewrite) await new Promise(resolve => { window.finishRewrite = resolve; });
           if (rewrite && window.failRewrite) throw new Error('当前对话模型无法看图');
-          const delta = rewrite ? {role:'assistant',tool_calls:[{index:0,id:'repair',type:'function',function:{
-            name:'compiled_prompt',arguments:JSON.stringify({positive:window.completion || 'warm sunlight across an empty ivory windowsill'})}}]} :
+          const probe = window.excludedProbe && step === window.excludedProbe.step;
+          const delta = probe ? {role:'assistant',tool_calls:[{index:0,id:'probe',type:'function',function:{
+            name:'open_inpaint',arguments:JSON.stringify({artifactId:'source',region:'hand'})}}]} :
+            rewrite ? {role:'assistant',tool_calls:[{index:0,id:'repair',type:'function',function:{
+              name:'compiled_prompt',arguments:JSON.stringify({positive:window.completion || 'warm sunlight across an empty ivory windowsill'})}}]} :
             step >= 2 ? {role:'assistant',content:'请涂抹手部。'} :
             {role:'assistant',tool_calls:[{index:0,id:'tool'+step,type:'function',function:{name,arguments:JSON.stringify(params)}}]};
           const chunk = {id:'response',object:'chat.completion.chunk',created:1,model:'fixture',
@@ -232,9 +235,15 @@ def verify(page):
     submit.click()
     expect(dialog).not_to_be_visible()
     assert page.evaluate("jobs.length === 3 && jobs[2].workflow_json === 'manual' && !jobs[2].options && store.getState().overlayCount === 0")
-    page.evaluate("window.noModel = false; window.priorCalls = calls.length; store.setState({excludedContext:['history']}); store.getState().sendChatPrompt('怎么重绘？')")
-    page.wait_for_function("calls.length > window.priorCalls")
-    assert page.evaluate("!calls.at(-1).tools.some(t => t.function.name === 'open_local_inpaint')")
+    page.evaluate("window.noModel = false; window.priorCalls = calls.length; window.excludedProbe = {step: calls.length}; store.setState({excludedContext:['history']}); store.getState().sendChatPrompt('怎么重绘？')")
+    page.wait_for_function("!store.getState().agentControllers.size && calls.length >= window.excludedProbe.step + 2")
+    assert page.evaluate("""() => {
+      const m = store.getState().messages.at(-1);
+      return calls.at(-1).tools.some(t => t.function.name === 'open_inpaint')
+        && m.isError && m.content.includes('本轮无法打开局部重绘。')
+        && !store.getState().overlayCount && !store.getState().inpaintShotId;
+    }""")
+    page.evaluate("window.excludedProbe = null")
     print("PASS E shortcut, presets, narrow layout, unsupported graph, explicit workflow and excluded history")
     page.wait_for_function("!store.getState().agentControllers.size")
     page.evaluate("""async () => {

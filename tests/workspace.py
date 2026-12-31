@@ -120,7 +120,7 @@ def verify(page):
       const sessionId = original;
       config.compaction_threshold = 12000;
       store.setState(s => ({messages:[...s.messages,
-        {id:'long', sessionId, role:'user',content:'旧轮长文本'.repeat(4500)},
+        {id:'long', sessionId, role:'user',content:'旧轮长文本'.repeat(7000)},
         {id:'response', sessionId, role:'assistant',content:'旧轮回答'},
         {id:'recent', sessionId, role:'user',content:'最近一轮'},
         {id:'reply', sessionId, role:'assistant',content:'最近回复'}]}));

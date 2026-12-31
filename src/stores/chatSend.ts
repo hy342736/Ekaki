@@ -3,6 +3,9 @@ import { formatChatDocumentContext } from '@/lib/documentAttachments';
 import { skill } from '@/skills';
 import { asksForStyleReverse, asksForWebResearch, asksForWebSearch, asksForWorkflowAdvice, asksNotToGenerate } from '@/skills/intent';
 import { publicQuery, publicWebSearch, webSearchCapability } from '@/lib/webSearch';
+import { createRemoteLoraTools } from '@/lib/remoteLoraTools';
+import type { AgentCapability } from '@/lib/agentPlatform';
+import { isLoopbackEndpoint } from '@/lib/comfyOutput';
 import { researchTaste } from '@/lib/aestheticMemory';
 import { getWebSearchMode, webSearchDecision } from '@/lib/webSearchMode';
 import { compositionLabel } from '@/lib/generationOverrides';
@@ -18,6 +21,7 @@ import {
   generateImageApi,
   isTauriRuntime,
   saveSessionRef,
+  type LlmSettings,
 } from '@/lib/tauri-ipc';
 import { handleSlashCommand } from '@/stores/comfyCommands';
 import {
@@ -25,7 +29,7 @@ import {
   patchMessageToolStep,
 } from '@/stores/comfyWorkflowResolver';
 import type { GenerationResult, SendChatOptions, StudioState } from '@/stores/types';
-import type { ChatMessage, ImageRequest, ReferenceAttachment, ShotItem, ToolStep } from '@/types/studio';
+import type { AgentToolkitId, ChatMessage, ImageRequest, ReferenceAttachment, ShotItem, ToolStep } from '@/types/studio';
 
 type SetFn = (
   partial: Partial<StudioState> | ((s: StudioState) => Partial<StudioState>),
@@ -612,10 +616,104 @@ export function runSendChatPrompt(
       const creative = createComfyCapability({ ...comfyTurn, state: contextState, generationOverrides, lockedCustomSize });
       // Keep the same tool prefix across ordinary chat and design turns. Only load research guidance when relevant.
       const search = webSearchDecision(promptBody, !workflowAdvice && !styleAnalysisOnly);
-      const wantsLoraSearch = /lora/i.test(promptBody);
+      const wantsRemoteLoraSearch = /lora|civitai|c\s*站|hugging\s*face/i.test(promptBody) && /(?:找|搜|检索|推荐|下载|查|寻|获取|装|search|find|download)/i.test(promptBody) && !/(?:本地|本机|已有|已安装|兼容)/i.test(promptBody);
+      const initialKits: AgentToolkitId[] = [...(get().sessions.find((item) => item.id === sessionId)?.loadedToolkits ?? [])];
+      if (!styleAnalysisOnly) {
+        if (getWebSearchMode() !== 'off' && (search === 'required' || wantsRemoteLoraSearch) && !initialKits.includes('online')) {
+          initialKits.push('online');
+          get().markSessionToolkitLoaded(sessionId, 'online');
+        }
+        if (!state.excludedContext.includes('workflow') && (workflowAdvice || /(?:搭建|新建|创建|修复|诊断|校验|报错|缺失节点|工作流\s*json)/i.test(promptBody)) && !initialKits.includes('workflow')) {
+          initialKits.push('workflow');
+          get().markSessionToolkitLoaded(sessionId, 'workflow');
+        }
+      }
       const hasSatisfiedSearch = (message?: ChatMessage) =>
         Boolean(message?.webSources?.length) ||
-        (wantsLoraSearch && Boolean(message?.toolSteps?.some((step) => step.name === 'search_remote_loras' && step.status === 'done')));
+        (wantsRemoteLoraSearch && Boolean(message?.toolSteps?.some((step) => step.name === 'search_loras' && step.status === 'done')));
+      let currentPlanner: LlmSettings | undefined;
+      const offlineOnly = /(?:仅本地|只用本地|离线|(?:别|不要|不用|禁止|无需|关闭|禁用)(?:再|去|用)?(?:联网|上网|外网))/.test(promptBody.replace(/\s+/g, ''));
+      const buildToolkitCapability = (kit: AgentToolkitId, planner: LlmSettings): { capability: AgentCapability; guide: string } => {
+        if (kit === 'workflow') {
+          const raw = createComfyWorkflowCapability({ getState: get, endpoint: state.comfyEndpoint, readOnlyOnly: workflowAdvice });
+          return {
+            guide: raw.instructions,
+            capability: {
+              ...raw,
+              instructions: '',
+              turnContext: [raw.turnContext, raw.instructions].filter(Boolean).join('\n') || undefined,
+            },
+          };
+        }
+        if (kit === 'coding') {
+          const raw = createCodingAgentCapability({
+            getState: get,
+            sessionId,
+            activeProjectId,
+            comfyEndpoint: state.comfyEndpoint,
+            comfyInstallPath: state.comfyInstallPath,
+          });
+          return {
+            guide: raw.instructions,
+            capability: {
+              ...raw,
+              instructions: '',
+              turnContext: [raw.turnContext, raw.instructions].filter(Boolean).join('\n') || undefined,
+            },
+          };
+        }
+        const research = webSearchCapability(planner, search === 'required' ? 'required' : 'optional', (webSources) =>
+          updateMessage((message) => ({ ...message, webSources })), state.characters, generationOverrides);
+        const remoteLoraTools = createRemoteLoraTools({
+          getState: get,
+          activeBaseModelHint: () => state.selectedCheckpoint || state.activeProfileId,
+        });
+        const webDisabledReason = getWebSearchMode() === 'off'
+          ? '联网已关闭，请在地球图标菜单中开启联网。'
+          : search === 'none'
+            ? '本轮已停用网页搜索。'
+            : offlineOnly
+              ? '本轮要求仅使用本地资源，不要联网搜索。'
+              : undefined;
+        const loraDisabledReason = getWebSearchMode() === 'off'
+          ? '联网已关闭，请在地球图标菜单中开启联网。'
+          : offlineOnly
+            ? '本轮要求仅使用本地资源，不要联网搜索或下载远程 LoRA。'
+            : undefined;
+        const guide = [
+          research.instructions,
+          '需要查找或下载远程 LoRA 时，先按底模与英文关键词调用 search_loras，确认候选后调用 download_lora；勿编造链接或 candidateId。',
+        ].join('\n');
+        const turnParts = [
+          guide,
+          (search === 'required' || creative.designing || asksForWebResearch(promptBody)) && [
+            search === 'required' && '本轮用户明确要求联网检索，请先单独调用检索工具，读到结果再设计或提交。',
+            skill('research'),
+            !state.excludedContext.includes('preferences') && researchTaste(state.shots, state.messages),
+          ].filter(Boolean).join('\n'),
+        ].filter(Boolean).join('\n');
+        const capability: AgentCapability = {
+          tools: [
+            ...research.tools.map((entry) => ({ ...entry, disabledReason: webDisabledReason })),
+            {
+              tool: remoteLoraTools.searchTool,
+              requiresApproval: false,
+              disabledReason: loraDisabledReason,
+              scope: '仅发送公开关键词与底模名到 Civitai / Hugging Face 搜索公开 LoRA，不发送本地路径或私人设定。',
+            },
+            {
+              tool: remoteLoraTools.downloadTool,
+              requiresApproval: true,
+              disabledReason: loraDisabledReason,
+              approvalParameters: remoteLoraTools.formatDownloadApproval,
+              scope: '下载所选 LoRA 到本机 ComfyUI 的 models/loras 对应分类目录，并自动写入触发词与 LoRA 档案。',
+            },
+          ],
+          instructions: '',
+          turnContext: turnParts || undefined,
+        };
+        return { capability, guide };
+      };
       await runAgentTurn({
         needsSources: search === 'required' ? () => !hasSatisfiedSearch(get().messages.find((message) => message.id === msgId)) : undefined,
         sessionId,
@@ -632,35 +730,40 @@ export function runSendChatPrompt(
         messages: contextState.messages,
         reasoning: state.llmReasoning,
         capabilities: (compiler, planner) => {
+          currentPlanner = planner;
           const comfy = creative.agentTools(compiler);
           if (styleAnalysisOnly) return [comfy];
-          if (workflowAdvice) {
-            if (state.excludedContext.includes('workflow') || !comfy.tools.length) return [comfy];
-            return [
-              comfy,
-              createComfyWorkflowCapability({ getState: get, endpoint: state.comfyEndpoint, readOnlyOnly: true }),
-            ];
-          }
-          const workflowTools = createComfyWorkflowCapability({ getState: get, endpoint: state.comfyEndpoint });
-          const codingTools = createCodingAgentCapability({
-            getState: get,
-            sessionId,
-            activeProjectId,
-            comfyEndpoint: state.comfyEndpoint,
-            comfyInstallPath: state.comfyInstallPath,
-          });
-          if (search === 'none') return [comfy, workflowTools, codingTools];
-          const research = webSearchCapability(planner, search, (webSources) =>
-            updateMessage((message) => ({ ...message, webSources })), state.characters, generationOverrides);
-          if (search === 'required' || creative.designing || asksForWebResearch(promptBody)) {
-            research.turnContext = [
-              search === 'required' && '本轮用户明确要求联网检索，请先单独调用检索工具，读到结果再设计或提交。',
-              skill('research'),
-              !state.excludedContext.includes('preferences') && researchTaste(state.shots, state.messages),
-            ].filter(Boolean).join('\n');
-          }
-          return [comfy, workflowTools, codingTools, research];
+          return [comfy, ...initialKits.map((kit) => buildToolkitCapability(kit, planner).capability)];
         },
+        ...(!styleAnalysisOnly ? {
+          toolkitLoader: {
+            initialKits,
+            loadKit: (kit: AgentToolkitId) => {
+              if (kit === 'online' && getWebSearchMode() === 'off') {
+                return { ok: false, error: '联网已关闭，请在输入框的地球菜单中开启联网后重试。' };
+              }
+              if (kit === 'online' && (offlineOnly || (search === 'none' && !wantsRemoteLoraSearch))) {
+                return { ok: false, error: '本轮已指定不联网。' };
+              }
+              if (kit === 'workflow' && state.excludedContext.includes('workflow')) {
+                return { ok: false, error: '本轮已关闭工作流访问权限。' };
+              }
+              const newlyAdded = get().markSessionToolkitLoaded(sessionId, kit);
+              const isRemoteComfy = !isLoopbackEndpoint(state.comfyEndpoint);
+              if (!currentPlanner) return { ok: false, error: '对话模型尚未就绪。' };
+              const built = buildToolkitCapability(kit, currentPlanner);
+              return {
+                ok: true,
+                alreadyLoaded: !newlyAdded,
+                capability: built.capability,
+                guide: built.guide,
+                environmentNote: kit === 'coding' && isRemoteComfy
+                  ? '当前 ComfyUI 为远端地址；本机文件与 run_command 只会操作你本地 Windows 电脑，无法直接修改云主机。'
+                  : undefined,
+              };
+            },
+          },
+        } : {}),
         onModel: (agentRun) => updateMessage((message) => ({
           ...message,
           agentRun: { ...agentRun, cardIds: mentions.references.map((item) => item.id) },
@@ -690,7 +793,7 @@ export function runSendChatPrompt(
       const response = get().messages.find((message) => message.id === msgId);
       if (search === 'required' && !hasSatisfiedSearch(response)) {
         if (response?.webSources) throw new Error('未找到相关公开资料，请换一组关键词再试。');
-        const failure = response?.toolSteps?.find((step) => ['search_web', 'search_images', 'search_remote_loras'].includes(step.name) && step.status === 'error');
+        const failure = response?.toolSteps?.find((step) => ['search_web', 'search_images', 'search_loras'].includes(step.name) && step.status === 'error');
         throw new Error(failure?.detail || '本轮模型未调用联网搜索。可用 /search 加关键词直接查询。');
       }
       const proposal = response?.proposals;

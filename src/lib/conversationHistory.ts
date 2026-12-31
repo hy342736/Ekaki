@@ -48,22 +48,35 @@ export function conversationHistory(sessionMessages: ChatMessage[], model: strin
       if (entry.role === 'toolResult' && ['search_web', 'read_webpage', 'search_images'].includes(entry.toolName)) {
         return { ...entry, content: [{ type: 'text', text: '网页摘录已省略，见当时的答复。' }] };
       }
-      if (entry.role === 'toolResult' && ['read_local_file', 'search_local_files', 'list_local_dir', 'run_local_command'].includes(entry.toolName)) {
+      if (entry.role === 'toolResult' && ['read_local_file', 'search_local_files', 'list_local_dir', 'run_local_command', 'read_local', 'search_local', 'run_command'].includes(entry.toolName)) {
         return { ...entry, content: [{ type: 'text', text: '历史本机文件/命令输出已省略，按需重新读取或执行。' }] };
       }
       // Inventory and gallery results contain ratings that may have changed or been disabled.
-      if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_compatible_loras') {
-        return { ...entry, content: [{ type: 'text', text: '历史 LoRA 清单已省略，按需重新查询当前清单与评分。' }] };
+      if (entry.role === 'toolResult' && !entry.isError) {
+        const text = entry.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
+        const isLoraInventory = entry.toolName === 'list_compatible_loras' ||
+          (entry.toolName === 'list_resources' &&
+            ['"kept_runs"', '"rated_mixes"', '"preferred_style_mixes"'].some((key) => text.includes(key)));
+        if (isLoraInventory) {
+          return { ...entry, content: [{ type: 'text', text: '历史 LoRA 清单已省略，按需重新查询当前清单与评分。' }] };
+        }
       }
-      if (entry.role === 'toolResult' && !entry.isError && entry.toolName === 'list_session_images') {
+      if (entry.role === 'toolResult' && !entry.isError &&
+        ['list_session_images', 'find_images'].includes(entry.toolName)) {
         return { ...entry, content: entry.content.map((part) => {
-          if (part.type !== 'text' || !part.text.startsWith('[')) return part;
-          return { ...part, text: JSON.stringify(JSON.parse(part.text), ['artifactId', 'title', 'round']) };
+          if (part.type !== 'text') return part;
+          try {
+            const parsed = JSON.parse(part.text);
+            if (!Array.isArray(parsed)) return part;
+            return { ...part, text: JSON.stringify(parsed, ['artifactId', 'title', 'round']) };
+          } catch {
+            return part;
+          }
         }) };
       }
       // Older inspections included the template's prompts. Keep the tool call/result pair intact.
       if (entry.role === 'toolResult' && !entry.isError &&
-        ['inspect_custom_workflow', 'inspect_local_workflow', 'explain_workflow_topology'].includes(entry.toolName)) {
+        ['inspect_custom_workflow', 'inspect_local_workflow', 'explain_workflow_topology', 'inspect_workflow', 'read_workflow_json'].includes(entry.toolName)) {
         return { ...entry, content: [{ type: 'text', text: '上次工作流检查结果已省略，按需重新读取。' }] };
       }
       return entry;

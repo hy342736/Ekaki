@@ -22,9 +22,17 @@ import { isTauriRuntime, listComfyWorkflows } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
 import { setWebSearchMode, useWebSearchMode, WEB_SEARCH_MODE_OPTIONS, webSearchModes } from '@/lib/webSearchMode';
 import type { AutoCreationMode } from '@/types/autoCreation';
+import type { AgentToolkitId } from '@/types/studio';
 import { useStudioStore } from '@/stores/studioStore';
 
 const SIZE_OPTIONS = [...ASPECT_RATIO_PRESETS.map(({ width, height }) => `${width}×${height}`), '1920×1080', '2560×1440', '3840×2160'];
+
+const EMPTY_TOOLKITS: AgentToolkitId[] = [];
+const TOOLKIT_OPTIONS: ReadonlyArray<{ id: AgentToolkitId; label: string }> = [
+  { id: 'online', label: '联网检索' },
+  { id: 'workflow', label: '工作流工程' },
+  { id: 'coding', label: '本机文件与终端' },
+];
 
 const SLASH_HINTS = [
   { cmd: '/plan', desc: '只给方案，确认后再生图' },
@@ -53,6 +61,9 @@ export function BottomAgentComposer() {
   const sendChatPrompt = useStudioStore((s) => s.sendChatPrompt);
   const abortAgentTurn = useStudioStore((s) => s.abortAgentTurn);
   const isAgentRunning = useStudioStore((s) => s.agentControllers.has(s.activeSessionId));
+  const activeSessionId = useStudioStore((s) => s.activeSessionId);
+  const loadedToolkits = useStudioStore((s) => s.sessions.find((item) => item.id === s.activeSessionId)?.loadedToolkits ?? EMPTY_TOOLKITS);
+  const markSessionToolkitLoaded = useStudioStore((s) => s.markSessionToolkitLoaded);
   const draft = useStudioStore((s) => s.composerDraft);
   const setDraft = useStudioStore((s) => s.setComposerDraft);
   const generationDraft = useStudioStore((s) => s.composerOverridesDraft);
@@ -673,6 +684,30 @@ export function BottomAgentComposer() {
                         </div>
                       </details>
                     )}
+
+                    <div className="grid gap-1.5 border-t border-border-subtle pt-2">
+                      <div className="text-[12px] font-medium text-ink-secondary">扩展工具包（会话内按需加载）</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TOOLKIT_OPTIONS.map((item) => {
+                          const loaded = loadedToolkits.includes(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              aria-pressed={loaded}
+                              disabled={loaded || !activeSessionId}
+                              onClick={() => {
+                                if (activeSessionId) markSessionToolkitLoaded(activeSessionId, item.id);
+                              }}
+                              className={`inline-flex h-7 items-center rounded-full px-2.5 text-[12px] transition-colors disabled:cursor-default ${loaded ? 'bg-primary-soft font-medium text-primary-text' : 'bg-app text-ink-secondary hover:bg-surface-subtle hover:text-ink'}`}
+                            >
+                              {`${item.label}${loaded ? ' · 已加载' : ''}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-ink-muted">AI 需要时也会自动加载；加载后本会话持续保留以稳定缓存。</p>
+                    </div>
                   </div>
                 </Popover.Content>
               </Popover.Portal>

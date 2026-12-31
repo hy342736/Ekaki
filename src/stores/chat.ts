@@ -654,6 +654,19 @@ export const createChatSlice: StudioSliceCreator<ChatSlice> = (set, get) => ({
     });
   },
 
+  markSessionToolkitLoaded: (sessionId, kit) => {
+    const session = get().sessions.find((s) => s.id === sessionId);
+    if (!session || session.loadedToolkits?.includes(kit)) return false;
+    set((s) => ({
+      sessions: s.sessions.map((item) =>
+        item.id === sessionId
+          ? { ...item, loadedToolkits: [...(item.loadedToolkits ?? []), kit] }
+          : item,
+      ),
+    }));
+    return true;
+  },
+
   refreshActiveWorkflowTopology: async (silent = false) => {
     if (!isTauriRuntime()) {
       if (!silent) get().showToast('请在桌面端解析工作流结构', 'warn');

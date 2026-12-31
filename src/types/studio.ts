@@ -11,6 +11,8 @@ export type NavSection =
 
 export type SessionTab = 'chat' | 'gallery' | 'trace';
 
+export type AgentToolkitId = 'online' | 'workflow' | 'coding';
+
 export interface Composition {
   second?: {
     model?: string;
@@ -210,6 +212,7 @@ export interface StudioSession {
     autoLoras: boolean;
     removedLoras?: string[];
   };
+  loadedToolkits?: AgentToolkitId[];
 }
 
 export interface CardLora {
