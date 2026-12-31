@@ -125,10 +125,10 @@ pub(super) async fn fetch_sample(
     app: &CoreContext,
     version: &Value,
 ) -> Result<Option<CivitaiSample>, String> {
-    let (mut samples, mut errors) = fetch_samples(app, version, 1).await;
-    if let Some(sample) = samples.drain(..).next() {
+    let (samples, errors) = fetch_samples(app, version, 1).await;
+    if let Some(sample) = samples.into_iter().next() {
         Ok(Some(sample))
-    } else if let Some(error) = errors.drain(..).next() {
+    } else if let Some(error) = errors.into_iter().next() {
         Err(error)
     } else {
         Ok(None)
