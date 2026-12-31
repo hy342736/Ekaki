@@ -203,18 +203,27 @@ pub(super) async fn fetch_node_info(
     endpoint: &str,
     node_name: &str,
 ) -> Result<Option<serde_json::Value>, String> {
+    let _permit = super::request_gate()
+        .acquire()
+        .await
+        .map_err(|_| "ComfyUI 请求队列已关闭".to_string())?;
     let mut url = url::Url::parse(endpoint).map_err(|_| "无效的 ComfyUI 地址")?;
     url.path_segments_mut()
         .map_err(|_| "无效的 ComfyUI 地址")?
         .pop_if_empty()
         .push("object_info")
         .push(node_name);
-    let resp = client.get(url).send().await.map_err(|error| {
-        format!(
-            "读取 ComfyUI 节点 {node_name} 失败：{}",
-            error.without_url()
-        )
-    })?;
+    let resp = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|error| {
+            format!(
+                "读取 ComfyUI 节点 {node_name} 失败：{}",
+                error.without_url()
+            )
+        })?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -311,15 +320,15 @@ pub async fn prepare_card_reference(
 }
 
 pub async fn inspect_comfy_environment(endpoint: String) -> Result<ComfyEnvironment, String> {
-    inspect_environment(&endpoint, 5).await
+    inspect_environment(&endpoint, 10).await
 }
 
 pub(crate) async fn inspect_environment(
     endpoint: &str,
-    timeout_secs: u64,
+    _timeout_secs: u64,
 ) -> Result<ComfyEnvironment, String> {
     let normalized = normalize_endpoint(endpoint);
-    let client = HttpClientFactory::local(timeout_secs)?;
+    let client = HttpClientFactory::local_shared()?;
 
     let (
         ckpt_info,
@@ -445,7 +454,7 @@ pub async fn interrupt_comfy(
         .get(&prompt_id)
         .map(|job| job.endpoint.clone())
         .unwrap_or_else(|| normalize_endpoint(&endpoint));
-    let version = super::probe_system_stats(&endpoint, 2).await?;
+    let version = super::probe_system_stats(&endpoint, 5).await?;
     let supported = version
         .as_deref()
         .and_then(|version| semver::Version::parse(version.trim_start_matches('v')).ok())
@@ -453,13 +462,14 @@ pub async fn interrupt_comfy(
     if !supported {
         return Err("按任务中断需要 ComfyUI 0.3.57 或更新版本".into());
     }
-    let client = HttpClientFactory::local(5)?;
+    let client = HttpClientFactory::local_shared()?;
     let queue = ComfyQueue::read(&client, &endpoint).await?;
     let pending = queue.pending(&prompt_id);
     if pending {
         client
             .post(format!("{endpoint}/queue"))
             .json(&json!({"delete": [&prompt_id]}))
+            .timeout(std::time::Duration::from_secs(5))
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -471,6 +481,7 @@ pub async fn interrupt_comfy(
     client
         .post(format!("{endpoint}/interrupt"))
         .json(&json!({"prompt_id": &prompt_id}))
+        .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -492,10 +503,11 @@ pub async fn interrupt_comfy(
 
 pub async fn free_comfy_vram(endpoint: String) -> Result<(), String> {
     let normalized = normalize_endpoint(&endpoint);
-    let client = HttpClientFactory::local(5)?;
+    let client = HttpClientFactory::local_shared()?;
     let resp = client
         .post(format!("{normalized}/free"))
         .json(&json!({ "unload_models": true, "free_memory": true }))
+        .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
         .map_err(|e| format!("释放 ComfyUI 显存失败: {e}"))?;

@@ -1854,7 +1854,7 @@ mod tests {
         })
         .to_string();
         let endpoint = spawn_mock_object_info_server(oi_body);
-        let oi = fetch_object_info(&HttpClientFactory::local(5).unwrap(), &endpoint)
+        let oi = fetch_object_info(&HttpClientFactory::local_shared().unwrap(), &endpoint)
             .await
             .unwrap();
 

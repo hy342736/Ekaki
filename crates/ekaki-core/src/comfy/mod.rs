@@ -197,6 +197,11 @@ fn clean_gpu_name(raw: &str) -> Option<String> {
     (!clean.is_empty()).then(|| clean.to_owned())
 }
 
+pub(crate) fn request_gate() -> &'static tokio::sync::Semaphore {
+    static GATE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Semaphore::new(4))
+}
+
 async fn read_system_stats(endpoint: &str, timeout_secs: u64) -> Result<RemoteStats, String> {
     #[derive(Deserialize)]
     struct SystemStats {
@@ -204,9 +209,14 @@ async fn read_system_stats(endpoint: &str, timeout_secs: u64) -> Result<RemoteSt
         #[serde(default)]
         devices: Vec<SystemDevice>,
     }
-    let client = crate::network::HttpClientFactory::local(timeout_secs)?;
+    let client = crate::network::HttpClientFactory::local_shared()?;
     let url = format!("{}/system_stats", normalize_endpoint(endpoint));
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let resp = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
 
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -265,7 +275,7 @@ pub async fn check_comfy_health(
         }
     };
 
-    let health = read_system_stats(&normalized, 2).await;
+    let health = read_system_stats(&normalized, 5).await;
     let detection = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         let target = health.is_ok().then_some(&normalized);
@@ -803,7 +813,7 @@ pub async fn launch_comfy(
     let normalized = normalize_endpoint(&endpoint);
 
     // ADR-01: attach first if already healthy
-    if probe_system_stats(&normalized, 2).await.is_ok() {
+    if probe_system_stats(&normalized, 5).await.is_ok() {
         crate::logging::record("INFO", "已连接到运行中的 ComfyUI");
         return Ok(format!(
             "检测到本地 ComfyUI 已在运行，已直接连接 {normalized}"

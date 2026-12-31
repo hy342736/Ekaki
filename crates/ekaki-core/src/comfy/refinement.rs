@@ -789,6 +789,7 @@ async fn upload(
     client
         .post(format!("{endpoint}/upload/image"))
         .multipart(form)
+        .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -854,7 +855,7 @@ pub async fn queue_refinement(
             bounds.padded(size, options.context),
         )?;
     }
-    let client = HttpClientFactory::local(15)?;
+    let client = HttpClientFactory::local_shared()?;
     super::custom_workflows::preflight(&client, &endpoint, &graph, output).await?;
     if let (Some(path), Some(bytes)) = (mask_path, mask.as_ref()) {
         let target = app.data_dir.join(path);

@@ -29,11 +29,19 @@ impl HttpClientFactory {
             .redirect(reqwest::redirect::Policy::none())
     }
 
-    pub fn local(secs: u64) -> Result<reqwest::Client, String> {
-        Self::builder()
-            .timeout(Duration::from_secs(secs))
+    pub fn local_shared() -> Result<reqwest::Client, String> {
+        static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        if let Some(client) = CLIENT.get() {
+            return Ok(client.clone());
+        }
+        let client = Self::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .pool_max_idle_per_host(4)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(30))
             .build()
-            .map_err(|_| "无法创建 ComfyUI 网络客户端".into())
+            .map_err(|_| "无法创建 ComfyUI 网络客户端".to_string())?;
+        Ok(CLIENT.get_or_init(|| client).clone())
     }
 
     pub fn from_settings(app: &CoreContext, endpoint: &Url) -> Result<reqwest::Client, String> {

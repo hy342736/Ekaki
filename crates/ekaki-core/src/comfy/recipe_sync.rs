@@ -373,9 +373,10 @@ pub async fn import_comfy_workflow(workflow_json: String) -> Result<ImportedReci
 }
 
 pub async fn list_comfy_workflows(endpoint: String) -> Result<Vec<String>, String> {
-    let response = HttpClientFactory::local(5)?
+    let response = HttpClientFactory::local_shared()?
         .get(format!("{}/userdata", normalize_endpoint(&endpoint)))
         .query(&[("dir", "workflows"), ("recurse", "true")])
+        .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
         .map_err(|error| format!("读取 ComfyUI 工作流目录失败：{error}"))?;
@@ -498,10 +499,15 @@ pub(super) async fn read_userdata_workflow(
         .map_err(|_| "无效的 ComfyUI 地址".to_string())?
         .push("userdata")
         .push(&format!("workflows/{workflow_id}"));
-    let client = HttpClientFactory::local(15)?;
+    let client = HttpClientFactory::local_shared()?;
     let mut last_error = String::new();
     for attempt in 0..3 {
-        let resp = match client.get(url.clone()).send().await {
+        let resp = match client
+            .get(url.clone())
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+        {
             Ok(resp) => resp,
             Err(error) => {
                 last_error = format!("读取 ComfyUI 工作流 {workflow_id} 失败：{error}");
@@ -540,9 +546,10 @@ pub(super) async fn read_userdata_workflow(
 }
 
 pub(super) async fn read_workflow_history(endpoint: &str, limit: usize) -> Result<Graph, String> {
-    HttpClientFactory::local(10)?
+    HttpClientFactory::local_shared()?
         .get(format!("{endpoint}/history"))
         .query(&[("max_items", limit)])
+        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)

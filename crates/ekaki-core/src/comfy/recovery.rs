@@ -33,6 +33,7 @@ impl ComfyQueue {
     pub(crate) async fn read(client: &reqwest::Client, endpoint: &str) -> Result<Self, String> {
         client
             .get(format!("{endpoint}/queue"))
+            .timeout(std::time::Duration::from_secs(5))
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -70,7 +71,7 @@ pub async fn recover_comfy_jobs(
         return Ok(Vec::new());
     }
     let endpoint = normalize_endpoint(&endpoint);
-    let client = HttpClientFactory::local(5)?;
+    let client = HttpClientFactory::local_shared()?;
     let queue = ComfyQueue::read(&client, &endpoint).await?;
     let mut updates = Vec::new();
     for job in jobs {
@@ -81,6 +82,7 @@ pub async fn recover_comfy_jobs(
         }
         let history: HashMap<String, Value> = client
             .get(format!("{endpoint}/history/{prompt_id}"))
+            .timeout(std::time::Duration::from_secs(5))
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)

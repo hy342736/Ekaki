@@ -9,9 +9,14 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 async fn fetch_json(url: url::Url, timeout_secs: u64) -> Result<Value, String> {
-    let client = HttpClientFactory::local(timeout_secs)?;
+    let _permit = super::request_gate()
+        .acquire()
+        .await
+        .map_err(|_| "ComfyUI 请求队列已关闭".to_string())?;
+    let client = HttpClientFactory::local_shared()?;
     let resp = client
         .get(url)
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .send()
         .await
         .map_err(|e| format!("无法连接 ComfyUI：{e}"))?;

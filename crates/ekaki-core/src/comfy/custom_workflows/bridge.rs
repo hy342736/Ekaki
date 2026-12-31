@@ -39,11 +39,12 @@ async fn receive(endpoint: &str) -> Result<BridgeDraft, String> {
     if !is_loopback(&url) {
         return Err("Bridge 只接收本机 ComfyUI 画布，请使用 localhost 或回环地址。".into());
     }
-    let response = HttpClientFactory::local(10)?
+    let response = HttpClientFactory::local_shared()?
         .post(format!(
             "{}/ekaki/bridge/receive",
             url.as_str().trim_end_matches('/')
         ))
+        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("无法连接本机 ComfyUI，请检查服务和地址。{e}"))?;

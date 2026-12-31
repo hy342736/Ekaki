@@ -1000,9 +1000,10 @@ pub(super) async fn resolve_model_root(
     let normalized = comfy::normalize_endpoint(endpoint);
     if let Ok(url) = Url::parse(&normalized) {
         if is_loopback(&url) {
-            if let Ok(client) = HttpClientFactory::local(4) {
+            if let Ok(client) = HttpClientFactory::local_shared() {
                 if let Ok(resp) = client
                     .get(format!("{normalized}/internal/folder_paths"))
+                    .timeout(std::time::Duration::from_secs(4))
                     .send()
                     .await
                 {

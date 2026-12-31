@@ -256,7 +256,7 @@ impl ImageRef {
         timeout: u64,
     ) -> Result<reqwest::Response, String> {
         let client = if is_loopback(endpoint) {
-            HttpClientFactory::local(timeout)?
+            HttpClientFactory::local_shared()?
         } else {
             HttpClientFactory::from_settings(app, endpoint)?
         };
@@ -430,15 +430,21 @@ pub(crate) async fn read_shot_png(
     };
     let bytes = match local_bytes {
         Some(bytes) => bytes,
-        None => image
-            .request(app, &endpoint, 15)
-            .await?
-            .error_for_status()
-            .map_err(|error| format!("无法读取 ComfyUI 成图：{error}"))?
-            .bytes()
-            .await
-            .map_err(|error| format!("无法读取 ComfyUI 成图：{error}"))?
-            .to_vec(),
+        None => {
+            let _permit = super::request_gate()
+                .acquire()
+                .await
+                .map_err(|_| "ComfyUI 请求队列已关闭".to_string())?;
+            image
+                .request(app, &endpoint, 15)
+                .await?
+                .error_for_status()
+                .map_err(|error| format!("无法读取 ComfyUI 成图：{error}"))?
+                .bytes()
+                .await
+                .map_err(|error| format!("无法读取 ComfyUI 成图：{error}"))?
+                .to_vec()
+        }
     };
     if !bytes.starts_with(PNG_SIGNATURE) {
         return Err("成图必须是 PNG。".into());
@@ -696,6 +702,10 @@ pub async fn serve_output_image(
     let bytes = match bytes {
         Some(bytes) => bytes,
         None => {
+            let _permit = super::request_gate()
+                .acquire()
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
             let response = image
                 .request(&app, &endpoint, 15)
                 .await

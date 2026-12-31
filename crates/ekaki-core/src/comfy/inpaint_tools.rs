@@ -25,7 +25,7 @@ pub async fn inspect(endpoint: &str, native: bool) -> Result<Inspection, String>
         return Err("局部重绘只支持本机 ComfyUI。".into());
     }
     let base = endpoint.as_str().trim_end_matches('/');
-    let client = HttpClientFactory::local(5)?;
+    let client = HttpClientFactory::local_shared()?;
     let nodes: &[&str] = if native {
         &[
             "LoadImage",

@@ -11,6 +11,8 @@ import {
 import { studioCard } from '@/stores/comfyWorkflowResolver';
 import type { HardwareSlice, StudioSliceCreator } from '@/stores/types';
 
+const inFlightHealthPolls = new Map<string, Promise<void>>();
+
 export const createHardwareSlice: StudioSliceCreator<HardwareSlice> = (set, get) => ({
   comfyEndpoint: 'http://127.0.0.1:8188',
   comfyInstallPath: '',
@@ -58,84 +60,94 @@ export const createHardwareSlice: StudioSliceCreator<HardwareSlice> = (set, get)
   pollHardwareAndComfy: async () => {
     if (!isTauriRuntime()) return;
     const endpoint = get().comfyEndpoint;
-    const wasConnected = get().comfyConnected;
-    const [gpu, health] = await Promise.all([
-      getGpuStats().catch(() => null),
-      checkComfyHealth(endpoint).catch(() => null),
-    ]);
-    if (get().comfyEndpoint !== endpoint) return;
+    const existing = inFlightHealthPolls.get(endpoint);
+    if (existing) return existing;
+    const task = (async () => {
+      const wasConnected = get().comfyConnected;
+      const [gpu, health] = await Promise.all([
+        getGpuStats().catch(() => null),
+        checkComfyHealth(endpoint).catch(() => null),
+      ]);
+      if (get().comfyEndpoint !== endpoint) return;
 
-    let didConnect = false;
-    set((s) => {
-      const nextConnected = health ? health.connected : s.comfyConnected;
-      didConnect = nextConnected && !s.comfyConnected;
-      const updatedMessages = nextConnected && s.messages.some((message) =>
-        message.toolSteps?.some((step) => step.name === 'launch_comfy' && step.status === 'running'))
-        ? s.messages.map((m) =>
-            m.toolSteps?.some(
-              (st) => st.name === 'launch_comfy' && st.status === 'running',
+      let didConnect = false;
+      set((s) => {
+        const nextConnected = health ? health.connected : s.comfyConnected;
+        didConnect = nextConnected && !s.comfyConnected;
+        const updatedMessages = nextConnected && s.messages.some((message) =>
+          message.toolSteps?.some((step) => step.name === 'launch_comfy' && step.status === 'running'))
+          ? s.messages.map((m) =>
+              m.toolSteps?.some(
+                (st) => st.name === 'launch_comfy' && st.status === 'running',
+              )
+                ? {
+                    ...m,
+                    toolSteps: m.toolSteps.map((st) =>
+                      st.name === 'launch_comfy' && st.status === 'running'
+                        ? {
+                            ...st,
+                            status: 'done' as const,
+                            summary: `已在 ${health?.endpoint ?? s.comfyEndpoint} 就绪`,
+                          }
+                        : st,
+                    ),
+                  }
+                : m,
             )
-              ? {
-                  ...m,
-                  toolSteps: m.toolSteps.map((st) =>
-                    st.name === 'launch_comfy' && st.status === 'running'
-                      ? {
-                          ...st,
-                          status: 'done' as const,
-                          summary: `已在 ${health?.endpoint ?? s.comfyEndpoint} 就绪`,
-                        }
-                      : st,
-                  ),
-                }
-              : m,
-          )
-        : s.messages;
+          : s.messages;
 
-      const useComfyGpu = Boolean(
+        const useComfyGpu = Boolean(
+          health?.connected &&
+          health.vram_total_mb &&
+          health.vram_total_mb > 0 &&
+          (
+            (health.remote_os && health.remote_os !== 'nt') ||
+            !gpu?.available ||
+            (health.gpu_name && gpu.name &&
+              !gpu.name.toLowerCase().includes(health.gpu_name.toLowerCase()) &&
+              !health.gpu_name.toLowerCase().includes(gpu.name.toLowerCase()))
+          ),
+        );
+        return {
+          gpuName: useComfyGpu ? (health?.gpu_name ?? s.gpuName) : (gpu?.available ? gpu.name : s.gpuName),
+          vramUsedGb: useComfyGpu
+            ? (health?.vram_used_mb != null ? Number((health.vram_used_mb / 1024).toFixed(1)) : s.vramUsedGb)
+            : (gpu?.available && gpu.vram_used_mb !== null ? Number((gpu.vram_used_mb / 1024).toFixed(1)) : s.vramUsedGb),
+          vramTotalGb: useComfyGpu
+            ? Number((health!.vram_total_mb! / 1024).toFixed(1))
+            : (gpu?.available && gpu.vram_total_mb !== null ? Number((gpu.vram_total_mb / 1024).toFixed(1)) : s.vramTotalGb),
+          comfyConnected: nextConnected,
+          comfyManagedByEkaki: health
+            ? health.managed_by_ekaki
+            : s.comfyManagedByEkaki,
+          comfyVersion: health?.comfy_version ?? s.comfyVersion,
+          comfyLaunching: health?.connected ? false : s.comfyLaunching,
+          comfyEnv: health && !health.connected ? null : s.comfyEnv,
+          messages: updatedMessages,
+        };
+      });
+
+      if (didConnect) {
+        get().bumpEndpointShotsReload(endpoint);
+      }
+
+      if (
         health?.connected &&
-        health.vram_total_mb &&
-        health.vram_total_mb > 0 &&
-        (
-          (health.remote_os && health.remote_os !== 'nt') ||
-          !gpu?.available ||
-          (health.gpu_name && gpu.name &&
-            !gpu.name.toLowerCase().includes(health.gpu_name.toLowerCase()) &&
-            !health.gpu_name.toLowerCase().includes(gpu.name.toLowerCase()))
-        ),
-      );
-      return {
-        gpuName: useComfyGpu ? (health?.gpu_name ?? s.gpuName) : (gpu?.available ? gpu.name : s.gpuName),
-        vramUsedGb: useComfyGpu
-          ? (health?.vram_used_mb != null ? Number((health.vram_used_mb / 1024).toFixed(1)) : s.vramUsedGb)
-          : (gpu?.available && gpu.vram_used_mb !== null ? Number((gpu.vram_used_mb / 1024).toFixed(1)) : s.vramUsedGb),
-        vramTotalGb: useComfyGpu
-          ? Number((health!.vram_total_mb! / 1024).toFixed(1))
-          : (gpu?.available && gpu.vram_total_mb !== null ? Number((gpu.vram_total_mb / 1024).toFixed(1)) : s.vramTotalGb),
-        comfyConnected: nextConnected,
-        comfyManagedByEkaki: health
-          ? health.managed_by_ekaki
-          : s.comfyManagedByEkaki,
-        comfyVersion: health?.comfy_version ?? s.comfyVersion,
-        comfyLaunching: health?.connected ? false : s.comfyLaunching,
-        comfyEnv: health && !health.connected ? null : s.comfyEnv,
-        messages: updatedMessages,
-      };
+        (!wasConnected || get().comfyEnv === null) &&
+        !get().envInspecting
+      ) {
+        void get().refreshComfyEnvironment();
+      }
+      if (health?.connected && (didConnect || get().activeWorkflowTopology === null) && !get().topologyLoading) {
+        void get().refreshActiveWorkflowTopology(true);
+      }
+    })().finally(() => {
+      if (inFlightHealthPolls.get(endpoint) === task) {
+        inFlightHealthPolls.delete(endpoint);
+      }
     });
-
-    if (didConnect) {
-      get().bumpEndpointShotsReload(endpoint);
-    }
-
-    if (
-      health?.connected &&
-      (!wasConnected || get().comfyEnv === null) &&
-      !get().envInspecting
-    ) {
-      void get().refreshComfyEnvironment();
-    }
-    if (health?.connected && (didConnect || get().activeWorkflowTopology === null) && !get().topologyLoading) {
-      void get().refreshActiveWorkflowTopology(true);
-    }
+    inFlightHealthPolls.set(endpoint, task);
+    return task;
   },
 
   refreshComfyEnvironment: async () => {

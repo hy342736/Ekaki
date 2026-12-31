@@ -864,8 +864,9 @@ pub(crate) async fn inspect_loras(
     let mut directories = None;
     if local {
         // ComfyUI keeps its resolved search order here, including custom model directories.
-        let response = HttpClientFactory::local(5)?
+        let response = HttpClientFactory::local_shared()?
             .get(format!("{endpoint}/internal/folder_paths"))
+            .timeout(std::time::Duration::from_secs(5))
             .send()
             .await
             .map_err(|error| format!("读取 ComfyUI 模型目录失败：{error}"))?;

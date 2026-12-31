@@ -141,7 +141,7 @@ pub async fn queue_txt2img(
         return Err("成图宽高须在 1 到 16384 像素之间。".into());
     }
     let endpoint = normalize_endpoint(&request.endpoint);
-    let client = HttpClientFactory::local(15)?;
+    let client = HttpClientFactory::local_shared()?;
     let (mut workflow_json, custom_workflow) = if let Some(snapshot) = &request.custom_workflow {
         let (graph, snapshot) = super::custom_workflows::build_snapshot(&request, snapshot)?;
         (graph, Some(snapshot))
@@ -294,6 +294,7 @@ pub(super) async fn submit_graph(
     let resp = match client
         .post(format!("{endpoint}/prompt"))
         .json(&body)
+        .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
     {

@@ -234,7 +234,7 @@ pub async fn queue_workflow_trial(
     shot_id: String,
 ) -> Result<String, String> {
     let endpoint = normalize_endpoint(&endpoint);
-    let client = HttpClientFactory::local(15)?;
+    let client = HttpClientFactory::local_shared()?;
     let graph = trial_graph(&workflow_json, &output_id)?;
     preflight(&client, &endpoint, &graph, &output_id).await?;
     let queued = ws::submit_graph(
